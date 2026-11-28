@@ -1,0 +1,51 @@
+{
+  "scope": "Unreleased restart-dismissal source follow-up on release/base-0.4.60",
+  "source": "3915d411167683ee792f2313140032d65e563851",
+  "base_before_fix": "cfcd49bd5822d12d5bf1d696dbb9aedfff5ac44a",
+  "published_v0_4_60_source": "f7d6ac1efc2faae643073825bd5bc0a9697a4afb",
+  "changes": [
+    "Retain dismissal for a confirmed completed or refused request through failed reads and restored browser state.",
+    "Invalidate the saved dismissal only after an observed result changes; keep newly observed service failures visible through later failed reads.",
+    "Adopt a different server-recorded request after a completed flow and preserve fresh pre-submission status and pending-operation guards.",
+    "Keep actual restart requirements and System-page connection/session errors separate from dismissed historical restart notifications."
+  ],
+  "validation": {
+    "before_fix": "Three new regressions failed against the original source; the fourth tests fresh confirmation guards.",
+    "after_fix": "193 UI TAP tests plus 8 console checks passed; UI typecheck/build and full site/demo/docs build passed.",
+    "coverage": [
+      "disconnected app reload",
+      "shared notice unmount/remount",
+      "transient 502 and expired 401 session",
+      "failed service reads vs newly observed service failure",
+      "different server-recorded request",
+      "fresh status guard and concurrent pending request"
+    ],
+    "logs": {
+      "restart-dismissal-before.log": {
+        "path": ".base-validation/restart-dismissal-before.log",
+        "sha256": "0152a78cfd4f92eb4c3cd61cbe49aa27f69c178383f4c2f618dccac11c3d60be"
+      },
+      "restart-dismissal-ui-tests.log": {
+        "path": ".base-validation/restart-dismissal-ui-tests.log",
+        "sha256": "6839c10ba7b3b1ec656fbc69c7f3ebec98aa172a21f3eb389190a5efb2b746fa"
+      },
+      "restart-dismissal-ui-build.log": {
+        "path": ".base-validation/restart-dismissal-ui-build.log",
+        "sha256": "2c4254473c781b5be881641016449b4651515ef3511c49c1360c13a1c06af853"
+      },
+      "restart-dismissal-site-build.log": {
+        "path": ".base-validation/restart-dismissal-site-build.log",
+        "sha256": "5c446e209390319caa05a8469f177aa7bd427adeab1a0e908552c592266c8d86"
+      }
+    }
+  },
+  "boundaries": {
+    "http_api_or_backend_changes": false,
+    "native_reboot_or_vps_actions": false,
+    "new_tag_build_or_publication": false,
+    "main_or_latest_promotion": false,
+    "published_immutable_assets_changed": false,
+    "public_upgrade_gate": "Still externally blocked at the original Sury repository check; this frontend fix does not qualify the public upgrade path.",
+    "release_requirement": "Published v0.4.60 is immutable and excludes this fix. A new release tag is required to distribute it."
+  }
+}
