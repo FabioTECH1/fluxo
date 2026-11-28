@@ -691,7 +691,10 @@ class NativeGuardTest(unittest.TestCase):
         root = Path('/private/fixture')
         with patch.object(acceptance.os, 'access', return_value=True):
             observed, enabled = acceptance.predecessor_apt_observer('old_base-public-install', argv, root)
+            normal, normal_enabled = acceptance.predecessor_apt_observer('bootstrap-normal-public-install', argv, root)
         self.assertTrue(enabled)
+        self.assertTrue(normal_enabled)
+        self.assertEqual(normal, observed)
         self.assertEqual(observed[-len(argv):], argv)
         self.assertEqual(observed[:3], ['/usr/bin/strace', '-ff', '-qq'])
         for stage in ('base-public-install', 'base-ordinary-update', 'api GET /server/nginx-updates'):
@@ -984,6 +987,44 @@ class CoordinatedLoaderObservationTest(unittest.TestCase):
 
 
 class PublicPredecessorCompletionTest(unittest.TestCase):
+    def test_preparation_uses_only_normal_signed055_installer_and_preserves_original_options(self):
+        subjects = subject_fixture()['releases']
+        env, report, seen = {'FLUXO_VERSION': 'saved-selection'}, {}, []
+        def command(name, argv, timeout):
+            seen.append((name, argv, timeout, env['FLUXO_VERSION']))
+            return ('Fluxo release provenance verified\nFluxo 0.4.55 installed successfully!\n'
+                    if name == 'bootstrap-normal-public-install' else 'Installation compatibility setup is complete.\n')
+        with patch.object(acceptance.os.path, 'lexists', return_value=False), \
+             patch.object(acceptance.base, 'verify_installed', return_value={'verified': True}) as verified:
+            acceptance.existing_public_predecessor(Path('/root/verified'), subjects, 'amd64', env, report, command)
+        exact = ['bash', '/root/verified/bootstrap/install.sh', '--db-engine=none', '--no-redis',
+                 '--no-node', '--no-python', '--no-harden-ssh']
+        self.assertEqual([(row[0], row[1], row[3]) for row in seen], [
+            ('bootstrap-normal-public-install', exact, 'v0.4.55'),
+            ('bootstrap-normal-current-compatibility', exact, 'v0.4.55')])
+        self.assertEqual(verified.call_count, 2)
+        self.assertEqual(env['FLUXO_VERSION'], 'saved-selection')
+        self.assertFalse(report['existing_predecessor_fixture']['manual_authority_or_ack_edits'])
+        self.assertFalse(report['existing_predecessor_fixture']['fresh_base060_install_claimed'])
+        import ast
+        tree = ast.parse(Path('scripts/ci/base_release_acceptance.py').read_text())
+        func = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'existing_public_predecessor')
+        rendered = ast.unparse(func)
+        for forbidden in ('useradd', 'php-repository-setup', 'apt-get', 'systemctl', 'open(', 'write_bytes', 'copyfileobj'):
+            self.assertNotIn(forbidden, rendered)
+
+    def test_normal055_failure_stops_and_restores_selection_without_synthetic_preparation(self):
+        for result in ('apt-failure', 'no-provenance'):
+            env, report = {}, {}
+            command = Mock(side_effect=RuntimeError('actual APT failure')) if result == 'apt-failure' else Mock(return_value='Fluxo 0.4.55 installed successfully!')
+            with patch.object(acceptance.os.path, 'lexists', return_value=False), \
+                 patch.object(acceptance.base, 'verify_installed') as verified, self.assertRaises(RuntimeError):
+                acceptance.existing_public_predecessor(Path('/root/verified'), subject_fixture()['releases'], 'amd64', env, report, command)
+            command.assert_called_once()
+            verified.assert_not_called()
+            self.assertNotIn('FLUXO_VERSION', env)
+            self.assertNotIn('existing_predecessor_fixture', report)
+
     def test_public055_full_install_footer_is_not_a_shortcut_claim(self):
         raw = ('Fluxo release provenance verified against GitHub signed provenance.\n'
                '{"phase":"committed","format_active":true}\n'

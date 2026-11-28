@@ -585,72 +585,38 @@ def predecessor_installer_path(raw, tag):
 
 
 def existing_public_predecessor(private, subjects, arch, env, report, command):
-    """Authentic existing installation, not the public cold-install route.
+    """Let the exact signed public055 installer create its own complete state.
 
-    The cold case remains the unchanged installer, including its normal Redis
-    dependency. Here an existing stock PHP8.4 runtime has no optional Redis
-    extension. The old normal installer alone creates execution authority/ACKs.
+    This prepares the predecessor on the disposable runner; it is not a fresh
+    base060 claim. No user, package set, service, journal or receipt is created
+    manually to make predecessor compatibility appear complete.
     """
     subject = subjects['bootstrap']
     directory = private / 'bootstrap'
     require(not os.path.lexists('/etc/systemd/system/fluxo.service'), 'Existing Fluxo service fixture')
-    command('bootstrap-user', ['useradd', '--create-home', '--shell', '/bin/bash', 'fluxo'])
-    image = directory / ('fluxo-linux-' + arch)
-    with image.open('rb') as source, Path('/usr/local/bin/fluxo').open('xb') as target:
-        shutil.copyfileobj(source, target)
-    Path('/usr/local/bin/fluxo').chmod(0o755)
-    require(base.digest('/usr/local/bin/fluxo') == subject['assets'][image.name]['sha256'],
-            'Authentic existing fixture image differs')
-    command('bootstrap-managed-repository', ['/usr/local/bin/fluxo', 'php-repository-setup'], 300)
-    command('bootstrap-vendor-index', ['apt-get', '-o', 'APT::Update::Error-Mode=any', 'update'], 180)
-    packages = ['nginx', 'certbot', 'ufw', 'fail2ban', 'git', 'curl', 'gnupg', 'ca-certificates', 'util-linux']
-    packages += ['php8.4-' + component for component in
-        ('fpm', 'cli', 'mysql', 'pgsql', 'sqlite3', 'curl', 'mbstring', 'xml', 'gd', 'zip', 'bcmath', 'intl')]
-    command('bootstrap-vendor-runtime', ['apt-get', 'install', '-y', *packages], 360)
-    command('bootstrap-cli-selection', ['update-alternatives', '--set', 'php', '/usr/bin/php8.4'])
-    unit = Path('/etc/systemd/system/fluxo.service')
-    with unit.open('x') as stream:
-        stream.write('[Unit]\nDescription=Fluxo Management Daemon\nAfter=network.target\n\n'
-            '[Service]\nExecStart=/usr/local/bin/fluxo\nRestart=always\nUser=root\n'
-            'Environment=FLUXO_ENV=prod\nEnvironment=FLUXO_PORT=9595\nPrivateTmp=true\n'
-            'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK\n\n'
-            '[Install]\nWantedBy=multi-user.target\n')
-    unit.chmod(0o644)
-    command('bootstrap-unit-reload', ['systemctl', 'daemon-reload'])
-    command('bootstrap-start', ['systemctl', 'enable', '--now', 'fluxo.service'])
-    end = time.monotonic() + 60
-    while True:
-        try:
-            # Initial loopback version observation only; all later API reads
-            # use the fixture's pinned protected panel certificate.
-            with urllib.request.urlopen('https://127.0.0.1:9595/api/v1/version',
-                    context=ssl._create_unverified_context(), timeout=2) as response:
-                if json.load(response) == {'version': subject['tag'][1:]}:
-                    break
-        except (OSError, ValueError):
-            pass
-        require(time.monotonic() < end, 'Authentic existing predecessor failed healthy startup')
-        time.sleep(.2)
-    await_predecessor_checks(Path('/var/lib/fluxo/fluxo.db'), report)
     prior = env.get('FLUXO_VERSION')
     env['FLUXO_VERSION'] = subject['tag']
     try:
+        raw = command('bootstrap-normal-public-install', installer_command(directory / 'install.sh'), 1200)
+        require_public_install(raw)
+        expected = subject['assets']['fluxo-linux-' + arch]['sha256']
+        first = base.verify_installed(expected, env)
         raw = command('bootstrap-normal-current-compatibility', installer_command(directory / 'install.sh'), 700)
         installer_path = predecessor_installer_path(raw, subject['tag'])
-        require(base.digest('/usr/local/bin/fluxo') == subject['assets'][image.name]['sha256'],
-                'Normal predecessor installer changed the authenticated image')
+        current = base.verify_installed(expected, env)
     finally:
         if prior is None:
             env.pop('FLUXO_VERSION')
         else:
             env['FLUXO_VERSION'] = prior
     report['existing_predecessor_fixture'] = {'tag': subject['tag'], 'source': subject['source'],
-        'image_sha256': subject['assets'][image.name]['sha256'],
-        'all_eight_assets_and_four_attestations_verified': True,
-        'stock_vendor_php84_without_optional_redis_extension': True,
+        'image_sha256': expected, 'all_eight_assets_and_four_attestations_verified': True,
+        'preparation': 'normal_exact_signed_public055_installer',
+        'normal_first_install': first, 'normal_current_install': current,
+        'installer_flags': list(base.FLAGS), 'dependencies_managed_by_normal_installer': True,
         'normal_predecessor_installer_path': installer_path,
         'normal_same_version_installer_compatibility': installer_path == 'normal_same_version_compatibility_shortcut',
-        'ordinary_public_fresh_install_claimed': False, 'manual_authority_or_ack_edits': False}
+        'fresh_base060_install_claimed': False, 'manual_authority_or_ack_edits': False}
 
 
 def node_snapshot(observer, subject):
@@ -1017,7 +983,7 @@ def predecessor_apt_observer(name, argv, private):
     Raw traces stay in the root-only disposable runner directory. Only bounded
     APT error/warning lines are eligible for the report, and only after failure.
     """
-    if name != 'old_base-public-install':
+    if name not in ('old_base-public-install', 'bootstrap-normal-public-install'):
         return argv, False
     require(os.access('/usr/bin/strace', os.X_OK), 'Private predecessor APT observer unavailable')
     return ['/usr/bin/strace', '-ff', '-qq', '-s', '4096', '-e', 'trace=execve,write',
