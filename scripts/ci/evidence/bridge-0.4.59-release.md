@@ -1,3 +1,5 @@
+> Later qualification: the exact public v0.4.59 → v0.4.61 route passed on Ubuntu24.04 AMD64/.19 in [run46197859978](https://github.com/FabioTECH1/fluxo/actions/runs/46197859978). See [the new public record](base-0.4.61-release.md). The original failures and narrower observations below remain unchanged as historical results.
+
 # Compatibility bridge v0.4.59
 
 Published immutable and off latest from `df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003`.

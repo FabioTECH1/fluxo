@@ -997,5 +997,12 @@
   "customer_vps_changed": false,
   "local_vm_changed": false,
   "main_changed": false,
-  "latest_changed": false
+  "latest_changed": false,
+  "subsequent_public_handoff_qualification": {
+    "run": 46197859978,
+    "conclusion": "success",
+    "base_tag": "v0.4.61",
+    "record": "scripts/ci/evidence/base-0.4.61-release.json",
+    "native_scope": "Ubuntu24.04 AMD64 coherent systemd .19, genuine initial/current production loader qualification, root/cron execution; original failed attempts retained."
+  }
 }

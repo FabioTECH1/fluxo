@@ -1,0 +1,2007 @@
+{
+  "recorded_at": "2026-11-28T22:54:57.334356+00:00",
+  "release": {
+    "tag": "v0.4.61",
+    "source": "a4cbc10421135acefcd455f9271236a230c0a0fe",
+    "release_id": 461909879,
+    "assets": {
+      "BRIDGE-CONTRACT.json": {
+        "id": 806243850,
+        "size": 302,
+        "sha256": "05641ea2f20daf3d8f9118d53ebbd67ec43dd0f23a0e8b0065014521751e0c8b"
+      },
+      "fluxo-linux-amd64": {
+        "id": 806243847,
+        "size": 33607842,
+        "sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449"
+      },
+      "fluxo-linux-arm64": {
+        "id": 806243851,
+        "size": 30736546,
+        "sha256": "c0016dd8c205aef6b64ac1831676878d231dcc8ec4a2454f56c092cea538c257"
+      },
+      "fluxo-release-attestation.json": {
+        "id": 806243858,
+        "size": 11039,
+        "sha256": "4095b2bf9230ceac1515d091323caaa57cab0c4dfa64bd6978f52fc252780135"
+      },
+      "install.sh": {
+        "id": 806243852,
+        "size": 225173,
+        "sha256": "e0473cb3b07b8cd61771a53aa2e934d803296275f65ecb0b667b9db4ef635e7f"
+      },
+      "LICENSE": {
+        "id": 806243848,
+        "size": 34523,
+        "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+      },
+      "SHA256SUMS": {
+        "id": 806243862,
+        "size": 491,
+        "sha256": "311d9d0bc6df869dcfe9b6e95fd9bda2f5036476f5edd1fbfb473ed52da652ec"
+      },
+      "TOOLCHAIN-VERSIONS": {
+        "id": 806243857,
+        "size": 1174,
+        "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
+      }
+    }
+  },
+  "bridge": {
+    "tag": "v0.4.59",
+    "source": "df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003",
+    "release_id": 461804133,
+    "assets": {
+      "BRIDGE-CONTRACT.json": {
+        "id": 805731944,
+        "size": 196,
+        "sha256": "3bb862c81da245126259f836a5585e4b95efcd5ac9991808a43edf4a333dc343"
+      },
+      "fluxo-linux-amd64": {
+        "id": 805731947,
+        "size": 32329890,
+        "sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6"
+      },
+      "fluxo-linux-arm64": {
+        "id": 805731948,
+        "size": 29491362,
+        "sha256": "29b86c9107dfcef8c59e898479edf3de1a7dabae3664dacc04be264829f586ef"
+      },
+      "fluxo-release-attestation.json": {
+        "id": 805731949,
+        "size": 10843,
+        "sha256": "b8a172b26352bc819acfb6afefad9db131b3fc31629aee726070dd647bfe4b59"
+      },
+      "install.sh": {
+        "id": 805731945,
+        "size": 212108,
+        "sha256": "c74b846ed6328c8e2674c4ff9a99d50db6154ce3826d4c23e700200f89e9c12c"
+      },
+      "LICENSE": {
+        "id": 805731950,
+        "size": 34523,
+        "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+      },
+      "SHA256SUMS": {
+        "id": 805731943,
+        "size": 491,
+        "sha256": "1c00d44274fe7f53ac595c6bd8612477be00cce7a9680290db9f0b94b5ed4dca"
+      },
+      "TOOLCHAIN-VERSIONS": {
+        "id": 805731953,
+        "size": 1174,
+        "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
+      }
+    }
+  },
+  "official_build": {
+    "id": 46197527345,
+    "url": "https://github.com/FabioTECH1/fluxo/actions/runs/46197527345",
+    "conclusion": "success"
+  },
+  "public_acceptance": {
+    "run": 46197859978,
+    "url": "https://github.com/FabioTECH1/fluxo/actions/runs/46197859978",
+    "fixture_source": "5fa179b21f0c47ab6cc4d9a41fe9e423c18c09d1",
+    "conclusion": "success",
+    "terminal_methods": 5,
+    "focused_fixture_tests": 61,
+    "installer_lease_tests": {
+      "passed": 7,
+      "skipped_named_vm_test": 1
+    },
+    "report_artifact": 15284423837,
+    "public_assets_relay_artifact": 15285335394
+  },
+  "qualification": "Exact signed public Ubuntu 24.04 AMD64 .19 legacy055\u2192bridge059/current rerun\u2192base061\u2192ordinary061; nonempty data seeded after corrected059; genuine loader/cron/root task authority and preservation passed.",
+  "public_native_report": {
+    "passed": true,
+    "case": "amd64-bridge",
+    "architecture": "amd64",
+    "ubuntu": "24.04",
+    "fixture_source": "5fa179b21f0c47ab6cc4d9a41fe9e423c18c09d1",
+    "subject_sha256": "285a98a5697a6df45f481330689afcea84db973fcf0ce39c46f453c7074adea3",
+    "runner_image": {
+      "ImageOS": "ubuntu24",
+      "ImageVersion": "20261122.23.1"
+    },
+    "production_approved": false,
+    "promotion_performed": false,
+    "steps": {
+      "v0.4.61-verifier-version": {
+        "exit_code": 0,
+        "duration_seconds": 0.048863,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "base-attest-fluxo-linux-amd64": {
+        "exit_code": 0,
+        "duration_seconds": 3.635231,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "base-attest-fluxo-linux-arm64": {
+        "exit_code": 0,
+        "duration_seconds": 3.267397,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "base-attest-install-sh": {
+        "exit_code": 0,
+        "duration_seconds": 2.913254,
+        "stdout_phase_observations": [
+          {
+            "boundary": "start",
+            "seconds": 0
+          },
+          {
+            "boundary": "exit",
+            "seconds": 2.913254
+          }
+        ],
+        "stdout_phase_spans": [
+          {
+            "from": "start",
+            "to": "exit",
+            "duration_seconds": 2.913254
+          }
+        ],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "base-attest-BRIDGE-CONTRACT-json": {
+        "exit_code": 0,
+        "duration_seconds": 3.143639,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "v0.4.55-verifier-version": {
+        "exit_code": 0,
+        "duration_seconds": 0.121796,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bootstrap-attest-fluxo-linux-amd64": {
+        "exit_code": 0,
+        "duration_seconds": 3.127871,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bootstrap-attest-fluxo-linux-arm64": {
+        "exit_code": 0,
+        "duration_seconds": 2.742367,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bootstrap-attest-install-sh": {
+        "exit_code": 0,
+        "duration_seconds": 2.960104,
+        "stdout_phase_observations": [
+          {
+            "boundary": "start",
+            "seconds": 0
+          },
+          {
+            "boundary": "exit",
+            "seconds": 2.960104
+          }
+        ],
+        "stdout_phase_spans": [
+          {
+            "from": "start",
+            "to": "exit",
+            "duration_seconds": 2.960104
+          }
+        ],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bootstrap-attest-BRIDGE-CONTRACT-json": {
+        "exit_code": 0,
+        "duration_seconds": 3.24733,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "v0.4.59-verifier-version": {
+        "exit_code": 0,
+        "duration_seconds": 0.022447,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bridge-attest-fluxo-linux-amd64": {
+        "exit_code": 0,
+        "duration_seconds": 3.451713,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bridge-attest-fluxo-linux-arm64": {
+        "exit_code": 0,
+        "duration_seconds": 2.991105,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bridge-attest-install-sh": {
+        "exit_code": 0,
+        "duration_seconds": 3.338429,
+        "stdout_phase_observations": [
+          {
+            "boundary": "start",
+            "seconds": 0
+          },
+          {
+            "boundary": "exit",
+            "seconds": 3.338429
+          }
+        ],
+        "stdout_phase_spans": [
+          {
+            "from": "start",
+            "to": "exit",
+            "duration_seconds": 3.338429
+          }
+        ],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bridge-attest-BRIDGE-CONTRACT-json": {
+        "exit_code": 0,
+        "duration_seconds": 3.05398,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "pause-apt-daily.timer": {
+        "exit_code": 0,
+        "duration_seconds": 0.005321,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "pause-apt-daily-upgrade.timer": {
+        "exit_code": 0,
+        "duration_seconds": 0.0055,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "hostname": {
+        "exit_code": 0,
+        "duration_seconds": 0.070864,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "apt-refresh": {
+        "exit_code": 0,
+        "duration_seconds": 10.762386,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "apt-security-baseline": {
+        "exit_code": 0,
+        "duration_seconds": 0.378681,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "libc-security-baseline": {
+        "exit_code": 0,
+        "duration_seconds": 0.333704,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "cron-restart": {
+        "exit_code": 0,
+        "duration_seconds": 0.119953,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "vendor-pam-download": {
+        "exit_code": 0,
+        "duration_seconds": 0.373369,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "stock-loader-cache": {
+        "exit_code": 0,
+        "duration_seconds": 4.392605,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "stock-source-refresh": {
+        "exit_code": 0,
+        "duration_seconds": 4.07834,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "native-systemd19-observation": {
+        "exit_code": 0,
+        "duration_seconds": 0.00764,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "ubuntu-keyring-version": {
+        "exit_code": 0,
+        "duration_seconds": 0.007746,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bootstrap-normal-public-install": {
+        "exit_code": 0,
+        "duration_seconds": 175.974789,
+        "stdout_phase_observations": [
+          {
+            "boundary": "start",
+            "seconds": 0
+          },
+          {
+            "boundary": "public_download",
+            "seconds": 1.132885
+          },
+          {
+            "boundary": "provenance_start",
+            "seconds": 1.986682
+          },
+          {
+            "boundary": "provenance_verified",
+            "seconds": 6.373047
+          },
+          {
+            "boundary": "firewall",
+            "seconds": 107.453106
+          },
+          {
+            "boundary": "binary",
+            "seconds": 148.85442
+          },
+          {
+            "boundary": "composer",
+            "seconds": 148.954949
+          },
+          {
+            "boundary": "wp_cli",
+            "seconds": 150.347938
+          },
+          {
+            "boundary": "systemd",
+            "seconds": 152.299011
+          },
+          {
+            "boundary": "health_wait",
+            "seconds": 154.293584
+          },
+          {
+            "boundary": "healthy",
+            "seconds": 163.731697
+          },
+          {
+            "boundary": "success",
+            "seconds": 175.908619
+          },
+          {
+            "boundary": "exit",
+            "seconds": 175.974789
+          }
+        ],
+        "stdout_phase_spans": [
+          {
+            "from": "start",
+            "to": "public_download",
+            "duration_seconds": 1.132885
+          },
+          {
+            "from": "public_download",
+            "to": "provenance_start",
+            "duration_seconds": 0.853797
+          },
+          {
+            "from": "provenance_start",
+            "to": "provenance_verified",
+            "duration_seconds": 4.386365
+          },
+          {
+            "from": "provenance_verified",
+            "to": "firewall",
+            "duration_seconds": 101.080059
+          },
+          {
+            "from": "firewall",
+            "to": "binary",
+            "duration_seconds": 41.401314
+          },
+          {
+            "from": "binary",
+            "to": "composer",
+            "duration_seconds": 0.100529
+          },
+          {
+            "from": "composer",
+            "to": "wp_cli",
+            "duration_seconds": 1.392989
+          },
+          {
+            "from": "wp_cli",
+            "to": "systemd",
+            "duration_seconds": 1.951073
+          },
+          {
+            "from": "systemd",
+            "to": "health_wait",
+            "duration_seconds": 1.994573
+          },
+          {
+            "from": "health_wait",
+            "to": "healthy",
+            "duration_seconds": 9.438113
+          },
+          {
+            "from": "healthy",
+            "to": "success",
+            "duration_seconds": 12.176922
+          },
+          {
+            "from": "success",
+            "to": "exit",
+            "duration_seconds": 0.06617
+          }
+        ],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation; private external syscall observer adds overhead"
+      },
+      "bootstrap-normal-current-compatibility": {
+        "exit_code": 0,
+        "duration_seconds": 1.181497,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bridge-public-install": {
+        "exit_code": 0,
+        "duration_seconds": 82.881676,
+        "stdout_phase_observations": [
+          {
+            "boundary": "start",
+            "seconds": 0
+          },
+          {
+            "boundary": "public_download",
+            "seconds": 0.755105
+          },
+          {
+            "boundary": "provenance_start",
+            "seconds": 1.487043
+          },
+          {
+            "boundary": "provenance_verified",
+            "seconds": 5.46371
+          },
+          {
+            "boundary": "dependencies",
+            "seconds": 7.949019
+          },
+          {
+            "boundary": "firewall",
+            "seconds": 8.87683
+          },
+          {
+            "boundary": "binary",
+            "seconds": 9.121962
+          },
+          {
+            "boundary": "upgrade_snapshot",
+            "seconds": 9.16108
+          },
+          {
+            "boundary": "composer",
+            "seconds": 9.585885
+          },
+          {
+            "boundary": "wp_cli",
+            "seconds": 10.763312
+          },
+          {
+            "boundary": "systemd",
+            "seconds": 11.31993
+          },
+          {
+            "boundary": "health_wait",
+            "seconds": 13.154937
+          },
+          {
+            "boundary": "healthy",
+            "seconds": 18.651406
+          },
+          {
+            "boundary": "success",
+            "seconds": 82.854856
+          },
+          {
+            "boundary": "exit",
+            "seconds": 82.881676
+          }
+        ],
+        "stdout_phase_spans": [
+          {
+            "from": "start",
+            "to": "public_download",
+            "duration_seconds": 0.755105
+          },
+          {
+            "from": "public_download",
+            "to": "provenance_start",
+            "duration_seconds": 0.731938
+          },
+          {
+            "from": "provenance_start",
+            "to": "provenance_verified",
+            "duration_seconds": 3.976667
+          },
+          {
+            "from": "provenance_verified",
+            "to": "dependencies",
+            "duration_seconds": 2.485309
+          },
+          {
+            "from": "dependencies",
+            "to": "firewall",
+            "duration_seconds": 0.927811
+          },
+          {
+            "from": "firewall",
+            "to": "binary",
+            "duration_seconds": 0.245132
+          },
+          {
+            "from": "binary",
+            "to": "upgrade_snapshot",
+            "duration_seconds": 0.039118
+          },
+          {
+            "from": "upgrade_snapshot",
+            "to": "composer",
+            "duration_seconds": 0.424805
+          },
+          {
+            "from": "composer",
+            "to": "wp_cli",
+            "duration_seconds": 1.177427
+          },
+          {
+            "from": "wp_cli",
+            "to": "systemd",
+            "duration_seconds": 0.556618
+          },
+          {
+            "from": "systemd",
+            "to": "health_wait",
+            "duration_seconds": 1.835007
+          },
+          {
+            "from": "health_wait",
+            "to": "healthy",
+            "duration_seconds": 5.496469
+          },
+          {
+            "from": "healthy",
+            "to": "success",
+            "duration_seconds": 64.20345
+          },
+          {
+            "from": "success",
+            "to": "exit",
+            "duration_seconds": 0.02682
+          }
+        ],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bridge-production-scheduler-diagnostics": {
+        "exit_code": 0,
+        "duration_seconds": 0.280982,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bridge-production-loader-inspect": {
+        "exit_code": 0,
+        "duration_seconds": 0.560476,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bridge-normal-current-public-rerun": {
+        "exit_code": 0,
+        "duration_seconds": 3.425066,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bridge-current-production-scheduler-diagnostics": {
+        "exit_code": 0,
+        "duration_seconds": 0.277133,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bridge-current-production-loader-inspect": {
+        "exit_code": 0,
+        "duration_seconds": 0.565255,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bridge-nginx-start": {
+        "exit_code": 0,
+        "duration_seconds": 0.026538,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "seed-html": {
+        "exit_code": 0,
+        "duration_seconds": 0.021894,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "seed-key": {
+        "exit_code": 0,
+        "duration_seconds": 0.002998,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "scheduler-payload": {
+        "exit_code": 0,
+        "duration_seconds": 0.020962,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "bridge-ssh": {
+        "exit_code": 0,
+        "duration_seconds": 1.147443,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "base-public-install": {
+        "exit_code": 0,
+        "duration_seconds": 29.989572,
+        "stdout_phase_observations": [
+          {
+            "boundary": "start",
+            "seconds": 0
+          },
+          {
+            "boundary": "public_download",
+            "seconds": 0.038716
+          },
+          {
+            "boundary": "provenance_start",
+            "seconds": 0.848352
+          },
+          {
+            "boundary": "provenance_verified",
+            "seconds": 4.712677
+          },
+          {
+            "boundary": "repository",
+            "seconds": 8.309466
+          },
+          {
+            "boundary": "dependencies",
+            "seconds": 10.776922
+          },
+          {
+            "boundary": "firewall",
+            "seconds": 11.587606
+          },
+          {
+            "boundary": "binary",
+            "seconds": 11.810938
+          },
+          {
+            "boundary": "upgrade_snapshot",
+            "seconds": 11.848694
+          },
+          {
+            "boundary": "composer",
+            "seconds": 16.77194
+          },
+          {
+            "boundary": "wp_cli",
+            "seconds": 17.76102
+          },
+          {
+            "boundary": "systemd",
+            "seconds": 18.629067
+          },
+          {
+            "boundary": "health_wait",
+            "seconds": 20.189905
+          },
+          {
+            "boundary": "healthy",
+            "seconds": 25.666285
+          },
+          {
+            "boundary": "scheduled_setup",
+            "seconds": 25.827435
+          },
+          {
+            "boundary": "success",
+            "seconds": 29.969977
+          },
+          {
+            "boundary": "exit",
+            "seconds": 29.989572
+          }
+        ],
+        "stdout_phase_spans": [
+          {
+            "from": "start",
+            "to": "public_download",
+            "duration_seconds": 0.038716
+          },
+          {
+            "from": "public_download",
+            "to": "provenance_start",
+            "duration_seconds": 0.809636
+          },
+          {
+            "from": "provenance_start",
+            "to": "provenance_verified",
+            "duration_seconds": 3.864325
+          },
+          {
+            "from": "provenance_verified",
+            "to": "repository",
+            "duration_seconds": 3.596789
+          },
+          {
+            "from": "repository",
+            "to": "dependencies",
+            "duration_seconds": 2.467456
+          },
+          {
+            "from": "dependencies",
+            "to": "firewall",
+            "duration_seconds": 0.810684
+          },
+          {
+            "from": "firewall",
+            "to": "binary",
+            "duration_seconds": 0.223332
+          },
+          {
+            "from": "binary",
+            "to": "upgrade_snapshot",
+            "duration_seconds": 0.037756
+          },
+          {
+            "from": "upgrade_snapshot",
+            "to": "composer",
+            "duration_seconds": 4.923246
+          },
+          {
+            "from": "composer",
+            "to": "wp_cli",
+            "duration_seconds": 0.98908
+          },
+          {
+            "from": "wp_cli",
+            "to": "systemd",
+            "duration_seconds": 0.868047
+          },
+          {
+            "from": "systemd",
+            "to": "health_wait",
+            "duration_seconds": 1.560838
+          },
+          {
+            "from": "health_wait",
+            "to": "healthy",
+            "duration_seconds": 5.47638
+          },
+          {
+            "from": "healthy",
+            "to": "scheduled_setup",
+            "duration_seconds": 0.16115
+          },
+          {
+            "from": "scheduled_setup",
+            "to": "success",
+            "duration_seconds": 4.142542
+          },
+          {
+            "from": "success",
+            "to": "exit",
+            "duration_seconds": 0.019595
+          }
+        ],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "base-production-scheduler-diagnostics": {
+        "exit_code": 0,
+        "duration_seconds": 0.389801,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "base-production-loader-inspect": {
+        "exit_code": 0,
+        "duration_seconds": 0.566037,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "base-nginx-start": {
+        "exit_code": 0,
+        "duration_seconds": 0.004565,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "base-ssh": {
+        "exit_code": 0,
+        "duration_seconds": 0.469201,
+        "stdout_phase_observations": [],
+        "stdout_phase_spans": [],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "ordinary-base-public-update": {
+        "exit_code": 0,
+        "duration_seconds": 24.067361,
+        "stdout_phase_observations": [
+          {
+            "boundary": "start",
+            "seconds": 0
+          },
+          {
+            "boundary": "public_download",
+            "seconds": 0.039578
+          },
+          {
+            "boundary": "provenance_start",
+            "seconds": 0.607826
+          },
+          {
+            "boundary": "provenance_verified",
+            "seconds": 4.182233
+          },
+          {
+            "boundary": "repository",
+            "seconds": 5.17287
+          },
+          {
+            "boundary": "dependencies",
+            "seconds": 7.290005
+          },
+          {
+            "boundary": "firewall",
+            "seconds": 8.17139
+          },
+          {
+            "boundary": "binary",
+            "seconds": 8.40024
+          },
+          {
+            "boundary": "upgrade_snapshot",
+            "seconds": 8.438307
+          },
+          {
+            "boundary": "composer",
+            "seconds": 10.718871
+          },
+          {
+            "boundary": "wp_cli",
+            "seconds": 11.759877
+          },
+          {
+            "boundary": "systemd",
+            "seconds": 12.379349
+          },
+          {
+            "boundary": "health_wait",
+            "seconds": 13.770695
+          },
+          {
+            "boundary": "healthy",
+            "seconds": 19.263033
+          },
+          {
+            "boundary": "scheduled_setup",
+            "seconds": 19.429283
+          },
+          {
+            "boundary": "success",
+            "seconds": 24.046779
+          },
+          {
+            "boundary": "exit",
+            "seconds": 24.067361
+          }
+        ],
+        "stdout_phase_spans": [
+          {
+            "from": "start",
+            "to": "public_download",
+            "duration_seconds": 0.039578
+          },
+          {
+            "from": "public_download",
+            "to": "provenance_start",
+            "duration_seconds": 0.568248
+          },
+          {
+            "from": "provenance_start",
+            "to": "provenance_verified",
+            "duration_seconds": 3.574407
+          },
+          {
+            "from": "provenance_verified",
+            "to": "repository",
+            "duration_seconds": 0.990637
+          },
+          {
+            "from": "repository",
+            "to": "dependencies",
+            "duration_seconds": 2.117135
+          },
+          {
+            "from": "dependencies",
+            "to": "firewall",
+            "duration_seconds": 0.881385
+          },
+          {
+            "from": "firewall",
+            "to": "binary",
+            "duration_seconds": 0.22885
+          },
+          {
+            "from": "binary",
+            "to": "upgrade_snapshot",
+            "duration_seconds": 0.038067
+          },
+          {
+            "from": "upgrade_snapshot",
+            "to": "composer",
+            "duration_seconds": 2.280564
+          },
+          {
+            "from": "composer",
+            "to": "wp_cli",
+            "duration_seconds": 1.041006
+          },
+          {
+            "from": "wp_cli",
+            "to": "systemd",
+            "duration_seconds": 0.619472
+          },
+          {
+            "from": "systemd",
+            "to": "health_wait",
+            "duration_seconds": 1.391346
+          },
+          {
+            "from": "health_wait",
+            "to": "healthy",
+            "duration_seconds": 5.492338
+          },
+          {
+            "from": "healthy",
+            "to": "scheduled_setup",
+            "duration_seconds": 0.16625
+          },
+          {
+            "from": "scheduled_setup",
+            "to": "success",
+            "duration_seconds": 4.617496
+          },
+          {
+            "from": "success",
+            "to": "exit",
+            "duration_seconds": 0.020582
+          }
+        ],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "reinstall-production-scheduler-diagnostics": {
+        "exit_code": 0,
+        "duration_seconds": 0.309203,
+        "stdout_phase_observations": [
+          {
+            "boundary": "start",
+            "seconds": 0
+          },
+          {
+            "boundary": "exit",
+            "seconds": 0.309203
+          }
+        ],
+        "stdout_phase_spans": [
+          {
+            "from": "start",
+            "to": "exit",
+            "duration_seconds": 0.309203
+          }
+        ],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "reinstall-production-loader-inspect": {
+        "exit_code": 0,
+        "duration_seconds": 0.579111,
+        "stdout_phase_observations": [
+          {
+            "boundary": "start",
+            "seconds": 0
+          },
+          {
+            "boundary": "exit",
+            "seconds": 0.579111
+          }
+        ],
+        "stdout_phase_spans": [
+          {
+            "from": "start",
+            "to": "exit",
+            "duration_seconds": 0.579111
+          }
+        ],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      },
+      "reinstall-ssh": {
+        "exit_code": 0,
+        "duration_seconds": 0.477495,
+        "stdout_phase_observations": [
+          {
+            "boundary": "start",
+            "seconds": 0
+          },
+          {
+            "boundary": "exit",
+            "seconds": 0.477495
+          }
+        ],
+        "stdout_phase_spans": [
+          {
+            "from": "start",
+            "to": "exit",
+            "duration_seconds": 0.477495
+          }
+        ],
+        "timing_method": "external monotonic stdout arrival; unchanged installer, no command/function instrumentation"
+      }
+    },
+    "releases": {
+      "base": {
+        "tag": "v0.4.61",
+        "source": "a4cbc10421135acefcd455f9271236a230c0a0fe",
+        "release_id": 461909879,
+        "immutable": true,
+        "assets": {
+          "BRIDGE-CONTRACT.json": {
+            "id": 806243850,
+            "size": 302,
+            "sha256": "05641ea2f20daf3d8f9118d53ebbd67ec43dd0f23a0e8b0065014521751e0c8b"
+          },
+          "fluxo-linux-amd64": {
+            "id": 806243847,
+            "size": 33607842,
+            "sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449"
+          },
+          "fluxo-linux-arm64": {
+            "id": 806243851,
+            "size": 30736546,
+            "sha256": "c0016dd8c205aef6b64ac1831676878d231dcc8ec4a2454f56c092cea538c257"
+          },
+          "fluxo-release-attestation.json": {
+            "id": 806243858,
+            "size": 11039,
+            "sha256": "4095b2bf9230ceac1515d091323caaa57cab0c4dfa64bd6978f52fc252780135"
+          },
+          "install.sh": {
+            "id": 806243852,
+            "size": 225173,
+            "sha256": "e0473cb3b07b8cd61771a53aa2e934d803296275f65ecb0b667b9db4ef635e7f"
+          },
+          "LICENSE": {
+            "id": 806243848,
+            "size": 34523,
+            "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+          },
+          "SHA256SUMS": {
+            "id": 806243862,
+            "size": 491,
+            "sha256": "311d9d0bc6df869dcfe9b6e95fd9bda2f5036476f5edd1fbfb473ed52da652ec"
+          },
+          "TOOLCHAIN-VERSIONS": {
+            "id": 806243857,
+            "size": 1174,
+            "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
+          }
+        },
+        "signed_subjects_verified": [
+          "fluxo-linux-amd64",
+          "fluxo-linux-arm64",
+          "install.sh",
+          "BRIDGE-CONTRACT.json"
+        ],
+        "source_identical_installer": true,
+        "pinned_verifier": {
+          "version": "2.94.0",
+          "archive_sha256": "a757f1ba6db18f4de8cbadb244843a5f89bc75b5e7c6fc127d2bd77fbd12ed62",
+          "executable_sha256": "c2033c14259a3a3b7518a47535e57385a6d3faaba1759e9cf8c1c10dd21d3de9"
+        },
+        "binaries": {
+          "amd64": {
+            "sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449",
+            "goarch": "amd64",
+            "cgo_enabled": false,
+            "source": "a4cbc10421135acefcd455f9271236a230c0a0fe",
+            "vcs_modified": "true",
+            "official_pin_assignments_checked": 19
+          },
+          "arm64": {
+            "sha256": "c0016dd8c205aef6b64ac1831676878d231dcc8ec4a2454f56c092cea538c257",
+            "goarch": "arm64",
+            "cgo_enabled": false,
+            "source": "a4cbc10421135acefcd455f9271236a230c0a0fe",
+            "vcs_modified": "true",
+            "official_pin_assignments_checked": 19
+          }
+        }
+      },
+      "bootstrap": {
+        "tag": "v0.4.55",
+        "source": "e5e27a7925e315150ff43987d474b647613aabfa",
+        "release_id": 454442567,
+        "immutable": true,
+        "assets": {
+          "BRIDGE-CONTRACT.json": {
+            "id": 779045816,
+            "size": 196,
+            "sha256": "3bb862c81da245126259f836a5585e4b95efcd5ac9991808a43edf4a333dc343"
+          },
+          "fluxo-linux-amd64": {
+            "id": 779045820,
+            "size": 32321698,
+            "sha256": "4be2cf6e84a9c0412f313721dedf432d227a2a1f1b17197639c0c1c6f7d4a418"
+          },
+          "fluxo-linux-arm64": {
+            "id": 779045814,
+            "size": 29491362,
+            "sha256": "0e9f87f7d240afbdcbe7f5f3b2506d5e097ccf1dc092e34ed67968e1466eb02c"
+          },
+          "fluxo-release-attestation.json": {
+            "id": 779045817,
+            "size": 11219,
+            "sha256": "410bd4e5b4ee1e474654b58c693d3c720dc5208b5949136cd07078fa299c3638"
+          },
+          "install.sh": {
+            "id": 779045822,
+            "size": 212103,
+            "sha256": "c0e9936b8b4ecbcf2a61aa28feaa081c17d962e2bc8fa40a4179055796d830f1"
+          },
+          "LICENSE": {
+            "id": 779045821,
+            "size": 34523,
+            "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+          },
+          "SHA256SUMS": {
+            "id": 779045819,
+            "size": 491,
+            "sha256": "b624fb6f66034f5ded2ceac08e6a767b6c5cd50cd1babc2821b20cab40d73a0b"
+          },
+          "TOOLCHAIN-VERSIONS": {
+            "id": 779045813,
+            "size": 1174,
+            "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
+          }
+        },
+        "signed_subjects_verified": [
+          "fluxo-linux-amd64",
+          "fluxo-linux-arm64",
+          "install.sh",
+          "BRIDGE-CONTRACT.json"
+        ],
+        "source_identical_installer": true,
+        "pinned_verifier": {
+          "version": "2.94.0",
+          "archive_sha256": "a757f1ba6db18f4de8cbadb244843a5f89bc75b5e7c6fc127d2bd77fbd12ed62",
+          "executable_sha256": "c2033c14259a3a3b7518a47535e57385a6d3faaba1759e9cf8c1c10dd21d3de9"
+        },
+        "binaries": {
+          "amd64": {
+            "sha256": "4be2cf6e84a9c0412f313721dedf432d227a2a1f1b17197639c0c1c6f7d4a418",
+            "goarch": "amd64",
+            "cgo_enabled": false,
+            "source": "e5e27a7925e315150ff43987d474b647613aabfa",
+            "vcs_modified": "true",
+            "official_pin_assignments_checked": 19
+          },
+          "arm64": {
+            "sha256": "0e9f87f7d240afbdcbe7f5f3b2506d5e097ccf1dc092e34ed67968e1466eb02c",
+            "goarch": "arm64",
+            "cgo_enabled": false,
+            "source": "e5e27a7925e315150ff43987d474b647613aabfa",
+            "vcs_modified": "true",
+            "official_pin_assignments_checked": 19
+          }
+        }
+      },
+      "bridge": {
+        "tag": "v0.4.59",
+        "source": "df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003",
+        "release_id": 461804133,
+        "immutable": true,
+        "assets": {
+          "BRIDGE-CONTRACT.json": {
+            "id": 805731944,
+            "size": 196,
+            "sha256": "3bb862c81da245126259f836a5585e4b95efcd5ac9991808a43edf4a333dc343"
+          },
+          "fluxo-linux-amd64": {
+            "id": 805731947,
+            "size": 32329890,
+            "sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6"
+          },
+          "fluxo-linux-arm64": {
+            "id": 805731948,
+            "size": 29491362,
+            "sha256": "29b86c9107dfcef8c59e898479edf3de1a7dabae3664dacc04be264829f586ef"
+          },
+          "fluxo-release-attestation.json": {
+            "id": 805731949,
+            "size": 10843,
+            "sha256": "b8a172b26352bc819acfb6afefad9db131b3fc31629aee726070dd647bfe4b59"
+          },
+          "install.sh": {
+            "id": 805731945,
+            "size": 212108,
+            "sha256": "c74b846ed6328c8e2674c4ff9a99d50db6154ce3826d4c23e700200f89e9c12c"
+          },
+          "LICENSE": {
+            "id": 805731950,
+            "size": 34523,
+            "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+          },
+          "SHA256SUMS": {
+            "id": 805731943,
+            "size": 491,
+            "sha256": "1c00d44274fe7f53ac595c6bd8612477be00cce7a9680290db9f0b94b5ed4dca"
+          },
+          "TOOLCHAIN-VERSIONS": {
+            "id": 805731953,
+            "size": 1174,
+            "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
+          }
+        },
+        "signed_subjects_verified": [
+          "fluxo-linux-amd64",
+          "fluxo-linux-arm64",
+          "install.sh",
+          "BRIDGE-CONTRACT.json"
+        ],
+        "source_identical_installer": true,
+        "pinned_verifier": {
+          "version": "2.94.0",
+          "archive_sha256": "a757f1ba6db18f4de8cbadb244843a5f89bc75b5e7c6fc127d2bd77fbd12ed62",
+          "executable_sha256": "c2033c14259a3a3b7518a47535e57385a6d3faaba1759e9cf8c1c10dd21d3de9"
+        },
+        "binaries": {
+          "amd64": {
+            "sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6",
+            "goarch": "amd64",
+            "cgo_enabled": false,
+            "source": "df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003",
+            "vcs_modified": "true",
+            "official_pin_assignments_checked": 19
+          },
+          "arm64": {
+            "sha256": "29b86c9107dfcef8c59e898479edf3de1a7dabae3664dacc04be264829f586ef",
+            "goarch": "arm64",
+            "cgo_enabled": false,
+            "source": "df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003",
+            "vcs_modified": "true",
+            "official_pin_assignments_checked": 19
+          }
+        }
+      }
+    },
+    "scope": "authentic public v0.4.55 preparation -> v0.4.59 -> v0.4.61 -> ordinary base update",
+    "node_preservation_required": false,
+    "data_fixture_created_after_corrected_bridge": true,
+    "excluded_claims": [
+      "fresh install",
+      "native ARM",
+      "optional runtime installation/update",
+      "application deployment/update",
+      "reboot",
+      "live ACME"
+    ],
+    "stage": "api POST /crons/4/run",
+    "public_asset_relay": {
+      "verified_before_native_execution": true,
+      "asset_count": 8,
+      "both_architectures": true,
+      "private_files_exported": false
+    },
+    "new_public_feature_markers": {
+      "amd64": {
+        "system_network_nginx_markers": [
+          "Automatic security updates",
+          "Password Protection",
+          "Allow wildcard subdomains",
+          "Nginx update instructions",
+          "Reload Nginx",
+          "Last successful check",
+          "Run these commands over SSH.",
+          "Traffic history range",
+          "All retained history",
+          "Running kernel",
+          "Earlier dates are unavailable.",
+          "Server restart required",
+          "Fluxo is reconnecting automatically."
+        ],
+        "all_present": true
+      },
+      "arm64": {
+        "system_network_nginx_markers": [
+          "Automatic security updates",
+          "Password Protection",
+          "Allow wildcard subdomains",
+          "Nginx update instructions",
+          "Reload Nginx",
+          "Last successful check",
+          "Run these commands over SSH.",
+          "Traffic history range",
+          "All retained history",
+          "Running kernel",
+          "Earlier dates are unavailable.",
+          "Server restart required",
+          "Fluxo is reconnecting automatically."
+        ],
+        "all_present": true
+      }
+    },
+    "bridge_admission": {
+      "exact_source_and_images": true,
+      "experimental_predecessors_admitted": false,
+      "stable_bridge_policy": "v0.4.59"
+    },
+    "fixture_directories": [
+      {
+        "path": "/usr",
+        "uid": 0,
+        "gid": 0,
+        "mode_before": "0o755",
+        "symlink": false,
+        "mode_after": "0o755"
+      },
+      {
+        "path": "/usr/share",
+        "uid": 0,
+        "gid": 0,
+        "mode_before": "0o777",
+        "symlink": false,
+        "fixture_permissions_hardened": true,
+        "mode_after": "0o755"
+      },
+      {
+        "path": "/usr/share/keyrings",
+        "uid": 0,
+        "gid": 0,
+        "mode_before": "0o777",
+        "symlink": false,
+        "fixture_permissions_hardened": true,
+        "mode_after": "0o755"
+      },
+      {
+        "path": "/usr/local",
+        "uid": 0,
+        "gid": 0,
+        "mode_before": "0o755",
+        "symlink": false,
+        "mode_after": "0o755"
+      },
+      {
+        "path": "/usr/local/bin",
+        "uid": 0,
+        "gid": 0,
+        "mode_before": "0o777",
+        "symlink": false,
+        "fixture_permissions_hardened": true,
+        "mode_after": "0o755"
+      },
+      {
+        "path": "/usr/local/sbin",
+        "uid": 0,
+        "gid": 0,
+        "mode_before": "0o755",
+        "symlink": false,
+        "mode_after": "0o755"
+      },
+      {
+        "path": "/etc",
+        "uid": 0,
+        "gid": 0,
+        "mode_before": "0o755",
+        "symlink": false,
+        "mode_after": "0o755"
+      },
+      {
+        "path": "/etc/apt",
+        "uid": 0,
+        "gid": 0,
+        "mode_before": "0o755",
+        "symlink": false,
+        "mode_after": "0o755"
+      },
+      {
+        "path": "/etc/apt/sources.list.d",
+        "uid": 0,
+        "gid": 0,
+        "mode_before": "0o755",
+        "symlink": false,
+        "mode_after": "0o755"
+      },
+      {
+        "path": "/etc/apt/preferences.d",
+        "uid": 0,
+        "gid": 0,
+        "mode_before": "0o755",
+        "symlink": false,
+        "mode_after": "0o755"
+      }
+    ],
+    "nginx_fixture_permissions": [
+      [
+        "/usr/share/nginx",
+        511
+      ],
+      [
+        "/usr/share/nginx/html",
+        511
+      ],
+      [
+        "/usr/share/nginx/html/index.html",
+        511
+      ]
+    ],
+    "limits_vendor_archive_sha256": "c8e86ef52e3a743dc67d90f4c6654f7f529deafa6a523fe9076e809785aeea18",
+    "limits_fixture_before": "0adf64deecea56e9ed5c2229db357900218b10b76f7e69830c9d209347896206",
+    "limits_fixture_after": "0adf64deecea56e9ed5c2229db357900218b10b76f7e69830c9d209347896206",
+    "ci_apt_configuration_inventory": {
+      "90-index-targets": "bed2d7fb221486ac8973f5b42da90c5afcc48b58e390bd7f89bc29b9818e241e",
+      "50command-not-found": "3a6f9f5244e49bee66ce65101fb73e16ba90f7a6cbd19befeefdf2c63209e2f1",
+      "70debconf": "db749e19baf3b72ca2c157c70c52522cae23d94bc8b2dc5793fd43d427445367",
+      "01autoremove": "35b4360d9126e5e5efc1ce42cea8a957ba42921de749ad8502922d536c9f385c",
+      "99needrestart": "d453d945957bf2fb33a26cb74eacd38244291919715a1bb1d6179d0290c95c52",
+      "10dpkg-options": "21dd9d6fa9dd4a81c1c21eb3a095c0bdd3943e80806620f4b9f2abffbbfeffaf",
+      "10periodic": "82d9ce0d3f5d2c66945d8a1267445e9955409d1ef3cb9934107adccb46bf5f6a",
+      "50appstream": "8e89df0e4cfa24c7db4a165e776f40af7e0477f0d290bea4334edf6655db72bd",
+      "15update-stamp": "174cdb519fd06372847e23c20db869b2ff4b593252c0d2a6274d770eae2d92c9",
+      "02autoremove-postgresql": "66ba028b70c0ae78940bc1bc3cbec070316550b00180034113aa3d4057e93227",
+      "20packagekit": "549185db9256e57eaa25406d25ff52c339155cba1e5318148f1893bf728463c3",
+      "99-phased-updates": "5f37721464492e10f8062995cd99c64333216962b9af8e0b3167e894c94a4fe3",
+      "10apt-autoremove": "ff5162aa43f48a2b48c0fd995b77a288a7325e8d1cae3eff5e91a4c2811f9217",
+      "01-vendor-ubuntu": "364d5eeac5475b7dddfd629899ea88b91ed8d8e8e319c29bb9dbd6772e87ed55",
+      "20snapd.conf": "4f1a710936d83d53caa575af269db4311d7b461bdb1bb94ced5b1d331b0886ac",
+      "99bad_proxy": "42fcd394b7afc3a69473145d34266c69f8cba3ebecd573e61f0a9c5f448a6ec7",
+      "20apt-esm-hook.conf": "f7ab45bab1355711fcd031d78299cc3c7767654e7bf3f66a716ee3f2eae93733",
+      "99update-notifier": "c01bac21ce3df26d6a5ef0bcd6fae53c924d6915121f20f1d412824367bfe930",
+      "90assumeyes": "8f510b179758cb2266d2fca36c0c3d41a52bbb5d4ee35980e686d2d170565ddd",
+      "zz-retries": "0c21b1954807974c2d023e93c6ff62bffb52c55a4e1ad3cd8322e01a9c19f64b",
+      "99github-actions": "6c3422d8c28987ca319f9f6bee83e9ce03665a538f26c369571c8352c0431b31",
+      "80-retries": "cf1542296518fcb4f5cd2a05c2f9765e5d9ba80dd3150dc8f5301a69563106b4",
+      "20archive": "4a569793b6a530904ff0dfd160bbc069c8a5b247d72f5756d62e6aeb31eabfdc"
+    },
+    "apt_fixture_profile": "required-vendor-snippets-only; CI additions archived",
+    "biarch_loader_fixture": {
+      "path": "/etc/ld.so.conf.d/zz_i386-biarch-compat.conf",
+      "original_sha256": "4e3c617050427d51497a0e5969b0159421580cf5e7c9649e39f45b5e2fcb47b6",
+      "archived_search_paths": [
+        "/lib32",
+        "/usr/lib32"
+      ],
+      "production_validation_changed": false,
+      "restored": true
+    },
+    "source_fixtures": [
+      {
+        "path": "/etc/apt/sources.list.d/ubuntu.sources",
+        "before_sha256": "4508181e0dd5578c33d1247db48ab4847910b25da85e0789c8e7b3140d1fb289"
+      }
+    ],
+    "python_local_fixture": "/usr/local/lib/python3.12/dist-packages",
+    "native_systemd_packages": {
+      "libnss-systemd": "255.4-1ubuntu8.19",
+      "libpam-systemd": "255.4-1ubuntu8.19",
+      "libsystemd-shared": "255.4-1ubuntu8.19",
+      "libsystemd0": "255.4-1ubuntu8.19",
+      "libudev1": "255.4-1ubuntu8.19",
+      "systemd": "255.4-1ubuntu8.19"
+    },
+    "ubuntu_key_fixture": {
+      "sha256": "80a36b0a6de2f69f49d2df75ef473ccde121e9e190b9ea01d20a4f63778d5c31",
+      "version": "2023.11.28.1",
+      "changed_mode_only": true,
+      "original_mode": "0o777",
+      "restored": true
+    },
+    "hosted_javascript_shims_archived": [
+      "corepack",
+      "node",
+      "npm",
+      "npx",
+      "yarn",
+      "yarnpkg"
+    ],
+    "predecessor_preparation_observer": {
+      "external_only": true,
+      "installer_inputs_unchanged": true,
+      "raw_trace_exported": false,
+      "stderr_exported_only_on_failure": true
+    },
+    "existing_predecessor_fixture": {
+      "tag": "v0.4.55",
+      "source": "e5e27a7925e315150ff43987d474b647613aabfa",
+      "image_sha256": "4be2cf6e84a9c0412f313721dedf432d227a2a1f1b17197639c0c1c6f7d4a418",
+      "all_eight_assets_and_four_attestations_verified": true,
+      "preparation": "normal_exact_signed_public055_installer",
+      "normal_first_install": {
+        "installed_sha256": "4be2cf6e84a9c0412f313721dedf432d227a2a1f1b17197639c0c1c6f7d4a418",
+        "running_proc_exe_sha256": "4be2cf6e84a9c0412f313721dedf432d227a2a1f1b17197639c0c1c6f7d4a418",
+        "execution_compatible": true
+      },
+      "normal_current_install": {
+        "installed_sha256": "4be2cf6e84a9c0412f313721dedf432d227a2a1f1b17197639c0c1c6f7d4a418",
+        "running_proc_exe_sha256": "4be2cf6e84a9c0412f313721dedf432d227a2a1f1b17197639c0c1c6f7d4a418",
+        "execution_compatible": true
+      },
+      "installer_flags": [
+        "--db-engine=none",
+        "--no-redis",
+        "--no-node",
+        "--no-python",
+        "--no-harden-ssh"
+      ],
+      "dependencies_managed_by_normal_installer": true,
+      "normal_predecessor_installer_path": "normal_same_version_compatibility_shortcut",
+      "normal_same_version_installer_compatibility": true,
+      "fresh_base060_install_claimed": false,
+      "manual_authority_or_ack_edits": false
+    },
+    "bootstrap_loading_before_corrected_bridge": {
+      "schema": 5,
+      "established": false,
+      "format_completion_is_not_loading_proof": true
+    },
+    "bridge_installed": {
+      "installed_sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6",
+      "running_proc_exe_sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6",
+      "execution_compatible": true,
+      "native_version": true,
+      "signed_contract_matches": true,
+      "healthy_tls_api": true,
+      "embedded_ui_served": true,
+      "optional_profile_features": [
+        "certbot-manual-nohooks-v1",
+        "imagick-3.8.1-im6-q16-composer-startup-v1",
+        "nginx-conditional-v1",
+        "nginx-conditional-v2"
+      ]
+    },
+    "bridge_initial_loader": {
+      "production_cli_qualified": true,
+      "engine": "cron",
+      "same_saved_and_candidate": true,
+      "policy_hash": "28f2cf5f45fd639597188b3b5b2ae22cb27519e1c07e34ce244f1fd2d12d4831",
+      "runtime_hash": "3b297e40fa41864e8b77250c86b2f89b54ddc5c3f8dece592a64fe23d4daae49",
+      "schema": 5,
+      "established": true,
+      "current_published": true,
+      "enabled_count": 0,
+      "acknowledged_enabled_count": 0,
+      "epoch_id_sha256": "4a4f4887a6685995ce6a7dea6dd5a4c5d0a219c40ac6f6c5ba4a9bb36b4a2881",
+      "zero_job_shortcut_used": false
+    },
+    "bridge_current_installer_path": "normal_same_version_compatibility_shortcut",
+    "bridge_current_installed": {
+      "installed_sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6",
+      "running_proc_exe_sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6",
+      "execution_compatible": true,
+      "native_version": true,
+      "signed_contract_matches": true,
+      "healthy_tls_api": true,
+      "embedded_ui_served": true,
+      "optional_profile_features": [
+        "certbot-manual-nohooks-v1",
+        "imagick-3.8.1-im6-q16-composer-startup-v1",
+        "nginx-conditional-v1",
+        "nginx-conditional-v2"
+      ]
+    },
+    "bridge_current_loader": {
+      "production_cli_qualified": true,
+      "engine": "cron",
+      "same_saved_and_candidate": true,
+      "policy_hash": "28f2cf5f45fd639597188b3b5b2ae22cb27519e1c07e34ce244f1fd2d12d4831",
+      "runtime_hash": "3b297e40fa41864e8b77250c86b2f89b54ddc5c3f8dece592a64fe23d4daae49",
+      "schema": 5,
+      "established": true,
+      "current_published": true,
+      "enabled_count": 0,
+      "acknowledged_enabled_count": 0,
+      "epoch_id_sha256": "4a4f4887a6685995ce6a7dea6dd5a4c5d0a219c40ac6f6c5ba4a9bb36b4a2881",
+      "zero_job_shortcut_used": false
+    },
+    "bridge_application": {
+      "named_admin_login": true,
+      "admin_settings": true,
+      "html_http": true,
+      "ssh_public_key_login": true
+    },
+    "bridge_root_execution": {
+      "passed": true,
+      "genuine_receipt": true,
+      "completed_result_profile": true,
+      "natural_drain": true,
+      "consumed_replay_refused": true,
+      "yearly_cron_retained": true,
+      "helper_sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6",
+      "live_acme": false
+    },
+    "bridge_scheduler": {
+      "genuine_cron": true,
+      "genuine_loader_ack": true,
+      "consumed_bootstrap_seal": true,
+      "authenticated_public_dispatcher_helper_and_proc_worker": true,
+      "helper_sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6",
+      "dispatcher_sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6",
+      "current_panel_sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6",
+      "predecessor_helper_retained": false,
+      "unprivileged_php": true,
+      "natural_drain": true,
+      "registered_job_retained": true
+    },
+    "predecessor_startup_checks_finished": true,
+    "predecessor_check_wait_seconds": 0.0,
+    "base_installed": {
+      "installed_sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449",
+      "running_proc_exe_sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449",
+      "execution_compatible": true,
+      "native_version": true,
+      "signed_contract_matches": true,
+      "healthy_tls_api": true,
+      "embedded_ui_served": true,
+      "optional_profile_features": [
+        "certbot-manual-nohooks-v1",
+        "imagick-3.8.1-im6-q16-composer-startup-v1",
+        "nginx-conditional-v1",
+        "nginx-conditional-v2"
+      ]
+    },
+    "base_initial_loader": {
+      "production_cli_qualified": true,
+      "engine": "cron",
+      "same_saved_and_candidate": true,
+      "policy_hash": "28f2cf5f45fd639597188b3b5b2ae22cb27519e1c07e34ce244f1fd2d12d4831",
+      "runtime_hash": "3b297e40fa41864e8b77250c86b2f89b54ddc5c3f8dece592a64fe23d4daae49",
+      "schema": 5,
+      "established": true,
+      "current_published": true,
+      "enabled_count": 1,
+      "acknowledged_enabled_count": 1,
+      "epoch_id_sha256": "048a15e1c03a6538e90c1d1ef03854f51177c48a7c2f007a5d3eb3c7f433f2c4",
+      "zero_job_shortcut_used": false
+    },
+    "predecessor_preserved": true,
+    "retention_checks_start": "base",
+    "base_application": {
+      "named_admin_login": true,
+      "admin_settings": true,
+      "html_http": true,
+      "ssh_public_key_login": true
+    },
+    "base_retention": {
+      "retention_days": 0,
+      "retained_requests": 1,
+      "real_nginx_request": true,
+      "manual_policy_survived_update": false,
+      "master_enabled": true,
+      "site_enabled": true
+    },
+    "base_root_execution": {
+      "passed": true,
+      "genuine_receipt": true,
+      "completed_result_profile": true,
+      "natural_drain": true,
+      "consumed_replay_refused": true,
+      "yearly_cron_retained": true,
+      "helper_sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6",
+      "live_acme": false
+    },
+    "base_scheduler": {
+      "genuine_cron": true,
+      "genuine_loader_ack": true,
+      "consumed_bootstrap_seal": true,
+      "authenticated_public_dispatcher_helper_and_proc_worker": true,
+      "helper_sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449",
+      "dispatcher_sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449",
+      "current_panel_sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449",
+      "predecessor_helper_retained": false,
+      "unprivileged_php": true,
+      "natural_drain": true,
+      "registered_job_retained": true
+    },
+    "base_retention_snapshot": {
+      "retention_days": 0,
+      "retained_requests": 2,
+      "real_nginx_request": true,
+      "manual_policy_survived_update": false,
+      "master_enabled": true,
+      "site_enabled": true
+    },
+    "reinstall_installed": {
+      "installed_sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449",
+      "running_proc_exe_sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449",
+      "execution_compatible": true,
+      "native_version": true,
+      "signed_contract_matches": true,
+      "healthy_tls_api": true,
+      "embedded_ui_served": true,
+      "optional_profile_features": [
+        "certbot-manual-nohooks-v1",
+        "imagick-3.8.1-im6-q16-composer-startup-v1",
+        "nginx-conditional-v1",
+        "nginx-conditional-v2"
+      ]
+    },
+    "reinstall_loader": {
+      "production_cli_qualified": true,
+      "engine": "cron",
+      "same_saved_and_candidate": true,
+      "policy_hash": "28f2cf5f45fd639597188b3b5b2ae22cb27519e1c07e34ce244f1fd2d12d4831",
+      "runtime_hash": "3b297e40fa41864e8b77250c86b2f89b54ddc5c3f8dece592a64fe23d4daae49",
+      "schema": 5,
+      "established": true,
+      "current_published": true,
+      "enabled_count": 1,
+      "acknowledged_enabled_count": 1,
+      "epoch_id_sha256": "048a15e1c03a6538e90c1d1ef03854f51177c48a7c2f007a5d3eb3c7f433f2c4",
+      "zero_job_shortcut_used": false
+    },
+    "reinstall_preserved": true,
+    "reinstall_retention": {
+      "retention_days": 0,
+      "retained_requests": 3,
+      "real_nginx_request": true,
+      "manual_policy_survived_update": true,
+      "master_enabled": false,
+      "site_enabled": true
+    },
+    "reinstall_application": {
+      "named_admin_login": true,
+      "admin_settings": true,
+      "html_http": true,
+      "ssh_public_key_login": true
+    },
+    "reinstall_root_execution": {
+      "passed": true,
+      "genuine_receipt": true,
+      "completed_result_profile": true,
+      "natural_drain": true,
+      "consumed_replay_refused": true,
+      "yearly_cron_retained": true,
+      "helper_sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6",
+      "live_acme": false
+    },
+    "reinstall_scheduler": {
+      "genuine_cron": true,
+      "genuine_loader_ack": true,
+      "consumed_bootstrap_seal": true,
+      "authenticated_public_dispatcher_helper_and_proc_worker": true,
+      "helper_sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449",
+      "dispatcher_sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449",
+      "current_panel_sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449",
+      "predecessor_helper_retained": false,
+      "unprivileged_php": true,
+      "natural_drain": true,
+      "registered_job_retained": true
+    },
+    "busy_preserve_scope": "Optional Node preservation and runtime apply are excluded from this case",
+    "public_base_delivery": true,
+    "fixture_cleanup_passed": true,
+    "runtime_fixture_cleanup_passed": true,
+    "hosted_javascript_originals_restored": true,
+    "cleanup_error_types": [],
+    "timing_caveats": [
+      "Output arrival approximates existing phase boundaries; silent work is grouped.",
+      "Public downloads/signature verification included; later phases use warm caches.",
+      "Only the AMD64 bridge handoff and ordinary base update are selected; no optional runtime/apply, reboot, native ARM or universal speedup claim."
+    ]
+  },
+  "independent_cached_byte_verification": {
+    "passed": true,
+    "tag": "v0.4.61",
+    "source": "a4cbc10421135acefcd455f9271236a230c0a0fe",
+    "release_id": 461909879,
+    "assets": {
+      "BRIDGE-CONTRACT.json": {
+        "id": 806243850,
+        "size": 302,
+        "sha256": "05641ea2f20daf3d8f9118d53ebbd67ec43dd0f23a0e8b0065014521751e0c8b"
+      },
+      "fluxo-linux-amd64": {
+        "id": 806243847,
+        "size": 33607842,
+        "sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449"
+      },
+      "fluxo-linux-arm64": {
+        "id": 806243851,
+        "size": 30736546,
+        "sha256": "c0016dd8c205aef6b64ac1831676878d231dcc8ec4a2454f56c092cea538c257"
+      },
+      "fluxo-release-attestation.json": {
+        "id": 806243858,
+        "size": 11039,
+        "sha256": "4095b2bf9230ceac1515d091323caaa57cab0c4dfa64bd6978f52fc252780135"
+      },
+      "install.sh": {
+        "id": 806243852,
+        "size": 225173,
+        "sha256": "e0473cb3b07b8cd61771a53aa2e934d803296275f65ecb0b667b9db4ef635e7f"
+      },
+      "LICENSE": {
+        "id": 806243848,
+        "size": 34523,
+        "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+      },
+      "SHA256SUMS": {
+        "id": 806243862,
+        "size": 491,
+        "sha256": "311d9d0bc6df869dcfe9b6e95fd9bda2f5036476f5edd1fbfb473ed52da652ec"
+      },
+      "TOOLCHAIN-VERSIONS": {
+        "id": 806243857,
+        "size": 1174,
+        "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
+      }
+    },
+    "binaries": {
+      "amd64": {
+        "sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449",
+        "goarch": "amd64",
+        "cgo_enabled": false,
+        "source": "a4cbc10421135acefcd455f9271236a230c0a0fe",
+        "vcs_modified": "true",
+        "official_pin_assignments_checked": 19
+      },
+      "arm64": {
+        "sha256": "c0016dd8c205aef6b64ac1831676878d231dcc8ec4a2454f56c092cea538c257",
+        "goarch": "arm64",
+        "cgo_enabled": false,
+        "source": "a4cbc10421135acefcd455f9271236a230c0a0fe",
+        "vcs_modified": "true",
+        "official_pin_assignments_checked": 19
+      }
+    },
+    "signed_subjects": [
+      "fluxo-linux-amd64",
+      "fluxo-linux-arm64",
+      "install.sh",
+      "BRIDGE-CONTRACT.json"
+    ],
+    "exact_version": "fluxo version 0.4.61",
+    "contract": {
+      "admission": "automatic-normal-installer",
+      "base_contract": "fluxo.base.v1",
+      "bridge_release": "v0.4.59",
+      "certification": "optional-legacy-stopped-panel-command",
+      "contract": "fluxo.bridge.v1",
+      "historical_startup_supported": false,
+      "recovery_policy": "retain-current-and-historical-live-recovery",
+      "role": "base"
+    },
+    "embedded_ui_markers": [
+      "scheduled-job loading has not been verified for systemd",
+      "255.4-1ubuntu8.19",
+      "scheduled-job loading has not finished verification"
+    ],
+    "skill_excluded": true,
+    "scope": "Public byte/signature/source/metadata verification; separate source-native report scope retained; no public installed-server/native ARM claim"
+  },
+  "source_checks": {
+    "ui": "193 TAP plus 8 console checks",
+    "builds": "UI typecheck/build and site/demo/functions/SSR/docs build passed before tagging; official build repeats UI/site/full Go and both binary builds.",
+    "mobile_geometry": "16 private Chromium extracted-template cases with synthetic data; actual full live app and real mobile hardware not claimed.",
+    "restart_fix": "scripts/ci/evidence/base-restart-dismissal-source-qualification.json"
+  },
+  "sury_check": {
+    "checked_at": "2026-11-28T22:35:53.817803+00:00",
+    "repository": "https://packages.sury.org/php/dists/noble/",
+    "package_or_service_changes": false,
+    "signature_verified": true,
+    "index": "main/binary-amd64/Packages.xz",
+    "expected_size": 230788,
+    "actual_size": 230788,
+    "expected_sha256": "bca37d60e02f819f1434b06144ac36e2c5bbb630305444c45535e2ea8de5afd0",
+    "actual_sha256": "bca37d60e02f819f1434b06144ac36e2c5bbb630305444c45535e2ea8de5afd0",
+    "matches_signed_index": true
+  },
+  "logs": [
+    {
+      "path": ".base-validation/base061/native/report.json",
+      "sha256": "c6112af954cfb896475fbe89127fd6a3eff4fe15820494f83ee4763dd08b5bf7"
+    },
+    {
+      "path": ".base-validation/base061/local-proof/verified-public-release.json",
+      "sha256": "ceba41f808d017ea630bfa50463f1c40452336daa366202926eaa798e3ec1a08"
+    },
+    {
+      "path": ".base-validation/base061/native-workflow.log",
+      "sha256": "77bca9669914f09ec7369a0d6eba44d83f0658bb4468f2988a3e2ee60e2e0352"
+    },
+    {
+      "path": ".base-validation/base061/sury-recheck-20261128T223553Z/check.json",
+      "sha256": "6801eed2c9682a3d61af917af17acfc8365d0ef3bbedcefe3e87b78a884cb1fb"
+    }
+  ],
+  "boundaries": {
+    "excluded_native_claims": [
+      "fresh install",
+      "native ARM",
+      "optional runtime installation/update",
+      "application deployment/update",
+      "reboot",
+      "live ACME"
+    ],
+    "no_customer_vps_or_local_vm_actions": true,
+    "backend_installer_toolpins_unchanged_since_060": true,
+    "old_public_gate_records_preserved": true,
+    "no_new_profile_trust_schema_floor_or_historical_writer": true
+  },
+  "promotion_readiness": {
+    "qualified_for_requested_main_latest_promotion": true,
+    "main_before": "34e90bc6252ea2d652869915d47bcc9cb2d19658",
+    "latest_before": "v0.4.58",
+    "fixture_does_not_promote": "production_approved/promotion_performed in the original fixture remain false by design; coordinator owns the later main/latest step."
+  }
+}
