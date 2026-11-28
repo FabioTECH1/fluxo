@@ -1,0 +1,9 @@
+# v0.4.61 source preparation
+
+Source `31b430dd981d52b3c1b71ce9c4b42d51d93e216c` on `release/base-0.4.61` contains the approved restart-dismissal fix, mobile header version/theme swap, one-line Recent Sites domain truncation and responsive Create Site account/organization alignment. Package/lock versions and current installer/CLI guidance are prepared for v0.4.61; the changelog remains Unreleased. The exact v0.4.59 bridge policy and all backend/installer/toolpin/release-build bytes remain unchanged from immutable v0.4.60.
+
+Validation passed: 193 UI TAP tests plus 8 console checks; dashboard typecheck/build; full site/demo/functions/SSR/prerender/docs build. Sixteen private Chromium geometry cases covered header/menu/domain rendering with synthetic data at 320, 390, 767 and 1280 pixels, both themes and open/closed menu states. The approved form reference uses actual shared components and was inspected at 390 dark and 728 light. These are frontend/source checks, not public binary, native upgrade, reboot or mobile hardware acceptance.
+
+The bounded read-only Sury recheck verified its InRelease signature with the existing embedded key. The signed AMD64 index expects 230776 bytes / `f87c33c6ccc232fdc883e77f65fa496ba939db3b858aeb73b9a5f1528ab968f8`, but the response contains 230832 bytes / `216d1a91f38b6c31940cd7ed992ab644e2147fa04f195931ddab4399dfb4e57d`. Verification still fails. No trust bypass, package/repository/service change or unchanged native rerun was performed.
+
+The user conditioned publication on Sury passing. No v0.4.61 tag, official build or assets were created; main/latest and the immutable v0.4.59/v0.4.60 releases remain unchanged. The old public gate and its failures remain separately recorded; this source preparation does not clear them. See the companion JSON for exact log hashes and references.

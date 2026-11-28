@@ -1,0 +1,69 @@
+{
+  "source": "31b430dd981d52b3c1b71ce9c4b42d51d93e216c",
+  "branch": "release/base-0.4.61",
+  "state": "prepared_source_only_external_repository_blocked",
+  "checked_at": "2026-11-28T20:49:45.670138+00:00",
+  "changes": [
+    "Keep completed restart dismissal through reconnection errors, reloads and navigation; retain genuine new restart/service observations and fresh confirmation gates.",
+    "Swap mobile header version and theme locations; truncate long Recent Sites domains on one line with full title.",
+    "Apply approved Create Site account/organization stacked mobile layout and aligned 40px controls.",
+    "Prepare package/lock versions and current installation/bridge/CLI documentation for v0.4.61."
+  ],
+  "validation": {
+    "ui": "193 TAP plus 8 console checks passed",
+    "dashboard": "Typecheck and production build passed",
+    "site": "Full functions/demo/SSR/prerender/docs build passed",
+    "geometry": "16 private Chromium cases using actual extracted header/Recent Sites templates and production CSS at 320/390/767/1280, both themes and menu states; synthetic data, not mobile hardware/native/full-app boot proof.",
+    "form_reference": "Approved real-component simulation at 390 dark and 728 light; no additional live API/provisioning claim.",
+    "backend_and_installer": "Byte-identical to immutable v0.4.60; no new backend tests or native reboot/upgrade claim."
+  },
+  "sury_recheck": {
+    "checked_at": "2026-11-28T20:47:45.776348+00:00",
+    "repository": "https://packages.sury.org/php/dists/noble/",
+    "package_or_service_changes": false,
+    "signature_verified": true,
+    "index": "main/binary-amd64/Packages.xz",
+    "expected_size": 230776,
+    "actual_size": 230832,
+    "expected_sha256": "f87c33c6ccc232fdc883e77f65fa496ba939db3b858aeb73b9a5f1528ab968f8",
+    "actual_sha256": "216d1a91f38b6c31940cd7ed992ab644e2147fa04f195931ddab4399dfb4e57d",
+    "matches_signed_index": false
+  },
+  "logs": [
+    {
+      "path": ".base-validation/base061/ui-tests.log",
+      "sha256": "47e9114505d440fabda745372be65484b91cfa8bd8538a27de4328d779578ae5"
+    },
+    {
+      "path": ".base-validation/base061/ui-build.log",
+      "sha256": "df70562ecf0256eaaea0e3582a8b0d5ba909b9166d4ff90fc779ff556e1ecf85"
+    },
+    {
+      "path": ".base-validation/base061/site-build.log",
+      "sha256": "3af56a077bb566e3c0f1df6dff41283b77fb516358ced70cd71d7c00e2abcd05"
+    },
+    {
+      "path": ".base-validation/mobile-header/checks.json",
+      "sha256": "81a701613f390b92d85a01a002c53ef89901cb05ae9942fc6917413c7b2a0b23"
+    },
+    {
+      "path": ".base-validation/base061/sury-recheck/check.json",
+      "sha256": "b89f473bbe120ab67cd8a16c01a1398037996c0cdab19dc7231e014c78603091"
+    },
+    {
+      "path": ".base-validation/base061/sury-recheck/signature.log",
+      "sha256": "de1abf2cc45c3ca1303d2241ec6eaecba9e125c5ce750a41041fa07ca0f0aa34"
+    }
+  ],
+  "publication": {
+    "v0.4.61_tag_or_build_or_assets": false,
+    "main_or_latest_promotion": false,
+    "historical_v0.4.59_v0.4.60_immutable_assets_modified": false,
+    "reason": "User conditioned publication/promotion on a successful Sury check. The signed size and SHA256 still differ from the actual AMD64 index, so no tag or native upgrade rerun was attempted."
+  },
+  "references": {
+    "form_preview": "/home/fabiotech/.t3/userdata/outputs/create-site-alignment-preview/create-site-alignment.html",
+    "restart_qualification": "scripts/ci/evidence/base-restart-dismissal-source-qualification.json",
+    "original_public_gate": "scripts/ci/evidence/base-0.4.60-release.json"
+  }
+}
