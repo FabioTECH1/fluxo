@@ -27,6 +27,13 @@ label omitted by the historical Noble identity. Both failures and successful
 cleanup are retained in the JSON. The corrected observer is not claimed executed.
 Production Go/installer sources did not change for those observer corrections.
 
-The final exact-public bridge-to-base/current-version rerun is pending. This
-record does not claim that gate passed, native ARM `.19`, live runtime updates,
-or customer VPS acceptance. Main, latest, old assets and local VMs are unchanged.
+The final exact-public gate is blocked in the original public v0.4.55 installer,
+before either new release is installed. Run 46183689746 captured actual Sury APT
+stderr: the index response was 230,776 bytes while repository metadata expected
+230,760. APT refused it with exit 100; cleanup passed. Earlier public fixture
+attempts and their distinct causes are retained in the base release record.
+No unchanged retry or trust/key/repository bypass is authorized by this result.
+
+This record does not claim public handoff acceptance, native ARM `.19`, live
+runtime updates or customer VPS acceptance. Both new releases remain off latest.
+Main, latest, old assets and local VMs are unchanged.
