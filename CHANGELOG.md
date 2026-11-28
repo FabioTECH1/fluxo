@@ -1,6 +1,6 @@
 # Release notes
 
-## v0.4.61 — Unreleased
+## v0.4.61 — 2026-11-28
 
 - Keep completed, dismissed restart results hidden after navigation, app reloads and failed status checks. Preserve the actual restart-required warning, show newly observed service changes and track new restart requests without automatically submitting another.
 - Keep the version visible in the mobile header, move its theme switcher into the menu, and truncate long Recent Sites domains on one line.
