@@ -255,17 +255,17 @@
         Install MySQL or MariaDB from Runtime before creating a WordPress site.
       </p>
 
-      <!-- Source Control Account & Organization Selects in Same Row -->
-      <div v-if="form.app_type !== 'wordpress'" :class="selectedAccountId && repos.length > 0 ? 'grid grid-cols-2 gap-4 mb-5' : 'mb-5'">
+      <!-- Stack source controls on mobile; align their inputs on wider screens. -->
+      <div v-if="form.app_type !== 'wordpress'" :class="selectedAccountId && repos.length > 0 ? 'grid grid-cols-1 items-end gap-4 mb-5 sm:grid-cols-2' : 'mb-5'">
         <!-- Source Control Account Select -->
         <div>
           <FormGroup label="Source Control Account">
             <div class="flex items-center gap-2">
-              <select :disabled="refreshingGitAccounts" v-model="selectedAccountId" @change="onAccountChange" class="min-w-0 flex-1 border border-gray-200 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
+              <select :disabled="refreshingGitAccounts" v-model="selectedAccountId" @change="onAccountChange" class="h-10 min-w-0 flex-1 border border-gray-200 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
                 <option :value="null">-- Select a GitHub Account (Optional) --</option>
                 <option v-for="acc in gitAccounts" :key="acc.id" :value="acc.id">{{ acc.name }}</option>
               </select>
-              <AppButton variant="secondary" size="sm" :loading="refreshingGitAccounts" @click="refreshGitAccounts" aria-label="Refresh source control accounts" title="Refresh source control accounts">
+              <AppButton variant="secondary" class="h-10 shrink-0 justify-center" :loading="refreshingGitAccounts" @click="refreshGitAccounts" aria-label="Refresh source control accounts" title="Refresh source control accounts">
                 <svg class="h-4 w-4 shrink-0" :class="{ 'animate-spin': refreshingGitAccounts }" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
               </AppButton>
             </div>
@@ -279,7 +279,7 @@
         <!-- GitHub Organization Select (Optional) -->
         <div v-if="selectedAccountId && repos.length > 0">
           <FormGroup label="GitHub Organization (Optional)">
-            <select v-model="selectedOrg" @change="onOrgChange" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
+            <select v-model="selectedOrg" @change="onOrgChange" class="h-10 w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
               <option value="">All Organizations / Users</option>
               <option v-for="org in uniqueOrgs" :key="org" :value="org">{{ org }}</option>
             </select>

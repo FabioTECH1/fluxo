@@ -7,7 +7,7 @@ description: Move an older Fluxo installation through v0.4.59 to the current rel
 
 Use this guide only for installations that have not entered the base release.
 **New servers and existing base installations, including v0.4.58 and base-test
-releases, install or update directly to v0.4.60.** See [Installation](../getting-started/installation)
+releases, install or update directly to v0.4.61.** See [Installation](../getting-started/installation)
 or [Upgrade Fluxo](../getting-started/upgrade).
 
 ## 1. Complete v0.4.59
@@ -36,11 +36,11 @@ Ubuntu 24.04 scheduling supports the reviewed, matching systemd revisions
 revision, open a Fluxo issue with that message. Retrying alone does not make an
 unreviewed revision supported.
 
-## 2. Install v0.4.60
+## 2. Install v0.4.61
 
 ```bash
-sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.60/install.sh -o /root/fluxo-install-0.4.60.sh &&
-sudo env FLUXO_VERSION=v0.4.60 bash /root/fluxo-install-0.4.60.sh
+sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.61/install.sh -o /root/fluxo-install-0.4.61.sh &&
+sudo env FLUXO_VERSION=v0.4.61 bash /root/fluxo-install-0.4.61.sh
 ```
 
 The installer verifies the completed bridge, installation identity, credentials
