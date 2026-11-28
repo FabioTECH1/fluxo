@@ -183,36 +183,12 @@ func (p *pamCandidateInspection) vendorPayloads(id string) error {
 	if err != nil {
 		return err
 	}
-	expected := map[string]string{}
-	switch id {
-	case nobleLoaderPAMProfileID, cronieLoaderPAMProfileID:
-		expected = map[string]string{"libpam0g": "1.5.3-5ubuntu5.7", "libpam-modules": "1.5.3-5ubuntu5.7", "libpam-modules-bin": "1.5.3-5ubuntu5.7", "libpam-cap": "1:2.66-5ubuntu2.4", "libcap2": "1:2.66-5ubuntu2.4", "libnss-systemd": "255.4-1ubuntu8.18", "libpam-systemd": "255.4-1ubuntu8.18", "libselinux1": "3.5-2ubuntu2.1", "libc6": "2.39-0ubuntu8.12"}
-	case jammyCronCandidateID:
-		expected = map[string]string{"libpam0g": "1.4.0-11ubuntu2.8", "libpam-modules": "1.4.0-11ubuntu2.8", "libpam-modules-bin": "1.4.0-11ubuntu2.8", "libpam-cap": "1:2.44-1ubuntu0.22.04.3", "libcap2": "1:2.44-1ubuntu0.22.04.3", "libnss-systemd": "249.11-0ubuntu3.23", "libpam-systemd": "249.11-0ubuntu3.23"}
-	case resoluteCronCandidateID:
-		expected = map[string]string{"libpam0g": "1.7.0-5ubuntu3.2", "libpam-modules": "1.7.0-5ubuntu3.2", "libpam-modules-bin": "1.7.0-5ubuntu3.2", "libpam-cap": "1:2.75-10ubuntu2", "libcap2": "1:2.75-10ubuntu2", "libnss-systemd": "259.5-0ubuntu3.4", "libpam-systemd": "259.5-0ubuntu3.4"}
-	}
 	c, err := distributionCandidate(id)
 	if err != nil {
 		return err
 	}
-	if c.systemdVersion != "" {
-		expected["libnss-systemd"], expected["libpam-systemd"] = c.systemdVersion, c.systemdVersion
-	}
-	if id == cronieLoaderPAMProfileID {
-		expected["cronie"] = "1.7.1-1"
-	}
-
-	systemdVersion := expected["libnss-systemd"]
-	for _, pkg := range []string{"systemd", "libsystemd-shared", "libsystemd0", "libudev1"} {
-		if version, exists := installed[pkg]; exists && version != systemdVersion {
-			return fmt.Errorf("reviewed systemd lookup dependency version differs: %s", pkg)
-		}
-	}
-	for pkg, version := range expected {
-		if installed[pkg] != version {
-			return fmt.Errorf("reviewed vendor package version differs: %s", pkg)
-		}
+	if err = validatePAMCandidateVendorVersions(id, c.systemdVersion, installed); err != nil {
+		return err
 	}
 	packages := pamCandidateVendorPackages
 	if id == cronieLoaderPAMProfileID {
@@ -266,6 +242,52 @@ func (p *pamCandidateInspection) vendorPayloads(id string) error {
 				return fmt.Errorf("conflicting vendor code ownership: %s", canonical)
 			}
 			p.payload[canonical] = pamCandidatePayload{sum, pkg}
+		}
+	}
+	return nil
+}
+
+// Version selection is only one prerequisite of complete native qualification.
+// Noble accepts two exact reviewed systemd cohorts; neither a newer suffix nor
+// a mixed cohort is implied compatible. Preserve actual versions in the report
+// and policy digests, including every installed optional family member.
+func validatePAMCandidateVendorVersions(id, systemdOverride string, installed map[string]string) error {
+	expected := map[string]string{}
+	switch id {
+	case nobleLoaderPAMProfileID, cronieLoaderPAMProfileID:
+		expected = map[string]string{"libpam0g": "1.5.3-5ubuntu5.7", "libpam-modules": "1.5.3-5ubuntu5.7", "libpam-modules-bin": "1.5.3-5ubuntu5.7", "libpam-cap": "1:2.66-5ubuntu2.4", "libcap2": "1:2.66-5ubuntu2.4", "libnss-systemd": "255.4-1ubuntu8.18", "libpam-systemd": "255.4-1ubuntu8.18", "libselinux1": "3.5-2ubuntu2.1", "libc6": "2.39-0ubuntu8.12"}
+		if systemdOverride != "" {
+			return errors.New("Noble systemd cohort does not accept a profile version override")
+		}
+		switch version := installed["libnss-systemd"]; version {
+		case "255.4-1ubuntu8.18", "255.4-1ubuntu8.19":
+			expected["libnss-systemd"], expected["libpam-systemd"] = version, version
+		default:
+			return errors.New("reviewed vendor package version differs: libnss-systemd")
+		}
+	case jammyCronCandidateID:
+		expected = map[string]string{"libpam0g": "1.4.0-11ubuntu2.8", "libpam-modules": "1.4.0-11ubuntu2.8", "libpam-modules-bin": "1.4.0-11ubuntu2.8", "libpam-cap": "1:2.44-1ubuntu0.22.04.3", "libcap2": "1:2.44-1ubuntu0.22.04.3", "libnss-systemd": "249.11-0ubuntu3.23", "libpam-systemd": "249.11-0ubuntu3.23"}
+	case resoluteCronCandidateID:
+		expected = map[string]string{"libpam0g": "1.7.0-5ubuntu3.2", "libpam-modules": "1.7.0-5ubuntu3.2", "libpam-modules-bin": "1.7.0-5ubuntu3.2", "libpam-cap": "1:2.75-10ubuntu2", "libcap2": "1:2.75-10ubuntu2", "libnss-systemd": "259.5-0ubuntu3.4", "libpam-systemd": "259.5-0ubuntu3.4"}
+	default:
+		return errors.New("unknown cron profile")
+	}
+	if systemdOverride != "" {
+		expected["libnss-systemd"], expected["libpam-systemd"] = systemdOverride, systemdOverride
+	}
+	if id == cronieLoaderPAMProfileID {
+		expected["cronie"] = "1.7.1-1"
+	}
+
+	systemdVersion := expected["libnss-systemd"]
+	for _, pkg := range []string{"systemd", "libsystemd-shared", "libsystemd0", "libudev1"} {
+		if version, exists := installed[pkg]; exists && version != systemdVersion {
+			return fmt.Errorf("reviewed systemd lookup dependency version differs: %s", pkg)
+		}
+	}
+	for pkg, version := range expected {
+		if installed[pkg] != version {
+			return fmt.Errorf("reviewed vendor package version differs: %s", pkg)
 		}
 	}
 	return nil
