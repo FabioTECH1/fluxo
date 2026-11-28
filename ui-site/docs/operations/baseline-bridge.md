@@ -5,9 +5,22 @@ description: Inspect and certify an existing Fluxo installation before a future 
 
 # Baseline bridge
 
-The bridge keeps historical upgrade and recovery support available while an installation is prepared for a future clean baseline. Installing the bridge binary does **not** certify the installation. The current bridge is [v0.4.55](https://github.com/FabioTECH1/fluxo/releases/tag/v0.4.55). Use the normal installer; supported reader conversion and Scheduler compatibility are automatic. Earlier candidate records below are historical snapshots; their channel status describes the time of each trial.
+The compatibility bridge prepares older Fluxo installations for a current base release. Its explicitly selected release is [v0.4.59](https://github.com/FabioTECH1/fluxo/releases/tag/v0.4.59), kept off latest. Already-admitted base installations update directly and must not reinstall a bridge. Pending recovery always uses its original exact image. The records below retain their historical scope.
 
-## v0.4.55 installer startup correction
+## v0.4.59 scheduled-job compatibility
+
+Ubuntu 24.04 systemd revisions `255.4-1ubuntu8.18` and `255.4-1ubuntu8.19` are supported as coherent package sets. Package integrity, protected configuration, loaded-library and live-provider checks still apply. Unknown revisions remain unsupported and report the detected version; share that error when opening an issue. No unpublished `.20` revision is approved.
+
+The installer now waits for actual verified scheduled-job loading before reporting compatibility complete, even when there are no application jobs. The existing reconciler publishes the initial policy; no acknowledgement or historical evidence is manufactured. See the [reviewed source boundary](https://github.com/FabioTECH1/fluxo/blob/v0.4.59/internal/services/scheduler/noble_systemd_updates.md).
+
+```bash
+sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.59/install.sh -o /root/fluxo-bridge.sh &&
+sudo env FLUXO_VERSION=v0.4.59 bash /root/fluxo-bridge.sh
+```
+
+Complete any reported exact-image recovery before changing releases. After this installer succeeds, rerun the selected base installer.
+
+## v0.4.55 installer startup correction (inherited)
 
 The installer creates its private helper output and error files before starting the background lease process. Previously, an immediate first poll could reach the output path before the child opened its redirections, aborting the installer under strict shell error handling. This timing issue can affect supported older installations too; it is not specific to a particular VPS or predecessor version.
 
@@ -35,7 +48,7 @@ The bridge can align three generated global job records when their unchanged pla
 
 ### Bridge and base release channels
 
-The clean base stays a separate opt-in release off main/latest. Already-admitted bases update directly using their explicitly selected base installer. For a new bridge handoff, choose a base release that explicitly admits the exact signed v0.4.55 bridge. Older immutable previews retain their original bridge-image policy. A bridge banner is not an instruction to move an existing base back to the bridge.
+The bridge stays off latest. Already-admitted base installations update directly through the normal installer. A new handoff requires a base release that admits the exact signed v0.4.59 bridge. Older immutable releases retain their original bridge-image policy; pending recovery keeps its original exact image.
 
 The [v0.4.54 stable qualification record](https://github.com/FabioTECH1/fluxo/blob/main/scripts/ci/evidence/bridge-0.4.54-release.md) records the immutable public subjects, exact-native results, cleanup and promotion. Earlier trial records keep their original source/image identities and do not substitute for final stable-asset acceptance.
 

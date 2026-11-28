@@ -1,5 +1,12 @@
 # Release notes
 
+## v0.4.59 — 2026-11-28 (compatibility bridge)
+
+- Support reviewed, coherent Ubuntu 24.04 systemd package revisions `255.4-1ubuntu8.18` and `255.4-1ubuntu8.19`, retaining package/configuration integrity checks and actual policy identities. Mixed or unreviewed revisions remain unsupported.
+- Require verified scheduled-job loading before the installer reports compatibility setup complete, including installations with no application jobs. Preserve the existing publication, acknowledgement and exact-image recovery paths.
+- Report unsupported systemd versions with the detected version and issue-report guidance. This release does not preapprove an unpublished `.20` revision.
+- This bridge stays off latest. Already-admitted base installations update directly through the base channel; older installations complete this bridge before selecting a base release that admits its exact signed image.
+
 ## v0.4.55 — 2026-11-22
 
 - Create private installer-helper output files before starting the background lease process. This prevents an intermittent first-poll missing-file failure that could abort an otherwise valid upgrade and leave a retained lease for retry.
