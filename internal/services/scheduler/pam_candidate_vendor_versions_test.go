@@ -165,3 +165,19 @@ func TestPAMVendorVersionsOtherDistributionProfilesRemainExact(t *testing.T) {
 		t.Fatal("unknown profile accepted or misclassified", err)
 	}
 }
+
+func TestPAMVendorVersionsUnsupportedRevisionReportsUsefulNextStep(t *testing.T) {
+	installed := pamVersionTestInstalled(nobleLoaderPAMProfileID, "255.4-1ubuntu8.20")
+	err := validatePAMCandidateVendorVersions(nobleLoaderPAMProfileID, "", installed)
+	if err == nil {
+		t.Fatal("unpublished revision was accepted")
+	}
+	for _, want := range []string{"255.4-1ubuntu8.20", "255.4-1ubuntu8.18", "255.4-1ubuntu8.19", "open a Fluxo issue"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing useful diagnostic %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "rerun") {
+		t.Fatal("unsupported profile suggests a futile installer retry")
+	}
+}
