@@ -86,9 +86,9 @@
     <!-- Top Navigation Header -->
     <header data-app-header v-if="$route.path !== '/login'" class="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 sticky top-0 z-40">
       <div class="max-w-6xl mx-auto px-6 flex items-center justify-between h-16">
-        <div class="flex items-center space-x-8">
+        <div class="flex items-center md:space-x-8">
           <!-- Logo -->
-          <router-link to="/overview" class="flex items-center space-x-2 mr-12">
+          <router-link to="/overview" class="flex items-center space-x-2 md:mr-12">
             <img src="/logo.png" alt="fluxo" class="h-8 w-8 object-cover" />
             <span class="font-bold tracking-tight text-lg">fluxo</span>
           </router-link>
@@ -169,13 +169,10 @@
         </div>
 
         <!-- Mobile Controls -->
-        <div class="flex md:hidden items-center space-x-2">
-          <!-- Quick Theme Toggle for Mobile (cycles through) -->
-          <button @click="cycleTheme" class="text-base leading-none p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none" aria-label="Toggle theme">
-            <span v-if="theme === 'light'">&#9728;</span>
-            <span v-else-if="theme === 'dark'">&#9789;</span>
-            <span v-else>&#9783;</span>
-          </button>
+        <div class="flex md:hidden shrink-0 items-center space-x-2">
+          <span class="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">
+            v{{ fluxoVersion }}
+          </span>
           
           <!-- Hamburger Button -->
           <button @click="mobileMenuOpen = !mobileMenuOpen" class="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 focus:outline-none" aria-label="Open menu">
@@ -228,9 +225,12 @@
         </nav>
 
         <div class="pt-4 border-t border-gray-100 dark:border-gray-800 flex items-center justify-between">
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">
-            v{{ fluxoVersion }}
-          </span>
+          <!-- Quick Theme Toggle for Mobile (cycles through) -->
+          <button @click="cycleTheme" class="text-base leading-none p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none" aria-label="Toggle theme">
+            <span v-if="theme === 'light'">&#9728;</span>
+            <span v-else-if="theme === 'dark'">&#9789;</span>
+            <span v-else>&#9783;</span>
+          </button>
           <button @click="handleLogout(); mobileMenuOpen = false"
             class="text-sm font-semibold text-red-600 dark:text-red-400 hover:text-red-700 focus:outline-none">
             Logout

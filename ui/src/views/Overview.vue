@@ -118,7 +118,7 @@
               <router-link :to="`/sites/${site.id}`" class="flex min-w-0 items-center gap-3 flex-1 group">
                 <AppTypeIcon :app-type="site.app_type || 'php'" />
                 <div class="min-w-0">
-                  <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">{{ site.domain }}</h3>
+                  <h3 class="truncate text-sm font-semibold text-gray-900 dark:text-gray-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors" :title="site.domain">{{ site.domain }}</h3>
                   <p class="truncate text-xs text-gray-500 dark:text-gray-400">{{ siteRuntimeLabel(site) }} &middot; {{ site.path }}</p>
                 </div>
               </router-link>
