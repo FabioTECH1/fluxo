@@ -263,7 +263,7 @@ func validatePAMCandidateVendorVersions(id, systemdOverride string, installed ma
 		case "255.4-1ubuntu8.18", "255.4-1ubuntu8.19":
 			expected["libnss-systemd"], expected["libpam-systemd"] = version, version
 		default:
-			return errors.New("reviewed vendor package version differs: libnss-systemd")
+			return fmt.Errorf("scheduled-job loading has not been verified for systemd %q; supported versions: 255.4-1ubuntu8.18 and 255.4-1ubuntu8.19. Please open a Fluxo issue with this message", version)
 		}
 	case jammyCronCandidateID:
 		expected = map[string]string{"libpam0g": "1.4.0-11ubuntu2.8", "libpam-modules": "1.4.0-11ubuntu2.8", "libpam-modules-bin": "1.4.0-11ubuntu2.8", "libpam-cap": "1:2.44-1ubuntu0.22.04.3", "libcap2": "1:2.44-1ubuntu0.22.04.3", "libnss-systemd": "249.11-0ubuntu3.23", "libpam-systemd": "249.11-0ubuntu3.23"}
