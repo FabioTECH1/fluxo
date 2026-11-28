@@ -2050,8 +2050,10 @@
     "local_VM_started_created_or_used": false,
     "user_VPS_accessed": false,
     "fluxo_dev": "untouched",
-    "temporary_acceptance_branch": "inactive and fully contained in release/base-0.4.60; remove after pushing this durable record",
-    "old_tags_assets_worktrees": "preserved"
+    "temporary_acceptance_branch": "removed: own inactive refs/heads/test/base-public-release-acceptance at b07afc8a, fully contained in release/base-0.4.60; conditional exact-ref lease protected concurrent changes",
+    "old_tags_assets_worktrees": "preserved",
+    "temporary_acceptance_branch_removed": true,
+    "unmerged_unique_branch_history_deleted": false
   },
   "final_boundary_snapshot": {
     "main": "34e90bc6252ea2d652869915d47bcc9cb2d19658",
