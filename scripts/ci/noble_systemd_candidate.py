@@ -405,6 +405,8 @@ def main(argv=None):
         pid = run(['systemctl', 'show', 'fluxo.service', '--property=MainPID', '--value'])['stdout']
         require(pid.isdigit() and int(pid) > 1 and digest('/proc/' + pid + '/exe') == image,
                 'Running panel image differs from installed source candidate')
+        command('source059-current-diagnostics', ['/usr/local/bin/fluxo', 'scheduler-diagnostics'])
+        command('source059-current-loader', ['/usr/local/bin/fluxo', 'scheduler-loader', 'inspect'])
         command('native-systemd19-closure-and-first-publication', [str(private / 'scheduler.test'),
             '-test.run=^TestHostedNobleSystemd19ClosureAndFirstEpoch$', '-test.v'], 180)
         report['native'] = validate_native_report(json.loads(Path('/var/lib/fluxo-noble-hosted-report.json').read_text()))

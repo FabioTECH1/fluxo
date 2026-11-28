@@ -24,9 +24,9 @@ func TestHostedNobleSystemd19ClosureAndFirstEpoch(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	before, err := inspectDistributionCronCandidate(ctx, nobleLoaderPAMProfileID)
-	if err != nil {
-		t.Fatal("actual stock Noble provider", err)
+	before, err := QualifyCronBackend(ctx)
+	if err != nil || before.Backend != "" || before.Group != "/system.slice/cron.service" {
+		t.Fatal("actual production Noble provider", err)
 	}
 	closure, err := inspectPAMCandidate(nobleLoaderPAMProfileID, before.PID)
 	if err != nil || !closure.Qualified {
@@ -38,7 +38,7 @@ func TestHostedNobleSystemd19ClosureAndFirstEpoch(t *testing.T) {
 			t.Fatalf("actual %s is not reviewed .19", name)
 		}
 	}
-	after, err := inspectDistributionCronCandidate(ctx, nobleLoaderPAMProfileID)
+	after, err := QualifyCronBackend(ctx)
 	if err != nil || before != after {
 		t.Fatal("provider changed around actual closure inspection", err)
 	}
