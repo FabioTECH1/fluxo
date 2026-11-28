@@ -1,6 +1,6 @@
 # Release notes
 
-## v0.4.60 — unreleased
+## v0.4.60 — 2026-11-28
 
 - Require verified scheduled-job loading before installer completion, including installations with no jobs. Keep the original reason visible when verification cannot finish.
 - Recognize the reviewed, matching Ubuntu 24.04 systemd package revisions `.18` and `.19` without accepting unknown revisions or mixed package versions. Keep existing package, process and recovery checks.
