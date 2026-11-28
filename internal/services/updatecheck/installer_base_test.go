@@ -31,8 +31,8 @@ func TestInstallerBaseGateBeforeRecoveryAndProvisioning(t *testing.T) {
 		{"completed bridge", "bridge", "stage\nauth\ninspect\nformats\nskip\nhost\n", "Completed bridge verified. Continuing to the base automatically.", nil, 0},
 		{"ordinary base update", "base", "stage\nauth\ninspect\nresume\nformats\nskip\nhost\n", "MODE=base", nil, 0},
 		{"base recovery", "base-recovery", "stage\nauth\ninspect\nresume\ninspect\nformats\nskip\nhost\n", "MODE=base-recovery", nil, 0},
-		{"old installation", "refuse", "stage\nauth\ninspect\n", "2. Run this base installer again.", nil, 1},
-		{"partial installation", "refuse", "stage\nauth\ninspect\n", "No packages, repositories, configuration, services or database were changed.", nil, 1},
+		{"old installation", "refuse", "stage\nauth\ninspect\n", "2. Once step 1 finishes successfully, run the latest installer:", nil, 1},
+		{"partial installation", "refuse", "stage\nauth\ninspect\n", "This attempt did not change your installed Fluxo version,", nil, 1},
 		{"exact recovery", "refuse", "stage\nauth\ninspect\n", "Use the same release's installer", []string{"TEST_ACTION=recovery"}, 1},
 		{"admitted base damaged", "refuse", "stage\nauth\ninspect\n", "The existing installation needs review.", []string{"TEST_ACTION=review"}, 1},
 		{"unknown response", "unknown", "stage\nauth\ninspect\n", "Unsupported base admission response", nil, 1},
@@ -62,6 +62,7 @@ set -euo pipefail
 PREPARED_BINARY=""
 MAINTENANCE_AUTH_BINARY=""
 SCHEDULER_LEASE_ID=""
+INSTALL_VERSION_LABEL="v0.4.58"
 prepare_fluxo_binary() { echo stage >> "$TRACE"; PREPARED_BINARY="$CANDIDATE"; }
 authenticate_maintenance_candidate() {
  echo auth >> "$TRACE"
@@ -99,7 +100,7 @@ preflight_host() { echo host >> "$TRACE"; }
 				t.Fatalf("exit=%d want=%d trace=%q want=%q out=%s", code, tc.exit, gotTrace, tc.wantTrace, out)
 			}
 			if tc.mode == "refuse" && tc.name != "exact recovery" && tc.name != "admitted base damaged" {
-				const bridgeCommand = "sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.55/install.sh -o /root/fluxo-bridge.sh &&\nsudo env FLUXO_VERSION=v0.4.55 bash /root/fluxo-bridge.sh"
+				const bridgeCommand = "sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.55/install.sh -o /root/fluxo-prepare.sh &&\nsudo env FLUXO_VERSION=v0.4.55 bash /root/fluxo-prepare.sh"
 				if !strings.Contains(string(out), bridgeCommand) {
 					t.Fatalf("refusal lacks exact published bridge command: %s", out)
 				}
@@ -110,9 +111,27 @@ preflight_host() { echo host >> "$TRACE"; }
 				}
 			}
 			if tc.mode == "refuse" {
-				_, block, _ := strings.Cut(string(out), "BASE UPGRADE PAUSED")
+				header := "ONE-TIME UPGRADE STEP REQUIRED"
+				if tc.name == "exact recovery" || tc.name == "admitted base damaged" {
+					header = "UPGRADE PAUSED"
+				}
+				_, block, found := strings.Cut(string(out), header)
+				if !found {
+					t.Fatalf("missing human summary: %s", out)
+				}
 				if strings.Contains(block, "GitHub") || !strings.Contains(string(out), "GitHub account index") {
 					t.Fatalf("technical diagnostic lost or repeated in summary: %s", out)
+				}
+			}
+			if tc.mode == "refuse" && tc.name != "exact recovery" && tc.name != "admitted base damaged" {
+				text := string(out)
+				for _, required := range []string{"before Fluxo v0.4.58 can be installed.", "sudo curl -fsSL https://fluxo.fabiotech.dev/install.sh -o /root/fluxo-install.sh &&\nsudo bash /root/fluxo-install.sh", "site configuration or database."} {
+					if !strings.Contains(text, required) {
+						t.Fatalf("incomplete upgrade instructions: %s", text)
+					}
+				}
+				if strings.Contains(text, "Bridge setup is incomplete") || strings.Contains(text, "| sudo bash") {
+					t.Fatalf("old jargon or piped retry returned: %s", text)
 				}
 			}
 			if tc.name == "non-base binary" && (!strings.Contains(string(out), "Select the intended base release") || strings.Contains(string(out), "Use the published bridge")) {

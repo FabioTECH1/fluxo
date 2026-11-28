@@ -1450,6 +1450,71 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+# BEGIN INSTALLER VERSION SUMMARY
+# Informational only: this observation never authorizes installation or recovery.
+installer_current_fluxo_version() {
+    if ! command -v python3 >/dev/null 2>&1; then
+        if [ "$EUID" -ne 0 ]; then printf '%s\n' 'Unable to determine'; return; fi
+        local path
+        for path in /usr/local/bin/fluxo /etc/systemd/system/fluxo.service /var/lib/fluxo/fluxo.db /var/lib/fluxo/.managed-system-user; do
+            if [ -e "$path" ] || [ -L "$path" ]; then printf '%s\n' 'Unable to determine'; return; fi
+        done
+        printf '%s\n' 'Not installed'
+        return
+    fi
+    local -a reader=(python3 -I -)
+    if [ "$EUID" -ne 0 ]; then reader=(sudo -n "${reader[@]}"); fi
+    "${reader[@]}" 2>/dev/null <<'PY_INSTALLED_FLUXO_VERSION'
+import os,pathlib,re,signal,stat,subprocess
+binary=pathlib.Path('/usr/local/bin/fluxo')
+service=pathlib.Path('/etc/systemd/system/fluxo.service')
+artifacts=(binary,service,pathlib.Path('/var/lib/fluxo/fluxo.db'),pathlib.Path('/var/lib/fluxo/.managed-system-user'))
+process=None
+try:
+    present=[]
+    for path in artifacts:
+        try: path.lstat(); present.append(path)
+        except FileNotFoundError: pass
+    if not present:
+        print('Not installed')
+    else:
+        for path in (binary,service):
+            for parent in path.parents:
+                info=parent.lstat()
+                assert stat.S_ISDIR(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022
+            info=path.lstat()
+            assert stat.S_ISREG(info.st_mode) and info.st_uid==0 and info.st_gid==0 and info.st_nlink==1 and not info.st_mode&0o022
+            if path==binary: assert info.st_mode&0o111
+        # A bounded, isolated metadata invocation; unexpected output is never
+        # printed, and only this owned helper process group can be terminated.
+        process=subprocess.Popen(['/usr/bin/timeout','--kill-after=1','5',str(binary),'--version'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C','LC_ALL':'C'},start_new_session=True)
+        raw=process.stdout.read(257)
+        process.stdout.close()
+        code=process.wait(timeout=7)
+        match=re.fullmatch(rb'fluxo version (v?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)\r?\n?',raw)
+        assert code==0 and len(raw)<=256 and match
+        print('v'+match.group(1).decode('ascii').removeprefix('v'))
+except (OSError,AssertionError,subprocess.SubprocessError):
+    print('Unable to determine')
+finally:
+    if process is not None and process.poll() is None:
+        try: os.killpg(process.pid,signal.SIGKILL)
+        except ProcessLookupError: pass
+        process.wait()
+PY_INSTALLED_FLUXO_VERSION
+}
+
+show_installer_current_version() {
+    local current_version
+    if ! current_version="$(installer_current_fluxo_version)" || [ -z "$current_version" ]; then
+        current_version='Unable to determine'
+    fi
+    fluxo_message heading "Current Fluxo version: ${current_version}"
+}
+# END INSTALLER VERSION SUMMARY
+
+show_installer_current_version
+
 # Resolve the release before making system changes so the version announced at
 # startup is the same release downloaded later in the installation.
 FLUXO_REPO="${FLUXO_GITHUB_REPO:-FabioTECH1/fluxo}"
@@ -1483,6 +1548,9 @@ elif [ "$FLUXO_VERSION" = "latest" ] && command -v curl >/dev/null 2>&1; then
         exit 1
     fi
 fi
+
+fluxo_message heading "Installing version:   ${INSTALL_VERSION_LABEL}"
+echo ""
 
 skip_current_fluxo_release() {
     if [ "$MIGRATE_PHP_REPOSITORY" = true ]; then return; fi
@@ -2633,19 +2701,27 @@ preflight_base_installation() {
         local action
         action="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("refusal_action", "review"))' <<< "$admission" 2>/dev/null)" || action=review
         fluxo_message error "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        fluxo_message error "BASE UPGRADE PAUSED"
         case "$action" in
             bridge)
-                echo "Bridge setup is incomplete."
+                fluxo_message warning "ONE-TIME UPGRADE STEP REQUIRED"
                 echo ""
-                fluxo_message heading "1. Complete the v0.4.55 bridge installation:"
+                echo "Your existing installation needs a compatibility update"
+                echo "before Fluxo ${INSTALL_VERSION_LABEL} can be installed."
                 echo ""
-                echo "sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.55/install.sh -o /root/fluxo-bridge.sh &&"
-                echo "sudo env FLUXO_VERSION=v0.4.55 bash /root/fluxo-bridge.sh"
+                echo "Complete these steps in order:"
                 echo ""
-                fluxo_message heading "2. Run this base installer again."
+                fluxo_message heading "1. Prepare your existing installation using v0.4.55:"
+                echo ""
+                echo "sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.55/install.sh -o /root/fluxo-prepare.sh &&"
+                echo "sudo env FLUXO_VERSION=v0.4.55 bash /root/fluxo-prepare.sh"
+                echo ""
+                fluxo_message heading "2. Once step 1 finishes successfully, run the latest installer:"
+                echo ""
+                echo "sudo curl -fsSL https://fluxo.fabiotech.dev/install.sh -o /root/fluxo-install.sh &&"
+                echo "sudo bash /root/fluxo-install.sh"
                 ;;
             recovery)
+                fluxo_message error "UPGRADE PAUSED"
                 echo "Existing work needs completion or recovery."
                 echo ""
                 fluxo_message heading "1. Follow the exact-image recovery instructions above."
@@ -2653,6 +2729,7 @@ preflight_base_installation() {
                 fluxo_message heading "2. Run this base installer again after recovery finishes."
                 ;;
             *)
+                fluxo_message error "UPGRADE PAUSED"
                 echo "The existing installation needs review."
                 echo ""
                 fluxo_message heading "1. Resolve the diagnostic above using the original installation and recovery evidence."
@@ -2660,7 +2737,8 @@ preflight_base_installation() {
                 ;;
         esac
         echo ""
-        echo "No packages, repositories, configuration, services or database were changed."
+        echo "This attempt did not change your installed Fluxo version,"
+        echo "site configuration or database."
         fluxo_message error "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         exit 1
     fi
