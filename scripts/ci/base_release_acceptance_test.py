@@ -911,6 +911,61 @@ class CoordinatedLoaderObservationTest(unittest.TestCase):
                 acceptance.published_loader_snapshot(core, ledger)
             self.assertEqual((core, ledger), before)
 
+    def test_native_coherent19_inventory_requires_all_six_actual_versions(self):
+        rows = [name + '\t255.4-1ubuntu8.19' for name in acceptance.SYSTEMD_PACKAGES]
+        result = acceptance.native_systemd19_inventory('\n'.join(rows) + '\n')
+        self.assertEqual(set(result), set(acceptance.SYSTEMD_PACKAGES))
+        self.assertEqual(set(result.values()), {'255.4-1ubuntu8.19'})
+        for bad in (rows[:-1], [*rows, rows[0]], [*rows, 'unknown\t255.4-1ubuntu8.19'],
+                    [rows[0].replace('.19', '.18'), *rows[1:]],
+                    [rows[0] + ' ', *rows[1:]]):
+            with self.subTest(rows=bad), self.assertRaises(RuntimeError):
+                acceptance.native_systemd19_inventory('\n'.join(bad))
+
+    def production_cli(self):
+        core, ledger = self.snapshot()
+        publication = acceptance.published_loader_snapshot(core, ledger)
+        diagnostic = {'format': 1, 'schema': 5, 'status': {'backend': {
+            'engine': 'cron', 'state': 'active', 'qualification': 'qualified'}}}
+        provider = {'identity': {'boot': ledger['current'], 'pid': 42, 'start': '123', 'group_inode': 456},
+                    'profile': 'ubuntu-noble-cron-v1/loader-policy-v1',
+                    'policy_hash': 'ab' * 32, 'runtime_hash': 'cd' * 32}
+        review = {'epoch': ledger['current'], 'saved': provider, 'candidate': copy.deepcopy(provider)}
+        return diagnostic, review, publication
+
+    def test_actual_cli_review_accepts_historical_noble_without_invented_group_or_backend_labels(self):
+        diagnostic, review, publication = self.production_cli()
+        result = acceptance.qualified_cli_loader(diagnostic, review, publication)
+        self.assertTrue(result['production_cli_qualified'])
+        self.assertTrue(result['same_saved_and_candidate'])
+        self.assertNotIn('group', review['saved']['identity'])
+        self.assertNotIn('backend', review['saved']['identity'])
+        command = Mock(side_effect=[json.dumps(diagnostic), json.dumps(review)])
+        with patch.object(acceptance, 'published_loader_observation', return_value=publication) as read:
+            self.assertEqual(acceptance.verified_loading('observer', command, 'bridge'), result)
+        self.assertEqual([call.args[1] for call in command.call_args_list], [
+            ['/usr/local/bin/fluxo', 'scheduler-diagnostics'],
+            ['/usr/local/bin/fluxo', 'scheduler-loader', 'inspect']])
+        read.assert_called_once_with('observer')
+
+    def test_cli_exit_success_without_actual_qualification_or_matching_epoch_and_provider_is_not_a_pass(self):
+        for mode in ('unqualified', 'inactive', 'schema', 'pending', 'epoch', 'policy', 'runtime', 'identity', 'hash', 'profile'):
+            diagnostic, review, publication = self.production_cli()
+            if mode == 'unqualified': diagnostic['status']['backend']['qualification'] = 'unqualified'
+            if mode == 'inactive': diagnostic['status']['backend']['state'] = 'inactive'
+            if mode == 'schema': diagnostic['schema'] = 4
+            if mode == 'pending': review['pending_publication'] = 'real-pending-operation'
+            if mode == 'epoch': review['epoch'] = 'another-epoch'
+            if mode == 'policy': review['candidate']['policy_hash'] = 'ef' * 32
+            if mode == 'runtime': review['candidate']['runtime_hash'] = 'ef' * 32
+            if mode == 'identity': review['candidate']['identity']['pid'] = 43
+            if mode == 'hash':
+                review['saved']['policy_hash'] = review['candidate']['policy_hash'] = 'not-a-digest'
+            if mode == 'profile':
+                review['saved']['profile'] = review['candidate']['profile'] = ''
+            with self.subTest(mode=mode), self.assertRaises(RuntimeError):
+                acceptance.qualified_cli_loader(diagnostic, review, publication)
+
     def test_native_controller_excludes_optional_runtime_and_apply_paths(self):
         import ast
         source = Path('scripts/ci/base_release_acceptance.py').read_text()
@@ -919,10 +974,13 @@ class CoordinatedLoaderObservationTest(unittest.TestCase):
         calls = {ast.unparse(node.func) for node in ast.walk(main) if isinstance(node, ast.Call)}
         self.assertFalse(calls & {'optional_runtime_fixture', 'node_snapshot', 'verified_node_preservation',
             'base.deployment_check', 'feature_checks.new_base_observations', 'wordpress.begin', 'wordpress.maintenance', 'wordpress.finish'})
-        self.assertIn('published_loader_observation', calls)
+        self.assertIn('verified_loading', calls)
+        self.assertIn('native_systemd19_inventory', calls)
         self.assertIn("args.case == 'amd64-bridge'", ast.unparse(main))
         self.assertIn("roles = ['bridge', 'base']", ast.unparse(main))
         self.assertLess(source.index("report[role + '_initial_loader']"), source.index('seed = base.seed_application'))
+        self.assertLess(source.index("report['bridge_current_loader']"), source.index('seed = base.seed_application'))
+        self.assertIn("command('bridge-normal-current-public-rerun'", source)
 
 
 class PublicPredecessorCompletionTest(unittest.TestCase):

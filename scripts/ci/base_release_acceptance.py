@@ -746,6 +746,55 @@ def published_loader_observation(observer):
         '/var/lib/fluxo-scheduler/loader-epochs.json')))
 
 
+SYSTEMD_PACKAGES = ('systemd', 'libsystemd-shared', 'libsystemd0', 'libudev1',
+                    'libnss-systemd', 'libpam-systemd')
+
+
+def native_systemd19_inventory(raw):
+    result = {}
+    for line in raw.splitlines():
+        fields = line.split('\t')
+        require(len(fields) == 2 and fields[0] in SYSTEMD_PACKAGES and fields[0] not in result,
+                'Missing, unknown or duplicate native systemd package observation')
+        result[fields[0]] = fields[1]
+    require(set(result) == set(SYSTEMD_PACKAGES)
+            and set(result.values()) == {'255.4-1ubuntu8.19'},
+            'This public acceptance requires the actual coherent native systemd .19 cohort')
+    return result
+
+
+def qualified_cli_loader(diagnostic, review, publication):
+    backend = diagnostic.get('status', {}).get('backend', {})
+    require(diagnostic.get('format') == 1 and diagnostic.get('schema') == 5
+            and backend.get('engine') == 'cron' and backend.get('state') == 'active'
+            and backend.get('qualification') == 'qualified',
+            'Actual production Scheduler CLI did not qualify the native provider')
+    epoch = review.get('epoch')
+    require(isinstance(epoch, str) and not review.get('pending_publication')
+            and hashlib.sha256(epoch.encode()).hexdigest() == publication['epoch_id_sha256'],
+            'Production loader inspection differs from the protected published epoch')
+    saved, candidate = review.get('saved'), review.get('candidate')
+    require(isinstance(saved, dict) and saved == candidate
+            and isinstance(saved.get('identity'), dict) and saved['identity']
+            and isinstance(saved.get('profile'), str) and saved['profile']
+            and all(isinstance(saved.get(key), str) and re.fullmatch('[0-9a-f]{64}', saved[key])
+                    for key in ('policy_hash', 'runtime_hash')),
+            'Production loader inspection did not confirm the exact current saved provider')
+    # Original Noble identities intentionally omit Backend/Group. The actual
+    # production qualifier owns that contract; do not invent observer labels.
+    return {'production_cli_qualified': True, 'engine': backend['engine'],
+            'same_saved_and_candidate': True, 'policy_hash': saved['policy_hash'],
+            'runtime_hash': saved['runtime_hash'], **publication}
+
+
+def verified_loading(observer, command, label):
+    diagnostic = json.loads(command(label + '-production-scheduler-diagnostics',
+        ['/usr/local/bin/fluxo', 'scheduler-diagnostics'], 60))
+    review = json.loads(command(label + '-production-loader-inspect',
+        ['/usr/local/bin/fluxo', 'scheduler-loader', 'inspect'], 120))
+    return qualified_cli_loader(diagnostic, review, published_loader_observation(observer))
+
+
 def scheduler_execution(observer, seed, image):
     host = socket.gethostname()
     require(os.geteuid() == 0 and host in observer.HOSTS
@@ -1100,6 +1149,9 @@ def main():
                 node_preservation_required=False)
             return 0
         fixture.prepare()
+        report['native_systemd_packages'] = native_systemd19_inventory(command('native-systemd19-observation',
+            ['dpkg-query', '-W', '-f=${Package}\t${Version}\n',
+             *[name + ':amd64' for name in SYSTEMD_PACKAGES]]))
         key_restore = ubuntu_key_fixture(private, report, command)
         if predecessor == 'bridge':
             javascript_restore = hosted_javascript_fixture(private, report)
@@ -1132,7 +1184,13 @@ def main():
                 raise AptDiagnosticCompleted()
             report[role + '_installed'] = installed(subject, arch, env, observer, private / role)
             # Check the initial empty-target publication BEFORE creating any job.
-            report[role + '_initial_loader'] = published_loader_observation(observer)
+            report[role + '_initial_loader'] = verified_loading(observer, command, role)
+            if role == 'bridge':
+                rerun = command('bridge-normal-current-public-rerun',
+                    installer_command(private / role / 'install.sh'), 900)
+                report['bridge_current_installer_path'] = predecessor_installer_path(rerun, subject['tag'])
+                report['bridge_current_installed'] = installed(subject, arch, env, observer, private / role)
+                report['bridge_current_loader'] = verified_loading(observer, command, 'bridge-current')
             if before is not None:
                 report['predecessor_preserved'] = compare_preservation(before, preservation_snapshot(seed, before), report, 'predecessor')
                 if predecessor == 'bridge':
@@ -1168,7 +1226,7 @@ def main():
             reinstall=True), 1200)
         require_public_install(raw)
         report['reinstall_installed'] = installed(subject, arch, env, observer, private / 'base')
-        report['reinstall_loader'] = published_loader_observation(observer)
+        report['reinstall_loader'] = verified_loading(observer, command, 'reinstall')
         report['reinstall_preserved'] = compare_preservation(before, preservation_snapshot(seed, before), report, 'reinstall')
         report['reinstall_retention'] = release_retention(observer, seed, 'base', retention)
         report['reinstall_application'] = base.application_checks(observer, seed, command, 'reinstall')
