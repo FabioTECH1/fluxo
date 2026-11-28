@@ -137,6 +137,60 @@ test('completed restart dismissal survives polling and reload without clearing t
  finish([{unit:'nginx.service',state:'running',detail:'active/running'}]);await refreshing;assert.equal(f.flow.resultDismissed.value,true);
  const restored=await fixture({storage:Object.fromEntries(f.store)});restored.data.boot_id=newBoot;restored.data.reboot={...f.data.reboot};await restored.flow.refresh();assert.equal(restored.flow.resultDismissed.value,true);assert.equal(restored.flow.restartRequired.value.state,'required');assert.equal(restored.posts(),0);
 });
+test('dismissed completed restarts stay hidden through disconnected reloads and notice remounts',async t=>{
+ const completed=await confirmedReturn();completed.flow.dismissResult();
+ const f=await fixture({storage:Object.fromEntries(completed.store)});
+ f.data.boot_id=newBoot;f.data.reboot={...completed.data.reboot};
+ f.api.getServerSystem=async()=>{throw new TypeError('Failed to fetch')};
+ await f.flow.refresh();
+ assert.equal(f.flow.resultDismissed.value,true);
+ assert.equal(f.flow.restartPending.value,false,'a historical result is not a pending restart');
+ assert.deepEqual(f.flow.restartSteps.value.map(step=>step.state),['complete','complete','complete']);
+ const h=await mountedNotice(f,t);assert.equal(h.toast.toasts.value.length,0);
+ assert.match(h.text(),/Server restart required/,'the real restart requirement stays independent');
+ h.unmount();
+ const remounted=await mountedNotice(f,t);assert.equal(remounted.toast.toasts.value.length,0);
+ for(const failure of [new TypeError('Failed to fetch'),new APIError('',502),new APIError('',401)]) {
+  f.api.getServerSystem=async()=>{throw failure};await f.flow.refresh();await settle();
+  assert.equal(f.flow.resultDismissed.value,true);assert.equal(remounted.toast.toasts.value.length,0);
+  assert.ok(f.flow.pollError.value,'connection and session errors remain available to the System page');
+ }
+ f.api.getServerSystem=async()=>structuredClone(f.data);
+ await f.flow.refresh();await settle();assert.equal(f.flow.resultDismissed.value,true);assert.equal(remounted.toast.toasts.value.length,0);
+ assert.equal(f.posts(),0);assert.ok(f.store.has('fluxo_server_restart'),'recovery metadata is retained');
+});
+test('failed service reads preserve dismissal, but a newly observed service failure stays visible after subsequent errors',async t=>{
+ const f=await confirmedReturn();f.flow.dismissResult();f.flow.modalOpen.value=false;
+ const h=await mountedNotice(f,t);
+ f.api.getServerRebootServices=async()=>{throw new APIError('',503)};await f.flow.refresh();await settle();
+ assert.equal(f.flow.resultDismissed.value,true);assert.equal(h.toast.toasts.value.length,0);
+ assert.match(f.flow.pollError.value,/Could not check service status/);
+ const originalNow=Date.now;Date.now=()=>originalNow()+100_000;t.after(()=>{Date.now=originalNow});
+ f.api.getServerRebootServices=async()=>[{unit:'nginx.service',state:'failed',detail:'exit-code'}];await f.flow.refresh();await settle();
+ assert.equal(f.flow.resultDismissed.value,false);assert.equal(f.store.has('fluxo_server_restart_dismissed'),false);
+ assert.match(f.flow.stage.value,/need attention/);assert.equal(h.toast.toasts.value.length,1);
+ f.api.getServerSystem=async()=>{throw new TypeError('Failed to fetch')};await f.flow.refresh();await settle();
+ assert.equal(f.flow.resultDismissed.value,false);assert.equal(h.toast.toasts.value.length,1);
+});
+test('dismissal of an older result never hides a different server-recorded restart',async()=>{
+ const f=await confirmedReturn();f.flow.dismissResult();
+ f.data.reboot={id:'another-client',boot_id:newBoot,phase:'accepted',requested_at:new Date().toISOString()};
+ await f.flow.refresh();assert.equal(f.flow.resultDismissed.value,false);assert.equal(f.flow.restartPending.value,true);
+ assert.equal(f.flow.stage.value,'Restarting server…');
+ assert.deepEqual(f.flow.restartSteps.value.map(step=>step.state),['complete','current','pending']);
+ assert.equal(f.posts(),1,'observing a new record never submits another restart');
+});
+test('a dismissed offline result permits opening restart details but cannot bypass a fresh status check',async()=>{
+ const f=await confirmedReturn();f.flow.dismissResult();
+ f.api.getServerSystem=async()=>{throw new TypeError('Failed to fetch')};await f.flow.refresh();
+ f.flow.restart();assert.equal(f.flow.restartView.value,'details');f.flow.reviewRestart();await f.flow.confirmRestart();
+ assert.equal(f.posts(),1);assert.match(f.flow.error.value,/Refresh server status/);
+ f.api.getServerSystem=async()=>structuredClone(f.data);await f.flow.refresh();
+ f.flow.restart();f.flow.reviewRestart();
+ f.data.reboot={id:'another-client',boot_id:newBoot,phase:'accepted',requested_at:new Date().toISOString()};
+ await f.flow.confirmRestart();assert.equal(f.posts(),1);assert.match(f.flow.error.value,/restart is already pending/);
+ assert.equal(f.flow.resultDismissed.value,false);assert.equal(f.flow.restartPending.value,true);
+});
 test('new failures and unavailable or unauthenticated observations are not hidden by a prior success dismissal',async t=>{
  const f=await confirmedReturn();f.flow.dismissResult();
  const originalNow=Date.now;Date.now=()=>originalNow()+100_000;t.after(()=>{Date.now=originalNow});
@@ -158,7 +212,7 @@ async function mountedNotice(f,t) {
  const {descriptor}=parse(await readFile(new URL('../src/components/ToastContainer.vue',import.meta.url),'utf8'));
  const icons=Object.fromEntries(['ArrowPathIcon','CheckCircleIcon','ExclamationTriangleIcon','InformationCircleIcon','XCircleIcon','XMarkIcon'].map(name=>[name,box]));
  const Toasts=(await load(compileScript(descriptor,{id:'restart-toasts',inlineTemplate:true}).content,{'vue':{...vue,TransitionGroup:box},'vue-router':await import('vue-router'),'@heroicons/vue/24/outline':icons,'../composables/useToast':toastModule,'../composables/useNotificationNavigation':{useNotificationNavigation:()=>({isCurrentDestination:()=>false})}})).default;
- const h=host(),app=h.renderer.createApp({setup:()=>()=>vue.h('div',[vue.h(view),vue.h(Toasts)])});app.mount(h.root);t.after(()=>app.unmount());await settle();return {...h,toast:toastModule.useToast()};
+ const h=host(),app=h.renderer.createApp({setup:()=>()=>vue.h('div',[vue.h(view),vue.h(Toasts)])});app.mount(h.root);let mounted=true;const unmount=()=>{if(mounted){mounted=false;app.unmount()}};t.after(unmount);await settle();return {...h,unmount,toast:toastModule.useToast()};
 }
 
 test('minimising uses one actual shared loading toast; opening details removes it; completed Close dismisses the result',async t=>{

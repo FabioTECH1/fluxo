@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased base follow-up
+
+- Keep completed, dismissed restart results hidden after navigation, app reloads and failed status checks. Preserve the actual restart-required warning, show newly observed service changes and track new restart requests without automatically submitting another.
+
 ## v0.4.60 — 2026-11-28
 
 - Require verified scheduled-job loading before installer completion, including installations with no jobs. Keep the original reason visible when verification cannot finish.

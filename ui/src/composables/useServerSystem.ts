@@ -76,11 +76,15 @@ const canDismissResult = computed(() => restartFailed.value || !!flow.value?.id 
 const recordedSchedulingFailure = computed(()=>!!flow.value?.id && status.value?.reboot?.id===flow.value.id && status.value.reboot.phase==='failed' && status.value.boot_id===flow.value.boot);
 const failedScheduling = computed(()=>!pollError.value && recordedSchedulingFailure.value);
 const restartFailed = computed(() => !!flow.value?.outcome || recordedSchedulingFailure.value);
+const completedRestart = computed(() => !!flow.value?.accepted && !!flow.value.returnedBoot
+ && flow.value.returnedBoot !== flow.value.boot && flow.value.checkedBoot === flow.value.returnedBoot);
 const resultID = computed(() => flow.value?.id || flow.value?.attempt || `legacy:${flow.value?.boot}:${flow.value?.requested}`);
-const resultBoot = computed(() => restartFailed.value ? flow.value?.boot : status.value?.boot_id || flow.value?.boot);
+const resultBoot = computed(() => restartFailed.value ? flow.value?.boot : status.value?.boot_id || flow.value?.returnedBoot || flow.value?.boot);
 const resultIdentity = computed(() => JSON.stringify([stage.value, services.value.map(service => [service.unit, service.state]).sort((a,b) => a[0]!.localeCompare(b[0]!))]));
-const resultDismissed = computed(() => canDismissResult.value && dismissedResult.value?.id === resultID.value
- && dismissedResult.value?.boot === resultBoot.value && dismissedResult.value?.result === resultIdentity.value);
+// Failed reads do not turn a dismissed, confirmed result back into pending work.
+// Only a fresh result below can invalidate its saved dismissal.
+const resultDismissed = computed(() => (restartFailed.value || completedRestart.value)
+ && dismissedResult.value?.id === resultID.value && dismissedResult.value?.boot === resultBoot.value);
 const restartSteps = computed(() => {
  const f = flow.value;
  const returned = !restartFailed.value && !!f?.accepted && !!f.returnedBoot && f.returnedBoot !== f.boot;
@@ -109,6 +113,12 @@ function dismissResult() {
  dismissedResult.value = { id: resultID.value, boot: resultBoot.value, result: resultIdentity.value };
  try { localStorage.setItem(dismissalKey, JSON.stringify(dismissedResult.value)); } catch { /* Keep dismissal for this session when storage is unavailable. */ }
 }
+function reconcileResultDismissal() {
+ const dismissed = dismissedResult.value;
+ if (!dismissed || dismissed.id !== resultID.value || dismissed.boot === resultBoot.value && dismissed.result === resultIdentity.value) return;
+ dismissedResult.value = null;
+ try { localStorage.removeItem(dismissalKey); } catch { /* Keep the fresh result visible in this session. */ }
+}
 function refresh(): Promise<void> {
  if (refreshPromise) return refreshPromise;
  refreshPromise = readStatus().finally(() => { refreshPromise = null; });
@@ -126,7 +136,8 @@ async function readStatus() {
    restartRequired.value = next.restart_required.state === 'required' ? next.restart_required : null;
    try { if (restartRequired.value) localStorage.setItem(requiredKey, JSON.stringify(restartRequired.value)); else localStorage.removeItem(requiredKey); } catch { /* no storage permission required */ }
   }
-  if (next.reboot && ['accepted', 'unconfirmed','preparing'].includes(next.reboot.phase) && (!flow.value || flow.value.outcome && next.reboot.boot_id === next.boot_id)) {
+  if (next.reboot && ['accepted', 'unconfirmed','preparing'].includes(next.reboot.phase)
+   && (!flow.value || flow.value.outcome && next.reboot.boot_id === next.boot_id || completedRestart.value && next.reboot.id !== flow.value.id)) {
    flow.value = { id: next.reboot.id, boot: next.reboot.boot_id, requested: Date.parse(next.reboot.requested_at) }; save();
   }
   const f = flow.value;
@@ -139,7 +150,7 @@ async function readStatus() {
     && next.reboot && next.reboot.boot_id !== next.boot_id
     && ['accepted', 'unconfirmed'].includes(next.reboot.phase)
     && Date.parse(next.reboot.requested_at) < f.requested) { f.outcome = 'not_recorded'; save(); }
-   if (f.outcome) { stage.value = f.outcome === 'not_recorded' ? 'No matching restart request' : 'Restart not started'; return; }
+   if (f.outcome) { stage.value = f.outcome === 'not_recorded' ? 'No matching restart request' : 'Restart not started'; reconcileResultDismissal(); return; }
    if (!f.id && next.reboot?.boot_id === f.boot) { f.id = next.reboot.id; save(); }
    if (f.id && next.reboot?.id === f.id && next.reboot.boot_id === f.boot && ['accepted','unconfirmed'].includes(next.reboot.phase)) {
     f.accepted = true; save();
@@ -166,11 +177,13 @@ async function readStatus() {
     services.value = inspected;
     observedResult = context;
     stage.value = returnedStage(next.boot_id, f, services.value, Date.now() - f.returned);
+    reconcileResultDismissal();
     if (['Services running', 'Server is back · No managed services were expected to start', 'Server is back · Some services need attention'].includes(stage.value)) { f.checkedBoot = next.boot_id; save(); }
     if (services.value.every(s => s.state === 'running')) error.value = ''; 
    } else if (next.reboot?.id === f.id && next.reboot.phase === 'unconfirmed') { stage.value = 'Restart not confirmed'; error.value = restartMessage(next.reboot.detail); }
    else if (f.accepted && next.boot_id === f.boot) stage.value = returnedStage(next.boot_id, f, [], 0);
    else stage.value = 'Restart scheduling is unconfirmed';
+   if (canDismissResult.value) reconcileResultDismissal();
   }
  } catch (e) {
   failures++;
@@ -193,17 +206,17 @@ async function readStatus() {
  } finally { refreshing.value = false; }
 }
 function tick() {
- void refresh().finally(() => { if (consumers) timer = setTimeout(tick, flow.value && !canDismissResult.value && !['Services running', 'Restart not confirmed', 'Server is back · No managed services were expected to start'].includes(stage.value) ? Math.min(15_000, 3000 * Math.max(1, failures, flow.value && Date.now()-flow.value.requested>120_000 ? 5 : 1)) : 30_000); });
+ void refresh().finally(() => { if (consumers) timer = setTimeout(tick, flow.value && !canDismissResult.value && !resultDismissed.value && !['Services running', 'Restart not confirmed', 'Server is back · No managed services were expected to start'].includes(stage.value) ? Math.min(15_000, 3000 * Math.max(1, failures, flow.value && Date.now()-flow.value.requested>120_000 ? 5 : 1)) : 30_000); });
 }
 function restart() {
- restartView.value = flow.value && !canDismissResult.value && !failedScheduling.value ? 'progress' : 'details';
+ restartView.value = flow.value && !canDismissResult.value && !resultDismissed.value && !failedScheduling.value ? 'progress' : 'details';
  modalOpen.value = true;
 }
 function showRestartDetails(){restartView.value='details';modalOpen.value=true;}
 function showRestartStatus(){restartView.value='progress';modalOpen.value=true;}
-function reviewRestart() { if (modalOpen.value && !requestInProgress && !busy.value && (!flow.value || canDismissResult.value || failedScheduling.value)) restartView.value = 'confirm'; }
+function reviewRestart() { if (modalOpen.value && !requestInProgress && !busy.value && (!flow.value || canDismissResult.value || resultDismissed.value || failedScheduling.value)) restartView.value = 'confirm'; }
 async function confirmRestart() {
- if (requestInProgress || busy.value || !modalOpen.value || restartView.value !== 'confirm' || flow.value && !canDismissResult.value && !failedScheduling.value) return;
+ if (requestInProgress || busy.value || !modalOpen.value || restartView.value !== 'confirm' || flow.value && !canDismissResult.value && !resultDismissed.value && !failedScheduling.value) return;
  requestInProgress = true;
  try {
   busy.value = true; error.value = ''; schedulingError = '';
@@ -243,7 +256,7 @@ async function setUpdates(enabled: boolean) {
 }
 export function useServerSystem() {
  return { showRestartDetails,showRestartStatus,modalOpen, restartView, reviewRestart, confirmRestart, status, restartRequired, services, stage, restartSteps, restartDescription, restartFailed, reconnecting, error, pollError, busy, refreshing, refresh, restart, setUpdates, canDismissResult, resultDismissed, dismissResult,
-  restartPending: computed(() => busy.value || !!flow.value && !canDismissResult.value && !failedScheduling.value || !!status.value?.reboot && status.value.reboot.boot_id === status.value.boot_id && status.value.reboot.phase !== 'failed'),
+  restartPending: computed(() => busy.value || !!flow.value && !canDismissResult.value && !resultDismissed.value && !failedScheduling.value || !!status.value?.reboot && status.value.reboot.boot_id === status.value.boot_id && status.value.reboot.phase !== 'failed'),
   start() { consumers++; if (consumers === 1) tick(); },
   stop() { consumers = Math.max(0, consumers - 1); if (!consumers) clearTimeout(timer); },
  };
