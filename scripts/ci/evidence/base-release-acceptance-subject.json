@@ -1,7 +1,101 @@
 {
   "schema_version": 1,
   "releases": {
+    "base": {
+      "tag": "v0.4.60",
+      "source": "f7d6ac1efc2faae643073825bd5bc0a9697a4afb",
+      "release_id": 461810015,
+      "assets": {
+        "BRIDGE-CONTRACT.json": {
+          "id": 805761630,
+          "size": 302,
+          "sha256": "05641ea2f20daf3d8f9118d53ebbd67ec43dd0f23a0e8b0065014521751e0c8b"
+        },
+        "fluxo-linux-amd64": {
+          "id": 805761627,
+          "size": 33607842,
+          "sha256": "85857a9346dc3b96f714449c83bd56f92727ad1b765c15ee91030e8405893542"
+        },
+        "fluxo-linux-arm64": {
+          "id": 805761628,
+          "size": 30736546,
+          "sha256": "1b0a4ab192dcf27f4a97ac412a2aeffede8b433563b77648ad162bbe0308a8aa"
+        },
+        "fluxo-release-attestation.json": {
+          "id": 805761634,
+          "size": 10749,
+          "sha256": "e34f67185573bc2959e20b92b81e827f3f38ef6e9783a5c4b732d4395ddd365e"
+        },
+        "install.sh": {
+          "id": 805761631,
+          "size": 225173,
+          "sha256": "e0473cb3b07b8cd61771a53aa2e934d803296275f65ecb0b667b9db4ef635e7f"
+        },
+        "LICENSE": {
+          "id": 805761629,
+          "size": 34523,
+          "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+        },
+        "SHA256SUMS": {
+          "id": 805761639,
+          "size": 491,
+          "sha256": "71b7105be43b35ca9d0261f56ecc2adc51888d900e9bb98b51bde653c534ade5"
+        },
+        "TOOLCHAIN-VERSIONS": {
+          "id": 805761632,
+          "size": 1174,
+          "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
+        }
+      }
+    },
     "bridge": {
+      "tag": "v0.4.59",
+      "source": "df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003",
+      "release_id": 461804133,
+      "assets": {
+        "BRIDGE-CONTRACT.json": {
+          "id": 805731944,
+          "size": 196,
+          "sha256": "3bb862c81da245126259f836a5585e4b95efcd5ac9991808a43edf4a333dc343"
+        },
+        "fluxo-linux-amd64": {
+          "id": 805731947,
+          "size": 32329890,
+          "sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6"
+        },
+        "fluxo-linux-arm64": {
+          "id": 805731948,
+          "size": 29491362,
+          "sha256": "29b86c9107dfcef8c59e898479edf3de1a7dabae3664dacc04be264829f586ef"
+        },
+        "fluxo-release-attestation.json": {
+          "id": 805731949,
+          "size": 10843,
+          "sha256": "b8a172b26352bc819acfb6afefad9db131b3fc31629aee726070dd647bfe4b59"
+        },
+        "install.sh": {
+          "id": 805731945,
+          "size": 212108,
+          "sha256": "c74b846ed6328c8e2674c4ff9a99d50db6154ce3826d4c23e700200f89e9c12c"
+        },
+        "LICENSE": {
+          "id": 805731950,
+          "size": 34523,
+          "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+        },
+        "SHA256SUMS": {
+          "id": 805731943,
+          "size": 491,
+          "sha256": "1c00d44274fe7f53ac595c6bd8612477be00cce7a9680290db9f0b94b5ed4dca"
+        },
+        "TOOLCHAIN-VERSIONS": {
+          "id": 805731953,
+          "size": 1174,
+          "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
+        }
+      }
+    },
+    "bootstrap": {
       "tag": "v0.4.55",
       "source": "e5e27a7925e315150ff43987d474b647613aabfa",
       "release_id": 454442567,
@@ -43,100 +137,6 @@
         },
         "TOOLCHAIN-VERSIONS": {
           "id": 779045813,
-          "size": 1174,
-          "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
-        }
-      }
-    },
-    "bootstrap": {
-      "tag": "v0.4.54-bridge-test.6",
-      "source": "8d14ea5344b6d61d5572127075f5171d518c3329",
-      "release_id": 453969942,
-      "assets": {
-        "BRIDGE-CONTRACT.json": {
-          "id": 776815637,
-          "size": 196,
-          "sha256": "3bb862c81da245126259f836a5585e4b95efcd5ac9991808a43edf4a333dc343"
-        },
-        "fluxo-linux-amd64": {
-          "id": 776815643,
-          "size": 32321698,
-          "sha256": "b4224628aa2263036ea2c116c901cf8f1c598cf6610319d7b48b38727605d178"
-        },
-        "fluxo-linux-arm64": {
-          "id": 776815642,
-          "size": 29491362,
-          "sha256": "f80236f444b2464db311e9020cbf5574e33d21cd69f78290eb867fc73758cbca"
-        },
-        "fluxo-release-attestation.json": {
-          "id": 776815635,
-          "size": 11317,
-          "sha256": "bf44f29a1137446bf7b42c6d87eca4744f3386bcd2e6e7455c74e3af208c5f83"
-        },
-        "install.sh": {
-          "id": 776815644,
-          "size": 210336,
-          "sha256": "1bab7eef4d04ff4b8a76515fb7e19da366c3dd44277bdaf851d1e5e0da5d2e8d"
-        },
-        "LICENSE": {
-          "id": 776815640,
-          "size": 34523,
-          "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
-        },
-        "SHA256SUMS": {
-          "id": 776815639,
-          "size": 491,
-          "sha256": "0b074a18068dead646371901d46b36670e1a6254711602e9952006912418fc9d"
-        },
-        "TOOLCHAIN-VERSIONS": {
-          "id": 776815638,
-          "size": 1174,
-          "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
-        }
-      }
-    },
-    "base": {
-      "tag": "v0.4.57",
-      "source": "7c2804f242d8d8d2e32d47840ceda76f53ebb39f",
-      "release_id": 456506657,
-      "assets": {
-        "BRIDGE-CONTRACT.json": {
-          "id": 786407470,
-          "size": 302,
-          "sha256": "49d694f249849b25c1526b61d848b73aef6e2d04fee35d4212a6528ee08beae6"
-        },
-        "fluxo-linux-amd64": {
-          "id": 786407480,
-          "size": 33378466,
-          "sha256": "428bae696e2651fbdf2a78bdb8a44360fdddf8b0d2d35d9a04245f02bf45aa35"
-        },
-        "fluxo-linux-arm64": {
-          "id": 786407477,
-          "size": 30408866,
-          "sha256": "a7583710d7bbbfe3558ea532d0b63cf09942b78a1a9e64ea63e96e53f395252b"
-        },
-        "fluxo-release-attestation.json": {
-          "id": 786407471,
-          "size": 11090,
-          "sha256": "1eaf3e946968a65abc00009aaa3c472a77e2947fcb0c9fe0d49814762af646aa"
-        },
-        "install.sh": {
-          "id": 786407476,
-          "size": 221349,
-          "sha256": "d2d3270717b9f004d6b952a7f9d41358f4e1693ac39cd4b75ff04e38c6d4ad71"
-        },
-        "LICENSE": {
-          "id": 786407475,
-          "size": 34523,
-          "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
-        },
-        "SHA256SUMS": {
-          "id": 786407478,
-          "size": 491,
-          "sha256": "66561510f7f18c06d78aaabd580c4442c5dffad654c4e46ed49d9f1ea446a17b"
-        },
-        "TOOLCHAIN-VERSIONS": {
-          "id": 786407474,
           "size": 1174,
           "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
         }
