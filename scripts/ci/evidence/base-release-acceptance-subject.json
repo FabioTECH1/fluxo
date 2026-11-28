@@ -2,47 +2,47 @@
   "schema_version": 1,
   "releases": {
     "base": {
-      "tag": "v0.4.60",
-      "source": "f7d6ac1efc2faae643073825bd5bc0a9697a4afb",
-      "release_id": 461810015,
+      "tag": "v0.4.61",
+      "source": "a4cbc10421135acefcd455f9271236a230c0a0fe",
+      "release_id": 461909879,
       "assets": {
         "BRIDGE-CONTRACT.json": {
-          "id": 805761630,
+          "id": 806243850,
           "size": 302,
           "sha256": "05641ea2f20daf3d8f9118d53ebbd67ec43dd0f23a0e8b0065014521751e0c8b"
         },
         "fluxo-linux-amd64": {
-          "id": 805761627,
+          "id": 806243847,
           "size": 33607842,
-          "sha256": "85857a9346dc3b96f714449c83bd56f92727ad1b765c15ee91030e8405893542"
+          "sha256": "f33c867787adc8fb8396321862ab54499784719707fbc1b35367455d92076449"
         },
         "fluxo-linux-arm64": {
-          "id": 805761628,
+          "id": 806243851,
           "size": 30736546,
-          "sha256": "1b0a4ab192dcf27f4a97ac412a2aeffede8b433563b77648ad162bbe0308a8aa"
+          "sha256": "c0016dd8c205aef6b64ac1831676878d231dcc8ec4a2454f56c092cea538c257"
         },
         "fluxo-release-attestation.json": {
-          "id": 805761634,
-          "size": 10749,
-          "sha256": "e34f67185573bc2959e20b92b81e827f3f38ef6e9783a5c4b732d4395ddd365e"
+          "id": 806243858,
+          "size": 11039,
+          "sha256": "4095b2bf9230ceac1515d091323caaa57cab0c4dfa64bd6978f52fc252780135"
         },
         "install.sh": {
-          "id": 805761631,
+          "id": 806243852,
           "size": 225173,
           "sha256": "e0473cb3b07b8cd61771a53aa2e934d803296275f65ecb0b667b9db4ef635e7f"
         },
         "LICENSE": {
-          "id": 805761629,
+          "id": 806243848,
           "size": 34523,
           "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
         },
         "SHA256SUMS": {
-          "id": 805761639,
+          "id": 806243862,
           "size": 491,
-          "sha256": "71b7105be43b35ca9d0261f56ecc2adc51888d900e9bb98b51bde653c534ade5"
+          "sha256": "311d9d0bc6df869dcfe9b6e95fd9bda2f5036476f5edd1fbfb473ed52da652ec"
         },
         "TOOLCHAIN-VERSIONS": {
-          "id": 805761632,
+          "id": 806243857,
           "size": 1174,
           "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
         }

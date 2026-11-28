@@ -50,7 +50,7 @@ from runtime_compat_candidate import packaged_ubuntu_key_needs_stock_mode
 REPO = 'FabioTECH1/fluxo'
 BRANCH = 'refs/heads/test/base-public-release-acceptance'
 WORKFLOW = 'Native public base release acceptance'
-TAGS = {'base': 'v0.4.60', 'bridge': 'v0.4.59',
+TAGS = {'base': 'v0.4.61', 'bridge': 'v0.4.59',
         'bootstrap': 'v0.4.55', 'old_base': 'v0.4.56'}
 # Exact official public v0.4.59 identities. The future base subject is supplied
 # only after its own immutable publication; no base source/image is inferred.
@@ -475,7 +475,8 @@ def optional_profiles(capabilities, tag):
                 'v0.4.54-base-test.2': OPTIONAL_MANUAL, 'v0.4.54-base-test.4': OPTIONAL_MANUAL, 'v0.4.55': OPTIONAL_MANUAL,
                 'v0.4.55-base-test.1': OPTIONAL_MANUAL, 'v0.4.55-base-test.2': OPTIONAL_MANUAL, 'v0.4.55-base-test.3': OPTIONAL_MANUAL,
                 'v0.4.56': OPTIONAL_MANUAL, 'v0.4.57': OPTIONAL_MANUAL,
-                'v0.4.59': OPTIONAL_MANUAL, 'v0.4.60': OPTIONAL_MANUAL}
+                'v0.4.59': OPTIONAL_MANUAL, 'v0.4.60': OPTIONAL_MANUAL,
+                'v0.4.61': OPTIONAL_MANUAL}
     require(tag in expected and isinstance(capabilities, dict)
             and type(capabilities.get('format')) is int and capabilities['format'] == 1,
             'Exact public optional-capability subject required')
