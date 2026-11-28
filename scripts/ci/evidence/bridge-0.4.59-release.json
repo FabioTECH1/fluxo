@@ -9,7 +9,7 @@
     "url": "https://github.com/FabioTECH1/fluxo/releases/tag/v0.4.59",
     "official_run": "https://github.com/FabioTECH1/fluxo/actions/runs/46181110979"
   },
-  "status": "published artifact integrity passed; final exact-public handoff pending",
+  "status": "published artifact integrity passed; exact-public handoff blocked by external Sury index mismatch during public055 preparation",
   "public_integrity": {
     "passed": true,
     "tag": "v0.4.59",
@@ -966,7 +966,27 @@
       "df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003"
     ],
     "corrected_observer_native_execution_claimed": false,
-    "final_public_native": null
+    "final_public_native": {
+      "passed": false,
+      "run_id": 46183689746,
+      "stage": "bootstrap-normal-public-install",
+      "target059_installation_reached": false,
+      "target060_installation_reached": false,
+      "fixture_cleanup_passed": true,
+      "blocker": {
+        "repository": "packages.sury.org",
+        "expected_index_size": 230760,
+        "received_index_size": 230776,
+        "apt_exit": 100,
+        "actual_trace": [
+          {
+            "path": ".predecessor_apt_stderr_diagnostic[0]",
+            "message": "E: Failed to fetch <repository:packages.sury.org>  File has unexpected size (230776 != 230760). Mirror sync in progress? [IP: 151.101.43.52 443]"
+          }
+        ]
+      },
+      "base_record": "scripts/ci/evidence/base-0.4.60-release.json"
+    }
   },
   "limits": [
     "No native ARM .19 or current application/runtime-update acceptance claim.",
