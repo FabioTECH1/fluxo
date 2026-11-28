@@ -1,5 +1,11 @@
 # Release notes
 
+## v0.4.60 — unreleased
+
+- Require verified scheduled-job loading before installer completion, including installations with no jobs. Keep the original reason visible when verification cannot finish.
+- Recognize the reviewed, matching Ubuntu 24.04 systemd package revisions `.18` and `.19` without accepting unknown revisions or mixed package versions. Keep existing package, process and recovery checks.
+- Preserve direct updates for admitted base installations and the base installer's existing bounded wait for running work. The v0.4.59 bridge handoff will be bound to its verified public artifacts before this release is built.
+
 ## v0.4.58 — 2026-11-28
 
 - Switch sites from the searchable site title, with application, PHP and repository details. Keep compatible pages and unsaved-change guards; use Settings > General when WordPress settings are unavailable.

@@ -65,6 +65,9 @@ func TestBaseReceiptCannotTurnSupersededBridgeIntoAdmittedBase(t *testing.T) {
 			if !knownBridgePredecessor(arch, previous) || !knownBridgePredecessor(arch, publishedBridgeSHAForArchitecture(arch)) {
 				t.Fatal("a bridge beside a receipt would skip legacy admission", arch)
 			}
+			if admittedBridgeImage(arch, previous) {
+				t.Fatal("recognition of a superseded bridge granted handoff authority", arch, previous)
+			}
 			if previous == publishedBridgeSHAForArchitecture(arch) || knownBridgePredecessor(arch, strings.Repeat("c", 64)) || knownBridgePredecessor("386", previous) {
 				t.Fatal("superseded/unknown image became an admitted predecessor", arch)
 			}

@@ -50,3 +50,32 @@ func TestBase4ImageNeverBecomesBridgeAuthority(t *testing.T) {
 		}
 	}
 }
+
+func TestPublished058BaseImagesDoNotBecomeBridgePredecessors(t *testing.T) {
+	// Exact immutable v0.4.58 assets, source c48c7983, release 461550692;
+	// identities are retained in evidence/base-0.4.58-release.json. A newer
+	// bridge requirement must not route an admitted base back through legacy
+	// preparation. Its protected receipt, identity and recovery still apply.
+	for arch, image := range map[string]string{
+		"amd64": "e00fa529184ca559dfe76f8c8a844d4970e27851b2b7867f936e035d840808c9",
+		"arm64": "aed45aa59b48382f03eb941e8fc8dd51b1bedb55ab52d2f5000bee62464339ab",
+	} {
+		if knownBridgePredecessor(arch, image) || admittedBridgeImage(arch, image) {
+			t.Fatal("published base was confused with legacy bridge authority", arch)
+		}
+	}
+}
+
+func TestBaseHandoffRejectsClaimedVersionsAndWrongArchitecture(t *testing.T) {
+	for arch, other := range map[string]string{"amd64": "arm64", "arm64": "amd64"} {
+		exact := publishedBridgeSHAForArchitecture(arch)
+		for _, image := range []string{
+			"v0.4.59", "0.4.60", "", strings.ToUpper(exact), exact + "\n",
+			publishedBridgeSHAForArchitecture(other),
+		} {
+			if admittedBridgeImage(arch, image) {
+				t.Fatal("version claim or different artifact authorized a handoff", arch, image)
+			}
+		}
+	}
+}
