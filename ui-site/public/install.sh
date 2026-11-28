@@ -2653,7 +2653,7 @@ finish_installer_execution_setup() {
         if ! sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo FLUXO_USE_HTTP="$use_http" \
             /usr/local/bin/fluxo execution-compatibility install >/dev/null; then
             fluxo_message error "ERROR: Scheduled-job setup could not finish. The installed release and recovery evidence are retained."
-            echo "Let active work finish, then rerun this same release's normal installer."
+            echo "Review the error above before rerunning this same release's normal installer."
             return 1
         fi
         if ! wait_for_fluxo_dashboard "$INSTALLED_FLUXO_VERSION" 60; then
