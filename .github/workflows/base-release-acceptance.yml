@@ -6,8 +6,8 @@ on:
       cases:
         description: Public cases to run
         type: choice
-        options: [all, bridge, base]
-        default: base
+        options: [bridge]
+        default: bridge
       presentation_only:
         description: Verify public bytes and terminal output only; do not repeat installation
         type: boolean
@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: base-public-release-${{ github.ref }}-${{ inputs.cases || 'all' }}
+  group: base-public-release-${{ github.ref }}-${{ inputs.cases || 'bridge' }}
   cancel-in-progress: false
 
 # Commit the exact reviewed post-publication subject file to this isolated
@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.cases == 'bridge' && '[{"runner":"ubuntu-24.04","case":"amd64-bridge"},{"runner":"ubuntu-24.04-arm","case":"arm64-bridge"}]' || inputs.cases != 'all' && '[{"runner":"ubuntu-24.04","case":"amd64-base"}]' || '[{"runner":"ubuntu-24.04","case":"amd64-bridge"},{"runner":"ubuntu-24.04-arm","case":"arm64-bridge"},{"runner":"ubuntu-24.04","case":"amd64-base"}]') }}
+        include: ${{ fromJSON('[{"runner":"ubuntu-24.04","case":"amd64-bridge"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     steps:
@@ -49,7 +49,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/ci -p 'base_release_acceptance_test.py'
           python3 internal/services/phpupdate/installer_scheduler_test.py "$PWD/install.sh"
           test -f scripts/ci/evidence/base-release-acceptance-subject.json
-      - name: Bounded signed public installer and actual Node preservation acceptance
+      - name: Bounded signed public bridge-to-base and ordinary-update acceptance
         env:
           FLUXO_METADATA_TOKEN: ${{ github.token }}
           PRESENTATION_ONLY: ${{ inputs.presentation_only && 'true' || 'false' }}
@@ -86,10 +86,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Relay only independently verified public base release assets
-        if: always() && matrix.case == 'amd64-base'
+        if: always() && matrix.case == 'amd64-bridge'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: base-public-assets-${{ github.sha }}-v0.4.57
+          name: base-public-assets-${{ github.sha }}-v0.4.60
           path: |
             ${{ runner.temp }}/base-public-report/public-assets/fluxo-linux-amd64
             ${{ runner.temp }}/base-public-report/public-assets/fluxo-linux-arm64

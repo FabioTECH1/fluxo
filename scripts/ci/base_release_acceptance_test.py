@@ -22,17 +22,33 @@ import base_public_preserve_busy as busy_preserve
 def subject_fixture():
     releases = {}
     for role, tag in acceptance.TAGS.items():
-        releases[role] = {'tag': tag, 'source': acceptance.PINNED_SOURCES.get(role, 'ab' * 20),
+        releases[role] = {'tag': tag, 'source': (acceptance.PINNED_SOURCES.get(role) or 'ab' * 20),
             'release_id': 123, 'assets': {name: {'id': index + 1, 'size': 10,
                 'sha256': hashlib.sha256(name.encode()).hexdigest()}
                 for index, name in enumerate(sorted(acceptance.ASSETS))}}
     for role, images in acceptance.PINNED_IMAGES.items():
         for arch, digest in images.items():
-            releases[role]['assets']['fluxo-linux-' + arch]['sha256'] = digest
+            if digest is not None:
+                releases[role]['assets']['fluxo-linux-' + arch]['sha256'] = digest
     return {'schema_version': 1, 'releases': releases}
 
 
 class SubjectTest(unittest.TestCase):
+    def setUp(self):
+        # Explicit synthetic unit fixtures only; production remains unbound.
+        source = patch.dict(acceptance.PINNED_SOURCES, {'bridge': 'ac' * 20})
+        images = patch.dict(acceptance.PINNED_IMAGES,
+            {'bridge': {'amd64': 'bc' * 32, 'arm64': 'de' * 32}})
+        source.start()
+        images.start()
+        self.addCleanup(source.stop)
+        self.addCleanup(images.stop)
+
+    def test_unbound_public_bridge_subject_refuses_before_execution(self):
+        value = subject_fixture()
+        with patch.dict(acceptance.PINNED_SOURCES, {'bridge': None}), self.assertRaisesRegex(RuntimeError, 'exact predecessor source'):
+            self.load(value)
+
     def test_only_stock_index_download_gets_bounded_optional_translation_adjustment(self):
         args = ['apt-get', '-o', 'APT::Update::Error-Mode=any', '-o', 'Acquire::http::No-Cache=true',
                 '-o', 'Acquire::https::No-Cache=true', 'update']
@@ -100,7 +116,7 @@ class PublicMetadataTest(unittest.TestCase):
         class StopBeforeNativeWork(Exception):
             pass
         def guard(case):
-            self.assertEqual(case, 'amd64-base')
+            self.assertEqual(case, 'amd64-bridge')
             self.assertNotIn('FLUXO_METADATA_TOKEN', os.environ)
             self.assertEqual(acceptance._METADATA_TOKEN, token)
             inherited = subprocess.check_output([sys.executable, '-c',
@@ -114,7 +130,7 @@ class PublicMetadataTest(unittest.TestCase):
         with patch.dict(os.environ, {'FLUXO_METADATA_TOKEN': token}, clear=True), \
              patch.object(acceptance, '_METADATA_TOKEN', None), \
              patch.object(sys, 'argv', ['fixture', '--subject', '/unused/subject', '--output', '/unused/output',
-                '--case', 'amd64-base', '--go', '/unused/go']), \
+                '--case', 'amd64-bridge', '--go', '/unused/go']), \
              patch.object(acceptance, 'hosted_profile', side_effect=guard), \
              self.assertRaises(StopBeforeNativeWork):
             acceptance.main()
@@ -335,8 +351,8 @@ class PreviewAndNodeTest(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(RuntimeError):
                 busy_preserve.verify_natural_preserve_completion(raw, 10, 20, 30)
 
-    def test_current_contract_uses_stable054_without_historical_preview_admission(self):
-        current = {'role': 'base', 'bridge_release': 'v0.4.55'}
+    def test_current_contract_uses_stable059_without_historical_preview_admission(self):
+        current = {'role': 'base', 'bridge_release': 'v0.4.59'}
         acceptance.base_release_contract(current, acceptance.TAGS['base'])
         for changed in (dict(current, role='bridge'), dict(current, bridge_release='v0.4.53'),
                         dict(current, preview_bridge_admission={})):
@@ -537,7 +553,7 @@ class RetentionCompatibilityTest(unittest.TestCase):
 class PublicInstallerTest(unittest.TestCase):
     def test_workflow_shell_passes_exact_unquoted_argument_values_and_real_continuations(self):
         workflow = Path('.github/workflows/base-release-acceptance.yml').read_text()
-        step = workflow.split('      - name: Bounded signed public installer and actual Node preservation acceptance\n', 1)[1]
+        step = workflow.split('      - name: Bounded signed public bridge-to-base and ordinary-update acceptance\n', 1)[1]
         block = step.split('      - name: Exact-public CLI and installer terminal presentation\n', 1)[0].split('        run: |\n', 1)[1]
         block = textwrap.dedent(block).replace('${{ matrix.case }}', 'amd64-bridge')
         values = {'GITHUB_ACTIONS': 'true', 'GITHUB_REF': acceptance.BRANCH, 'GITHUB_SHA': 'ab' * 20,
@@ -566,11 +582,11 @@ class PublicInstallerTest(unittest.TestCase):
 
     def test_selected_architecture_workflow_inputs_do_not_expand_unique_native_cases(self):
         workflow = Path('.github/workflows/base-release-acceptance.yml').read_text()
-        self.assertIn('options: [all, bridge, base]', workflow)
-        self.assertIn("group: base-public-release-${{ github.ref }}-${{ inputs.cases || 'all' }}", workflow)
+        self.assertIn('options: [bridge]', workflow)
+        self.assertIn("group: base-public-release-${{ github.ref }}-${{ inputs.cases || 'bridge' }}", workflow)
         self.assertIn('cancel-in-progress: false', workflow)
-        self.assertIn('default: base', workflow)
-        self.assertIn("|| inputs.cases != 'all' &&", workflow)
+        self.assertIn('default: bridge', workflow)
+        self.assertNotIn("|| inputs.cases != 'all' &&", workflow)
         self.assertIn("startsWith(matrix.case, 'arm64-') && 'arm64' || 'amd64'", workflow)
         # Decode the literal matrix alternatives, including the no-input push
         # default. No YAML parser or privileged/native execution is needed.
@@ -578,8 +594,10 @@ class PublicInstallerTest(unittest.TestCase):
         alternatives = __import__('re').findall(r"'([\[][^']*\])'", matrix)
         rows = [json.loads(value) for value in alternatives]
         self.assertEqual([[row['case'] for row in group] for group in rows], [
-            ['amd64-bridge', 'arm64-bridge'], ['amd64-base'], ['amd64-bridge', 'arm64-bridge', 'amd64-base']])
-        self.assertEqual({row['case'] for group in rows for row in group}, set(acceptance.CASES))
+            ['amd64-bridge']])
+        self.assertEqual({row['case'] for group in rows for row in group}, {'amd64-bridge'})
+        self.assertIn('options: [bridge]', workflow)
+        self.assertIn('default: bridge', workflow)
 
     def test_healthy_ordinary_update_uses_remembered_node_selection_not_a_new_install_request(self):
         installer = Path('/private/base/install.sh')
@@ -854,11 +872,64 @@ class StableJournalObservationTest(unittest.TestCase):
         self.assertEqual(pause.call_count, 4)
 
 
+class CoordinatedLoaderObservationTest(unittest.TestCase):
+    def snapshot(self, enabled=False):
+        current = '2177ef94-161b-4a2e-b37d-7dab78129c9d'
+        core = {'schema': 5, 'loader_epochs_established': True,
+                'entries': {'7': {'enabled': enabled}}}
+        ledger = {'current': current, 'pending': '', 'epochs': {current: {
+            'id': current, 'phase': 'published',
+            'targets': {'7': {'received': True}} if enabled else {}}}}
+        return core, ledger
+
+    def test_actual_empty_target_epoch_and_acknowledged_job_are_distinct_from_missing_loading(self):
+        for enabled in (False, True):
+            core, ledger = self.snapshot(enabled)
+            before = copy.deepcopy((core, ledger))
+            result = acceptance.published_loader_snapshot(core, ledger)
+            self.assertEqual(result['acknowledged_enabled_count'], int(enabled))
+            self.assertTrue(result['current_published'])
+            self.assertFalse(result['zero_job_shortcut_used'])
+            self.assertEqual((core, ledger), before)
+            self.assertNotIn(ledger['current'], json.dumps(result))
+
+    def test_missing_marker_history_publication_and_ack_refuse_without_repair(self):
+        for mode in ('schema', 'marker', 'current', 'missing', 'pending', 'prepared', 'wrong-id', 'unacked', 'no-target'):
+            core, ledger = self.snapshot(True)
+            epoch = ledger['epochs'][ledger['current']]
+            if mode == 'schema': core['schema'] = 4
+            if mode == 'marker': core['loader_epochs_established'] = False
+            if mode == 'current': ledger['current'] = ''
+            if mode == 'missing': ledger['epochs'] = {}
+            if mode == 'pending': ledger['pending'] = 'real-pending-publication'
+            if mode == 'prepared': epoch['phase'] = 'prepared'
+            if mode == 'wrong-id': epoch['id'] = 'different-epoch'
+            if mode == 'unacked': epoch['targets']['7']['received'] = False
+            if mode == 'no-target': epoch['targets'] = {}
+            before = copy.deepcopy((core, ledger))
+            with self.subTest(mode=mode), self.assertRaises(RuntimeError):
+                acceptance.published_loader_snapshot(core, ledger)
+            self.assertEqual((core, ledger), before)
+
+    def test_native_controller_excludes_optional_runtime_and_apply_paths(self):
+        import ast
+        source = Path('scripts/ci/base_release_acceptance.py').read_text()
+        tree = ast.parse(source)
+        main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'main')
+        calls = {ast.unparse(node.func) for node in ast.walk(main) if isinstance(node, ast.Call)}
+        self.assertFalse(calls & {'optional_runtime_fixture', 'node_snapshot', 'verified_node_preservation',
+            'base.deployment_check', 'feature_checks.new_base_observations', 'wordpress.begin', 'wordpress.maintenance', 'wordpress.finish'})
+        self.assertIn('published_loader_observation', calls)
+        self.assertIn("args.case == 'amd64-bridge'", ast.unparse(main))
+        self.assertIn("roles = ['bridge', 'base']", ast.unparse(main))
+        self.assertLess(source.index("report[role + '_initial_loader']"), source.index('seed = base.seed_application'))
+
+
 class PublicPredecessorCompletionTest(unittest.TestCase):
-    def test_public6_full_install_footer_is_not_a_shortcut_claim(self):
+    def test_public055_full_install_footer_is_not_a_shortcut_claim(self):
         raw = ('Fluxo release provenance verified against GitHub signed provenance.\n'
                '{"phase":"committed","format_active":true}\n'
-               'Fluxo 0.4.54-bridge-test.6 installed successfully!\n'
+               'Fluxo 0.4.55 installed successfully!\n'
                'Execution reader setup is complete. Scheduled jobs acknowledge the new helpers automatically.\n')
         self.assertEqual(acceptance.predecessor_installer_path(raw, acceptance.TAGS['bootstrap']),
                          'normal_signed_full_predecessor_install')

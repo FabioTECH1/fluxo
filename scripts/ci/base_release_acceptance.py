@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Three bounded PUBLIC base update cases on disposable native Noble runners.
+"""One bounded PUBLIC bridge-to-base update case on a disposable native Noble AMD64 runner.
 
 The isolated test/base-public-release-acceptance branch must first commit an
 exact, independently reviewed post-publication subject JSON. No subject is
@@ -42,8 +42,7 @@ import urllib.request
 
 import base_candidate as base
 import base_release_feature_checks as feature_checks
-import wordpress_cron_native as wordpress
-from arm64_candidate import await_predecessor_checks, download_public_subject, optional_runtime_fixture
+from arm64_candidate import await_predecessor_checks, download_public_subject
 import node_preservation_candidate as node
 from node_preservation_candidate import logged_process
 from runtime_compat_candidate import packaged_ubuntu_key_needs_stock_mode
@@ -51,16 +50,17 @@ from runtime_compat_candidate import packaged_ubuntu_key_needs_stock_mode
 REPO = 'FabioTECH1/fluxo'
 BRANCH = 'refs/heads/test/base-public-release-acceptance'
 WORKFLOW = 'Native public base release acceptance'
-TAGS = {'base': 'v0.4.57', 'bridge': 'v0.4.55',
-        'bootstrap': 'v0.4.54-bridge-test.6', 'old_base': 'v0.4.56'}
-PINNED_SOURCES = {'bridge': 'e5e27a7925e315150ff43987d474b647613aabfa',
-                  'bootstrap': '8d14ea5344b6d61d5572127075f5171d518c3329',
+TAGS = {'base': 'v0.4.60', 'bridge': 'v0.4.59',
+        'bootstrap': 'v0.4.55', 'old_base': 'v0.4.56'}
+# Unbound is intentional: no future public source/image is guessed. Subject
+# admission fails until independently verified official bridge identities arrive.
+PINNED_SOURCES = {'bridge': None,
+                  'bootstrap': 'e5e27a7925e315150ff43987d474b647613aabfa',
                   'old_base': 'c9047da3a3b0f2d86aee565efde1efe25455f45c'}
 PINNED_IMAGES = {
-    'bridge': {'amd64': '4be2cf6e84a9c0412f313721dedf432d227a2a1f1b17197639c0c1c6f7d4a418',
-               'arm64': '0e9f87f7d240afbdcbe7f5f3b2506d5e097ccf1dc092e34ed67968e1466eb02c'},
-    'bootstrap': {'amd64': 'b4224628aa2263036ea2c116c901cf8f1c598cf6610319d7b48b38727605d178',
-                  'arm64': 'f80236f444b2464db311e9020cbf5574e33d21cd69f78290eb867fc73758cbca'},
+    'bridge': {'amd64': None, 'arm64': None},
+    'bootstrap': {'amd64': '4be2cf6e84a9c0412f313721dedf432d227a2a1f1b17197639c0c1c6f7d4a418',
+                  'arm64': '0e9f87f7d240afbdcbe7f5f3b2506d5e097ccf1dc092e34ed67968e1466eb02c'},
     'old_base': {'amd64': '546d5828ff8db3feb2b751dbf649ac26dc451b9afbca64c65f0ddec5eadc30fc',
                  'arm64': 'b484df6761a19b56bba4cf4060dd561dcc938f3a674ebcb219f41fd5deb6f680'}}
 PREVIEW_ASSIGNMENT = 'fluxo/internal/bridge.PreviewBridgeAdmissionTag'
@@ -405,7 +405,7 @@ def base_release_contract(contract, tag):
         require(contract.get('bridge_release') == 'v0.4.53' and contract.get('preview_bridge_admission') == expected,
                 'Historical base-test.1 signed contract differs')
     else:
-        require(tag in (TAGS['base'], TAGS['old_base']) and contract.get('bridge_release') == 'v0.4.55'
+        require(tag in (TAGS['base'], TAGS['old_base']) and contract.get('bridge_release') == (TAGS['bridge'] if tag == TAGS['base'] else 'v0.4.55')
                 and 'preview_bridge_admission' not in contract, 'Current stable-only bridge contract differs')
 
 
@@ -474,7 +474,8 @@ def optional_profiles(capabilities, tag):
                 'v0.4.54': OPTIONAL_MANUAL, 'v0.4.54-base-test.1': OPTIONAL_MANUAL,
                 'v0.4.54-base-test.2': OPTIONAL_MANUAL, 'v0.4.54-base-test.4': OPTIONAL_MANUAL, 'v0.4.55': OPTIONAL_MANUAL,
                 'v0.4.55-base-test.1': OPTIONAL_MANUAL, 'v0.4.55-base-test.2': OPTIONAL_MANUAL, 'v0.4.55-base-test.3': OPTIONAL_MANUAL,
-                'v0.4.56': OPTIONAL_MANUAL, 'v0.4.57': OPTIONAL_MANUAL}
+                'v0.4.56': OPTIONAL_MANUAL, 'v0.4.57': OPTIONAL_MANUAL,
+                'v0.4.59': OPTIONAL_MANUAL, 'v0.4.60': OPTIONAL_MANUAL}
     require(tag in expected and isinstance(capabilities, dict)
             and type(capabilities.get('format')) is int and capabilities['format'] == 1,
             'Exact public optional-capability subject required')
@@ -717,6 +718,32 @@ def scheduler_image_proof(invocation, current, first, worker, helper, dispatcher
             'Scheduler worker/helper/dispatcher differs from authenticated public images')
     return {'helper_sha256': expected, 'dispatcher_sha256': dispatcher,
             'current_panel_sha256': current, 'predecessor_helper_retained': expected != current}
+
+
+def published_loader_snapshot(core, ledger):
+    """Read-only publication/ACK oracle; never manufacture missing authority."""
+    require(core.get('schema') == 5 and core.get('loader_epochs_established') is True,
+            'Installer completed without established scheduled-job loading')
+    current = ledger.get('current')
+    require(isinstance(current, str) and re.fullmatch(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', current)
+            and not ledger.get('pending'), 'Current published loader epoch is missing or pending')
+    epoch = ledger.get('epochs', {}).get(current)
+    require(isinstance(epoch, dict) and epoch.get('id') == current and epoch.get('phase') == 'published',
+            'Actual current loader publication is missing')
+    enabled = {str(key) for key, entry in core['entries'].items() if entry.get('enabled')}
+    targets = epoch.get('targets', {})
+    require(enabled.issubset(targets)
+            and all(targets[key].get('received') is True for key in enabled),
+            'Enabled scheduled jobs lack genuine loader acknowledgements')
+    return {'schema': 5, 'established': True, 'current_published': True,
+            'enabled_count': len(enabled), 'acknowledged_enabled_count': len(enabled),
+            'epoch_id_sha256': hashlib.sha256(current.encode()).hexdigest(),
+            'zero_job_shortcut_used': False}
+
+
+def published_loader_observation(observer):
+    return published_loader_snapshot(observer.core(), json.loads(observer.protected_read(
+        '/var/lib/fluxo-scheduler/loader-epochs.json')))
 
 
 def scheduler_execution(observer, seed, image):
@@ -990,6 +1017,7 @@ def main():
     parser.add_argument('--presentation-only', action='store_true', help='Verify and relay public assets only; no installation or host preparation')
     parser.add_argument('--apt-diagnostic', action='store_true', help='Private external tracing; not public base acceptance')
     args = parser.parse_args()
+    require(args.case == 'amd64-bridge', 'Only the coordinated AMD64 bridge-to-base route is authorized')
     arch = hosted_profile(args.case)
     require(not args.apt_diagnostic, 'No additional APT diagnostic is authorized in this update-only fixture')
     subjects = load_subject(args.subject)['releases']
@@ -1005,8 +1033,11 @@ def main():
         'fixture_source': os.environ['GITHUB_SHA'], 'subject_sha256': base.digest(args.subject),
         'runner_image': {k: os.environ[k] for k in ('ImageOS', 'ImageVersion')},
         'production_approved': False, 'promotion_performed': False, 'steps': {}, 'releases': {},
-        'scope': f"authentic public {TAGS[CASES[args.case][1]]} -> {TAGS['base']} -> ordinary base update",
-        'node_preservation_required': args.case == 'amd64-bridge'}
+        'scope': f"authentic public {TAGS['bootstrap']} preparation -> {TAGS['bridge']} -> {TAGS['base']} -> ordinary base update",
+        'node_preservation_required': False,
+        'data_fixture_created_after_corrected_bridge': True,
+        'excluded_claims': ['fresh install', 'native ARM', 'optional runtime installation/update',
+                            'application deployment/update', 'reboot', 'live ACME']}
     env = command_environment(private)
     diagnostic_secrets = (_METADATA_TOKEN,) if _METADATA_TOKEN else ()
     def command(name, argv, timeout=120, cwd=None):
@@ -1049,8 +1080,7 @@ def main():
     try:
         require(public_json('releases/latest')['tag_name'] != TAGS['base'], 'Opt-in base must remain off latest')
         predecessor = CASES[args.case][1]
-        managed_node = args.case == 'amd64-bridge'
-        verification_roles = ['base'] if args.presentation_only else (['base', 'bootstrap', 'bridge'] if predecessor == 'bridge' else ['base', 'old_base'])
+        verification_roles = ['base'] if args.presentation_only else ['base', 'bootstrap', 'bridge']
         for role in verification_roles:
             subject = subjects[role]
             report['releases'][role] = verify_release(role, subject, private, command, args.go)
@@ -1063,7 +1093,7 @@ def main():
             subjects['base']['source'], 'refs/remotes/origin/main'], capture_output=True, timeout=30)
         require(offmain.returncode == 1, 'Opt-in base source must remain off main')
         report['bridge_admission'] = {'exact_source_and_images': True,
-            'experimental_predecessors_admitted': False, 'stable_bridge_policy': 'v0.4.55'}
+            'experimental_predecessors_admitted': False, 'stable_bridge_policy': TAGS['bridge']}
         if args.presentation_only:
             report.update(passed=True, public_verification_only=True, native_fixture_created=False,
                 scope='Public-byte/provenance verification and relay only; no installer or host preparation',
@@ -1073,11 +1103,15 @@ def main():
         key_restore = ubuntu_key_fixture(private, report, command)
         if predecessor == 'bridge':
             javascript_restore = hosted_javascript_fixture(private, report)
-            optional_runtime_fixture(private, report)
             existing_public_predecessor(private, subjects, arch, env, report, command)
         os.environ['FLUXO_PHP_UPDATE_VM_TEST'] = '1'  # Original observer guard, under the hosted root opt-in.
         observer = base.observer_module()
         stable_journal_observer(observer)
+        bootstrap_core = observer.core()
+        report['bootstrap_loading_before_corrected_bridge'] = {
+            'schema': bootstrap_core.get('schema'),
+            'established': bootstrap_core.get('loader_epochs_established', False),
+            'format_completion_is_not_loading_proof': True}
         require_named_fixture(arch)
         original_api = observer.API
         class FixtureAPI(original_api):
@@ -1086,28 +1120,19 @@ def main():
                 report['stage'] = 'api ' + method + ' ' + path
                 return super().request(method, path, body)
         observer.API = FixtureAPI
-        seed, scheduler, before, retention, node_before = None, None, None, None, None
-        wordpress_state = None
-        new_features = None
+        seed, scheduler, before, retention = None, None, None, None
         require(shutil.which('strace'), 'Read-only command observer is required on the hosted fixture')
-        roles = [predecessor, 'base'] if predecessor else ['base']
+        roles = ['bridge', 'base']
         for role in roles:
             subject = subjects[role]
             env['FLUXO_VERSION'] = subject['tag']
-            if role == 'base' and predecessor == 'old_base':
-                incoming = base.run(['/usr/local/bin/fluxo', 'base-install', 'inspect'], 110, env)
-                require(incoming['exit_code'] == 0 and json.loads(incoming['stdout'])['mode'] == 'base',
-                        'Prior completed base must enter directly as base')
-                report['old_base_admitted_directly'] = True
-            raw = command(role + '-public-install', installer_command(private / role / 'install.sh',
-                managed_node=managed_node), 1200)
+            raw = command(role + '-public-install', installer_command(private / role / 'install.sh'), 1200)
             require_public_install(raw)
             if args.apt_diagnostic and role == 'bridge':
                 raise AptDiagnosticCompleted()
             report[role + '_installed'] = installed(subject, arch, env, observer, private / role)
-            if role == 'base' and node_before is not None:
-                report['incoming_node_preservation'] = verified_node_preservation(raw,
-                    node_before, node_snapshot(observer, subject), allow_enrollment=True)
+            # Check the initial empty-target publication BEFORE creating any job.
+            report[role + '_initial_loader'] = published_loader_observation(observer)
             if before is not None:
                 report['predecessor_preserved'] = compare_preservation(before, preservation_snapshot(seed, before), report, 'predecessor')
                 if predecessor == 'bridge':
@@ -1127,7 +1152,6 @@ def main():
                 report[role + '_retention'] = retention
             report[role + '_root_execution'] = base.root_execution(observer, seed)
             report[role + '_scheduler'] = scheduler_execution(observer, scheduler, subject['assets']['fluxo-linux-' + arch]['sha256'])
-            report[role + '_deployment'] = base.deployment_check(observer, seed, role != 'bridge')
             await_predecessor_checks(Path('/var/lib/fluxo/fluxo.db'), report)
             if retention is not None:
                 api = observer.API('https://127.0.0.1:9595')
@@ -1136,35 +1160,21 @@ def main():
                 require(totals['requests'] >= retention['retained_requests'], 'Pre-upgrade analytics already lost history')
                 retention = dict(retention, retained_requests=totals['requests'])
                 report[role + '_retention_snapshot'] = retention
-            if role == 'base':
-                new_features = feature_checks.new_base_observations(observer, seed, private, check_nginx=True)
-                report['new_feature_observations'] = new_features
-                wordpress_state = wordpress.begin(api, private, command)
-                report['wordpress_maintenance'] = wordpress.maintenance(wordpress_state)
             before = preservation_snapshot(seed)
-            if managed_node:
-                node_before = node_snapshot(observer, subject)
         subject = subjects['base']
         admission = base.run(['/usr/local/bin/fluxo', 'base-install', 'inspect'], 110, env)
         require(admission['exit_code'] == 0 and json.loads(admission['stdout'])['mode'] == 'base', 'Ordinary update must start in admitted base mode')
         raw = command('ordinary-base-public-update', installer_command(private / 'base/install.sh',
-            reinstall=True, remembered_node=managed_node), 1200)
+            reinstall=True), 1200)
         require_public_install(raw)
         report['reinstall_installed'] = installed(subject, arch, env, observer, private / 'base')
+        report['reinstall_loader'] = published_loader_observation(observer)
         report['reinstall_preserved'] = compare_preservation(before, preservation_snapshot(seed, before), report, 'reinstall')
-        if managed_node:
-            report['ordinary_base_node_preservation'] = verified_node_preservation(raw,
-                node_before, node_snapshot(observer, subject), allow_enrollment=False)
         report['reinstall_retention'] = release_retention(observer, seed, 'base', retention)
         report['reinstall_application'] = base.application_checks(observer, seed, command, 'reinstall')
         report['reinstall_root_execution'] = base.root_execution(observer, seed)
         report['reinstall_scheduler'] = scheduler_execution(observer, scheduler, subject['assets']['fluxo-linux-' + arch]['sha256'])
-        report['reinstall_deployment'] = base.deployment_check(observer, seed, True)
-        report['new_feature_preservation'] = feature_checks.new_base_observations(observer, seed, private, previous=new_features)
-        report['busy_preserve_scope'] = 'unchanged coordinator previously qualified by exact public base-test.1; not repeated here'
-        api = observer.API('https://127.0.0.1:9595')
-        api.login(False, 'base-owner')
-        report['wordpress_cron'] = wordpress.finish(api, wordpress_state)
+        report['busy_preserve_scope'] = 'Optional Node preservation and runtime apply are excluded from this case'
         report['public_base_delivery'] = True
         report['passed'] = True
     except AptDiagnosticCompleted:
@@ -1206,7 +1216,7 @@ def main():
             report['apt_stderr_diagnostic'] = apt_trace_diagnostics(private)
         report['timing_caveats'] = ['Output arrival approximates existing phase boundaries; silent work is grouped.',
             'Public downloads/signature verification included; later phases use warm caches.',
-            'The selected Node path is covered by the stable-bridge route; direct old-base qualification uses no optional Node/Python/database/Redis; no runtime migration or universal speedup claim.']
+            'Only the AMD64 bridge handoff and ordinary base update are selected; no optional runtime/apply, reboot, native ARM or universal speedup claim.']
         (args.output / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
         print(json.dumps({'passed': report['passed'], 'stage': report.get('stage'), 'error_type': report.get('error_type')}))
     return 0 if report['passed'] or (report.get('diagnostic_bridge_install_completed') and not cleanup_errors) else 1
