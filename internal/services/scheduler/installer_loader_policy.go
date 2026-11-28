@@ -270,7 +270,7 @@ func WaitInstallerLoaderAcknowledgements(ctx context.Context) error {
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("waiting for genuine Scheduler acknowledgements; rerun this release's installer")
+			return errors.New("scheduled-job loading has not finished verification; rerun this release's installer")
 		case <-time.After(time.Second):
 		}
 	}
@@ -289,21 +289,14 @@ func installerLoaderReady(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if j.Schema != loaderEpochSchema || !j.LoaderEpochEstablished {
-		return enabledLoaderEntries(j) == 0, nil
-	}
 	s, err := readLoaderStore()
 	if err != nil {
 		return false, err
 	}
-	epoch := s.Epochs[s.Current]
-	current, err := qualifyLoaderProvider(ctx, &epoch.Provider)
-	if err != nil {
+	if ready, err := installerLoaderProviderReady(ctx, j, s, qualifyLoaderProvider); err != nil || !ready {
 		return false, err
 	}
-	if !sameLoaderProvider(current, epoch.Provider) {
-		return false, nil
-	}
+	epoch := s.Epochs[s.Current]
 	for _, e := range j.Entries {
 		if !e.Enabled {
 			continue
@@ -321,6 +314,33 @@ func installerLoaderReady(ctx context.Context) (bool, error) {
 		}
 	}
 	return true, RequireLoaderEpochReadyLocked(ctx, j)
+}
+
+// Even a zero-job installation needs a real published empty-target epoch. The
+// installer's format-conversion report is not evidence that the current loader
+// was qualified. Qualify an unpublished provider read-only so an unsupported
+// host returns its actual cause immediately; only the existing reconciler may
+// publish that initial epoch. No gate is retained between readiness polls.
+func installerLoaderProviderReady(ctx context.Context, j journal, s loaderEpochStore, qualify func(context.Context, *LoaderProvider) (LoaderProvider, error)) (bool, error) {
+	if j.Schema != loaderEpochSchema {
+		return false, errors.New("complete the scheduled-job format setup before verifying loading")
+	}
+	if !j.LoaderEpochEstablished {
+		if s.Current != "" || s.Pending != "" {
+			return false, errors.New("loader core/anchor history disagrees; preserve and reconcile")
+		}
+		_, err := qualify(ctx, nil)
+		return false, err
+	}
+	epoch, found := s.Epochs[s.Current]
+	if !found || epoch.Phase != "published" || s.Pending != "" {
+		return false, errors.New("current loader policy history is missing or requires recovery")
+	}
+	current, err := qualify(ctx, &epoch.Provider)
+	if err != nil {
+		return false, err
+	}
+	return sameLoaderProvider(current, epoch.Provider), nil
 }
 
 // Decode a bridge-archived plan without granting any write authority. Apply
