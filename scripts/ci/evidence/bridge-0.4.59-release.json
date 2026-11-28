@@ -1,0 +1,981 @@
+{
+  "schema": 1,
+  "release": {
+    "tag": "v0.4.59",
+    "source": "df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003",
+    "release_id": 461804133,
+    "immutable": true,
+    "off_latest": true,
+    "url": "https://github.com/FabioTECH1/fluxo/releases/tag/v0.4.59",
+    "official_run": "https://github.com/FabioTECH1/fluxo/actions/runs/46181110979"
+  },
+  "status": "published artifact integrity passed; final exact-public handoff pending",
+  "public_integrity": {
+    "passed": true,
+    "tag": "v0.4.59",
+    "source": "df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003",
+    "release_id": 461804133,
+    "assets": {
+      "BRIDGE-CONTRACT.json": {
+        "id": 805731944,
+        "size": 196,
+        "sha256": "3bb862c81da245126259f836a5585e4b95efcd5ac9991808a43edf4a333dc343"
+      },
+      "fluxo-linux-amd64": {
+        "id": 805731947,
+        "size": 32329890,
+        "sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6"
+      },
+      "fluxo-linux-arm64": {
+        "id": 805731948,
+        "size": 29491362,
+        "sha256": "29b86c9107dfcef8c59e898479edf3de1a7dabae3664dacc04be264829f586ef"
+      },
+      "fluxo-release-attestation.json": {
+        "id": 805731949,
+        "size": 10843,
+        "sha256": "b8a172b26352bc819acfb6afefad9db131b3fc31629aee726070dd647bfe4b59"
+      },
+      "install.sh": {
+        "id": 805731945,
+        "size": 212108,
+        "sha256": "c74b846ed6328c8e2674c4ff9a99d50db6154ce3826d4c23e700200f89e9c12c"
+      },
+      "LICENSE": {
+        "id": 805731950,
+        "size": 34523,
+        "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+      },
+      "SHA256SUMS": {
+        "id": 805731943,
+        "size": 491,
+        "sha256": "1c00d44274fe7f53ac595c6bd8612477be00cce7a9680290db9f0b94b5ed4dca"
+      },
+      "TOOLCHAIN-VERSIONS": {
+        "id": 805731953,
+        "size": 1174,
+        "sha256": "44f01e9aca87072202187331c43d8d56cf79e781f9f39356de57528b3dc84e1e"
+      }
+    },
+    "binaries": {
+      "amd64": {
+        "sha256": "10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6",
+        "goarch": "amd64",
+        "cgo_enabled": false,
+        "source": "df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003",
+        "vcs_modified": "true",
+        "official_pin_assignments_checked": 19
+      },
+      "arm64": {
+        "sha256": "29b86c9107dfcef8c59e898479edf3de1a7dabae3664dacc04be264829f586ef",
+        "goarch": "arm64",
+        "cgo_enabled": false,
+        "source": "df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003",
+        "vcs_modified": "true",
+        "official_pin_assignments_checked": 19
+      }
+    },
+    "signed_subjects": [
+      "fluxo-linux-amd64",
+      "fluxo-linux-arm64",
+      "install.sh",
+      "BRIDGE-CONTRACT.json"
+    ],
+    "exact_version": "fluxo version 0.4.59",
+    "contract": {
+      "certification": "explicit-stopped-panel-command",
+      "contract": "fluxo.bridge.v1",
+      "historical_startup_supported": true,
+      "recovery_policy": "retain-current-and-historical-live-recovery",
+      "role": "bridge"
+    },
+    "embedded_ui_markers": [
+      "scheduled-job loading has not been verified for systemd",
+      "255.4-1ubuntu8.19",
+      "scheduled-job loading has not finished verification"
+    ],
+    "skill_excluded": true,
+    "scope": "Public byte/signature/source/metadata verification; separate source-native report scope retained; no public installed-server/native ARM claim"
+  },
+  "public_proof_sha256": "15ad00fd2db8324bf20ecd1986fd820da0e64023d15186cb8c344bf376bf1147",
+  "website_tagged_installer": {
+    "curl_exit": 0,
+    "http_status": "200",
+    "downloaded": true,
+    "sha256": "c74b846ed6328c8e2674c4ff9a99d50db6154ce3826d4c23e700200f89e9c12c",
+    "matches_signed_release": true
+  },
+  "qualification": {
+    "reviewed_systemd_cohorts": [
+      "255.4-1ubuntu8.18",
+      "255.4-1ubuntu8.19"
+    ],
+    "revision20_admitted": false,
+    "revision20_source_observation": {
+      "archive.ubuntu.com/ubuntu": {
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/systemd_255.4-1ubuntu8.20.dsc",
+        "http_status": 404,
+        "exists": false
+      },
+      "ports.ubuntu.com/ubuntu-ports": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/systemd/systemd_255.4-1ubuntu8.20.dsc",
+        "http_status": 404,
+        "exists": false
+      }
+    },
+    "independent_profile_mechanism_added": false,
+    "source_research": {
+      "scope": "read-only source/package research; no tracked code/configuration/service/VM/VPS actions",
+      "checkout_subject": "immutable v0.4.55 e5e27a7925e315150ff43987d474b647613aabfa",
+      "versions": [
+        "255.4-1ubuntu8.18",
+        "255.4-1ubuntu8.19"
+      ],
+      "upstream_same": true,
+      "old_patch_count": 85,
+      "added_patch_count": 12,
+      "archive_authentication": {
+        "18": {
+          "files": {
+            "systemd_255.4-1ubuntu8.18.dsc": {
+              "sha256": "04154737afced0898fc7966b85e88505fb3a17f46c8c7079576d022cdeb67304",
+              "size": 7324,
+              "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/systemd_255.4-1ubuntu8.18.dsc"
+            },
+            "systemd_255.4-1ubuntu8.18.debian.tar.xz": {
+              "sha256": "ec3ce620c3e072d34bbeaf9a4155cd91b5bee94eb412071bf81182f230ae2657",
+              "size": 273272,
+              "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/systemd_255.4-1ubuntu8.18.debian.tar.xz"
+            }
+          },
+          "sha256_manifest_match": true,
+          "independent_signature_verified": false
+        },
+        "19": {
+          "files": {
+            "systemd_255.4-1ubuntu8.19.dsc": {
+              "sha256": "4a6620bfc005468d25887e815a9a4396ba9c43c0af0857d47304d2e73f779d3f",
+              "size": 7536,
+              "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/systemd_255.4-1ubuntu8.19.dsc"
+            },
+            "systemd_255.4-1ubuntu8.19.debian.tar.xz": {
+              "sha256": "4bfea4f297fa948369cba99a371fc104062be1f9145c822a9bc7bcc36b997e96",
+              "size": 285192,
+              "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/systemd_255.4-1ubuntu8.19.debian.tar.xz"
+            }
+          },
+          "sha256_manifest_match": true,
+          "independent_signature_verified": false,
+          "signed_archive_sources_verified": true,
+          "artifact_authenticated_by_signed_archive": true,
+          "dsc_standalone_signature_verified": false
+        },
+        "signed_archive": {
+          "suite": "noble-updates",
+          "inrelease_sha256": "9cbda1d9f46930f08664421bf29ef4b9fa79fed0e6db6fe46c4ab4b067e6b322",
+          "sources_sha256": "d1cddbf12dacb04e55d30a399af2972192696e249ef282f8117a322cccbf368a",
+          "gpgv_status": "[GNUPG:] NEWSIG\n[GNUPG:] KEY_CONSIDERED F6ECB3762474EDA9D21B7022871920D1991BC93C 0\n[GNUPG:] SIG_ID VNu31U3gLBVblGiwfyTcOGSp8jQ 2026-11-28 1795839524\n[GNUPG:] GOODSIG 871920D1991BC93C Ubuntu Archive Automatic Signing Key (2018) <ftpmaster@ubuntu.com>\n[GNUPG:] VALIDSIG F6ECB3762474EDA9D21B7022871920D1991BC93C 2026-11-28 1795839524 0 4 0 1 10 01 F6ECB3762474EDA9D21B7022871920D1991BC93C",
+          "release_fields": {
+            "Origin": "Ubuntu",
+            "Suite": "noble-updates",
+            "Codename": "noble",
+            "Date": "Sat, 28 Nov 2026  4:17:55 UTC"
+          }
+        },
+        "upstream_orig": {
+          "sha256": "96e75bd08c57ad401677456fb88ef54a9f05bb1695693013bc6ecce839640fd5",
+          "size": 14952427,
+          "authenticated_by_signed_19_source_entry": true
+        }
+      },
+      "selected_source_comparison": {
+        "src/nss-systemd/nss-systemd.c": {
+          "18_sha256": "65797c735de7bfea7da65b827800de349eb9bf385bfdb8f8f58d6f2a9b6a2cda",
+          "19_sha256": "65797c735de7bfea7da65b827800de349eb9bf385bfdb8f8f58d6f2a9b6a2cda",
+          "unchanged": true
+        },
+        "src/shared/userdb.c": {
+          "18_sha256": "b833c882c7404e77e00e4a831fc48ce86bff1acee6963ee572b15e15e237d736",
+          "19_sha256": "b833c882c7404e77e00e4a831fc48ce86bff1acee6963ee572b15e15e237d736",
+          "unchanged": true
+        },
+        "src/nss-systemd/userdb-glue.c": {
+          "18_sha256": "27f80cb1206325095ae0e678adedc5bcaa1632f11f81596c82e80336a4f3acbc",
+          "19_sha256": "27f80cb1206325095ae0e678adedc5bcaa1632f11f81596c82e80336a4f3acbc",
+          "unchanged": true
+        },
+        "src/core/core-varlink.c": {
+          "18_sha256": "44cbf227ff6467a918eba13e902245d2439b7d388b8b5c9418b5ddb1f8e66e6f",
+          "19_sha256": "44cbf227ff6467a918eba13e902245d2439b7d388b8b5c9418b5ddb1f8e66e6f",
+          "unchanged": true
+        },
+        "src/login/pam_systemd.c": {
+          "18_sha256": "7488126cbca1f6b167473c9c2133a9d573b9db2a1d31639f848402d2673773fe",
+          "19_sha256": "7488126cbca1f6b167473c9c2133a9d573b9db2a1d31639f848402d2673773fe",
+          "unchanged": true
+        },
+        "src/basic/fs-util.c": {
+          "18_sha256": "742d7f45698604266cd6a14c47fe5b0fd387402de835f00a053055af02df3572",
+          "19_sha256": "cad2aa6427569d89319bf6385063392c3bef296863e1c6d07d5c3258a8774103",
+          "unchanged": false
+        },
+        "src/basic/fs-util.h": {
+          "18_sha256": "e9369be2623bd37c0ec22907a3f980413c1fe1fd13c6b07c5135eb934e4710d5",
+          "19_sha256": "dfbec6a972baafd2e11c9d399c2a4810f2f162ed28eb6050273af907f0af616e",
+          "unchanged": false
+        },
+        "src/basic/stat-util.c": {
+          "18_sha256": "f7acec64b34938b9d676a4b29bd3429571030edf5327b5f66479ed757c0b7267",
+          "19_sha256": "a627707df324275cea4d38c4b4c018866e81acc5a749875691d9729451a2580e",
+          "unchanged": false
+        },
+        "src/basic/lock-util.c": {
+          "18_sha256": "a67d32f527a9ac394e1bc776e3714db745117416ce19de5ad27e180e7059bff4",
+          "19_sha256": "d8faef6b06167ba173057e9fc437f23fe87e11326a5144db12defacb04726d3e",
+          "unchanged": false
+        },
+        "src/libsystemd/sd-id128/id128-util.c": {
+          "18_sha256": "ced5928f587fa0c3e36b4687895e95c9093355f774fe2ed0246a7f5a63f31a96",
+          "19_sha256": "e72247d0dda568248d62322f74937dcdd31e159c1a14e7cf1b0ecfe08e892b10",
+          "unchanged": false
+        }
+      },
+      "debian_changed_files": [
+        "changelog",
+        "patches/lp2085314-avoid-concurrent-set-modification-tclass-qdisc.patch",
+        "patches/lp2085314-fix-stack-overflow-when-dropping-tclass-qdisc.patch",
+        "patches/lp2088163-copy-introduce-COPY_VERIFY_LINKED-flag.patch",
+        "patches/lp2088163-copy-use-xopenat-to-make-from-argument-optional.patch",
+        "patches/lp2088163-fs-util-rename-xopenat-xopanat_full.patch",
+        "patches/lp2088163-journal-file-util-use-COPY_VERIFY_LINKED.patch",
+        "patches/lp2088163-journal-file-util-use-the-file-descriptor-of-journal-file.patch",
+        "patches/lp2088163-sd-journal-use-stat_verify_linked.patch",
+        "patches/lp2088163-stat-util-introduce-stat-fd-_verify_linked.patch",
+        "patches/lp2088163-test-add-test-cases-for-journal-corruption-on-btrfs.patch",
+        "patches/lp2145709-resolved-dont-treat-conn-reset-as-packet-loss.patch",
+        "patches/lp2167098-preserve-ipv4-route-mtu.patch",
+        "patches/series"
+      ],
+      "findings": [
+        "No direct .19 changes to NSS lookup, userdb dispatch, PID1 identity/membership RPC or PAM systemd sources.",
+        "Existing xopenat implementation renamed xopenat_full; inline wrappers supply the same zero flags/mode that selected existing callers used; lock/path-chasing/ID reads preserve former arguments.",
+        "New stat/fd_verify_linked rejects unlinked source files; copy APIs accept a source fd and optional path and apply the new flag for journal rewrite/vacuum race handling.",
+        "No added cgroup relocation, process attachment, external command launch, PAM selector, NSS provider selector or userdb worker selector observed in the 12 new patch hunks.",
+        "Networkd/resolved patch hunks affect routing/TCP/tc handling outside the selected identity lookup sources.",
+        "Source review supports an explicit coherent .19 profile under existing platform assumptions, but is not native acceptance or proof of every future maintenance revision."
+      ],
+      "future_policy_options": [
+        {
+          "option": "explicit .18 + .19 built-in profiles",
+          "scope": "minimal immediate remediation; preserve exact source-reviewed safety contract",
+          "limit": "unknown .20 still requires qualification; do not advertise future-proofing"
+        },
+        {
+          "option": "signed maintained data-only compatibility profiles",
+          "scope": "review source/native changes once centrally, authenticate exact distro/arch/source/package profile and reuse existing host invariants",
+          "limit": "avoids bridge executable replacement for metadata-only additions, but adds profile trust, replay/expiry/offline-cache and protected-atomic-publication work; broader than minor patch"
+        },
+        {
+          "option": "explicit trusted-vendor-OS maintenance contract",
+          "scope": "can remove arbitrary Ubuntu revision pin churn only if trusted vendor semantics are a conscious documented boundary, with coherent package family/provenance and unchanged structural/runtime policy checks",
+          "limit": "current checks do not prove arbitrary future vendor code cannot add execution authority; do not present ELF or local dpkg manifest checks as source review or automatic safety proof"
+        }
+      ],
+      "recommendation": "Do not silently admit all newer versions. Qualify coherent .19 while preserving .18 and truthful diagnostics; decide and document the future compatibility trust contract explicitly before claiming no later bridge releases needed.",
+      "urls": [
+        "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/",
+        "https://archive.ubuntu.com/ubuntu/dists/noble-updates/InRelease",
+        "https://archive.ubuntu.com/ubuntu/dists/noble-updates/main/source/Sources.xz",
+        "https://lists.ubuntu.com/archives/noble-changes/2026-November/060633.html"
+      ],
+      "not_claimed": [
+        "native .19 OS/PAM/cron execution acceptance",
+        "complete systemd audit",
+        "future .20 compatibility",
+        "standalone .dsc signer verification",
+        "separate signed archive authentication of downloaded historical .18 Debian tar"
+      ]
+    },
+    "source_checks": {
+      "baseline_bridge": "e5e27a7925e315150ff43987d474b647613aabfa",
+      "production_changes": [
+        "420f65a3",
+        "a48770f7",
+        "6b21280b"
+      ],
+      "candidate_source": "c08a96d26a2db8659d009130f9fbac3e176b7565",
+      "checks": {
+        "ui-build.log": {
+          "sha256": "05dd603d8a4723b2b626bf5177849f0c18586c03e17f3c1eaac946afa154a832",
+          "bytes": 2012
+        },
+        "go-all.log": {
+          "sha256": "492a6762970d505bd1549b3ea8fb753241f328974a507d8e81583462ed10ce87",
+          "bytes": 1793
+        },
+        "diagnostic-tests.log": {
+          "sha256": "cf724387bb1029aa1eb70c75deee254602c4e4d1ab72279e49e47bf4131b74de",
+          "bytes": 46
+        },
+        "final-focused.log": {
+          "sha256": "937385d3124c11a15584c191160c27cb42da98b49364d0c966d3cdaef9630c11",
+          "bytes": 156
+        },
+        "site-build.log": {
+          "sha256": "3919c4d06d008de30d01ee73a4248a8479638768e618f0aa50483f259ef147f7",
+          "bytes": 2831
+        },
+        "source-research/research-report.json": {
+          "sha256": "43456ae2eb38829af61af1aff8f98caea5d2204023d6a6f8e9ef79509c4dbc7a",
+          "bytes": 9348
+        },
+        "source-research/revision20-status.json": {
+          "sha256": "b10a24652089dbc4fd3305a064fc5ee859ec9465267a2689b2221091f35a22c6",
+          "bytes": 371
+        }
+      },
+      "native_qualification": "pending",
+      "published": false,
+      "source_branch": "release/0.4.59-bridge",
+      "native_run_id": 46179905390,
+      "native_fixture_source": "c08a96d26a2db8659d009130f9fbac3e176b7565",
+      "public_release_created": false,
+      "latest_changed": false
+    },
+    "native_source_attempts": [
+      {
+        "run_id": 46179905390,
+        "report": {
+          "passed": false,
+          "scope": "native source candidate; NOT signed public release acceptance",
+          "source": "c08a96d26a2db8659d009130f9fbac3e176b7565",
+          "predecessor_tag": "v0.4.55",
+          "predecessor_source": "e5e27a7925e315150ff43987d474b647613aabfa",
+          "native_architecture": "amd64",
+          "ubuntu": "24.04",
+          "critical_mutations_hosted_only": true,
+          "commands": {
+            "pause-apt-daily.timer": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.008,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "pause-apt-daily-upgrade.timer": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.016,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "hostname": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.147,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "apt-refresh": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 4.676,
+              "private_log_sha256": "18a5ec9326be2b54940e6efd5a942b40006f10ed98b92bd0348b274c4cc1e012"
+            },
+            "apt-security-baseline": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.465,
+              "private_log_sha256": "65a7b283b30903f5122142adff8a34d15606c3e1e23b32718b2c8b5fe2a1021d"
+            },
+            "libc-security-baseline": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.415,
+              "private_log_sha256": "3b1e09de921eebfc825041819e6ff4e69712c6d845e6c5f04dc75e0eb6d191e5"
+            },
+            "reviewed-systemd19": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.415,
+              "private_log_sha256": "a32d640b48fe1d0ed43233923b9d97be054117b1fc30b603a1a2bf9f132669b0"
+            },
+            "vendor-manager-reexec": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.215,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "cron-restart": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.032,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "vendor-pam-download": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.315,
+              "private_log_sha256": "1cc3f47c14376560dc4eb7b9d28cc06b31f7a5126f8cb31ad412889a35adec76"
+            },
+            "stock-loader-cache": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.164,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "stock-source-refresh": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 3.623,
+              "private_log_sha256": "c1d039906223b6b879b9ec59cf0213f6149922c2867b0d97dd442c50989de687"
+            },
+            "systemd-package-observation": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.016,
+              "private_log_sha256": "ae1081e769adf4f798dc40948315a334c5db04879cbb92da8e7850cd068a500d"
+            },
+            "download-public055-installer": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.265,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "published055-install": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 150.026,
+              "private_log_sha256": "80414dafa12adc6b2b6df16353c50b42b0ffbd9d34e3e338c425eaa1f6440cae"
+            },
+            "published055-current-rerun": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 1.467,
+              "private_log_sha256": "f48a8f261fa5b73726fde56b18506dd0d454a63549b6f9313e365cb5228db683"
+            },
+            "published055-diagnostics": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.214,
+              "private_log_sha256": "0a196584c730d384201d6eb2f7d3eacda3a1106666505f4d7eb29c6094d358c5"
+            },
+            "published055-loader-inspect": {
+              "exit_code": 1,
+              "timed_out": false,
+              "seconds": 0.008,
+              "private_log_sha256": "4a9c76ed2cfb4c8a138d8bea72ae65cf968005d3b92963746184f6cd96235993"
+            },
+            "source059-normal-upgrade": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 78.687,
+              "private_log_sha256": "f2ee92a511a6243d81b2cc28b51cec08e085fe504a249ef4cf14163fcf773dd3"
+            },
+            "native-systemd19-closure-and-first-publication": {
+              "exit_code": 1,
+              "timed_out": false,
+              "seconds": 0.004,
+              "private_log_sha256": "8ec4c72a7f6dfc0de2a2e696a9f9d4eb61c6ec37b215d3fe768ac0969b553d37"
+            }
+          },
+          "fixture_directories": [
+            {
+              "path": "/usr",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/usr/share",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o777",
+              "symlink": false,
+              "fixture_permissions_hardened": true,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/usr/share/keyrings",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o777",
+              "symlink": false,
+              "fixture_permissions_hardened": true,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/usr/local",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/usr/local/bin",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o777",
+              "symlink": false,
+              "fixture_permissions_hardened": true,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/usr/local/sbin",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/etc",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/etc/apt",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/etc/apt/sources.list.d",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/etc/apt/preferences.d",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            }
+          ],
+          "nginx_fixture_permissions": [
+            [
+              "/usr/share/nginx",
+              511
+            ],
+            [
+              "/usr/share/nginx/html",
+              511
+            ],
+            [
+              "/usr/share/nginx/html/index.html",
+              511
+            ]
+          ],
+          "limits_vendor_archive_sha256": "c8e86ef52e3a743dc67d90f4c6654f7f529deafa6a523fe9076e809785aeea18",
+          "limits_fixture_before": "0adf64deecea56e9ed5c2229db357900218b10b76f7e69830c9d209347896206",
+          "limits_fixture_after": "0adf64deecea56e9ed5c2229db357900218b10b76f7e69830c9d209347896206",
+          "ci_apt_configuration_inventory": {
+            "99-phased-updates": "5f37721464492e10f8062995cd99c64333216962b9af8e0b3167e894c94a4fe3",
+            "90-index-targets": "bed2d7fb221486ac8973f5b42da90c5afcc48b58e390bd7f89bc29b9818e241e",
+            "20packagekit": "549185db9256e57eaa25406d25ff52c339155cba1e5318148f1893bf728463c3",
+            "99update-notifier": "c01bac21ce3df26d6a5ef0bcd6fae53c924d6915121f20f1d412824367bfe930",
+            "99github-actions": "6c3422d8c28987ca319f9f6bee83e9ce03665a538f26c369571c8352c0431b31",
+            "15update-stamp": "174cdb519fd06372847e23c20db869b2ff4b593252c0d2a6274d770eae2d92c9",
+            "zz-retries": "0c21b1954807974c2d023e93c6ff62bffb52c55a4e1ad3cd8322e01a9c19f64b",
+            "10periodic": "82d9ce0d3f5d2c66945d8a1267445e9955409d1ef3cb9934107adccb46bf5f6a",
+            "80-retries": "cf1542296518fcb4f5cd2a05c2f9765e5d9ba80dd3150dc8f5301a69563106b4",
+            "01-vendor-ubuntu": "364d5eeac5475b7dddfd629899ea88b91ed8d8e8e319c29bb9dbd6772e87ed55",
+            "99bad_proxy": "42fcd394b7afc3a69473145d34266c69f8cba3ebecd573e61f0a9c5f448a6ec7",
+            "99needrestart": "d453d945957bf2fb33a26cb74eacd38244291919715a1bb1d6179d0290c95c52",
+            "20archive": "4a569793b6a530904ff0dfd160bbc069c8a5b247d72f5756d62e6aeb31eabfdc",
+            "50command-not-found": "3a6f9f5244e49bee66ce65101fb73e16ba90f7a6cbd19befeefdf2c63209e2f1",
+            "50appstream": "8e89df0e4cfa24c7db4a165e776f40af7e0477f0d290bea4334edf6655db72bd",
+            "01autoremove": "35b4360d9126e5e5efc1ce42cea8a957ba42921de749ad8502922d536c9f385c",
+            "10dpkg-options": "21dd9d6fa9dd4a81c1c21eb3a095c0bdd3943e80806620f4b9f2abffbbfeffaf",
+            "20snapd.conf": "4f1a710936d83d53caa575af269db4311d7b461bdb1bb94ced5b1d331b0886ac",
+            "10apt-autoremove": "ff5162aa43f48a2b48c0fd995b77a288a7325e8d1cae3eff5e91a4c2811f9217",
+            "20apt-esm-hook.conf": "f7ab45bab1355711fcd031d78299cc3c7767654e7bf3f66a716ee3f2eae93733",
+            "90assumeyes": "8f510b179758cb2266d2fca36c0c3d41a52bbb5d4ee35980e686d2d170565ddd",
+            "70debconf": "db749e19baf3b72ca2c157c70c52522cae23d94bc8b2dc5793fd43d427445367",
+            "02autoremove-postgresql": "66ba028b70c0ae78940bc1bc3cbec070316550b00180034113aa3d4057e93227"
+          },
+          "apt_fixture_profile": "required-vendor-snippets-only; CI additions archived",
+          "biarch_loader_fixture": {
+            "path": "/etc/ld.so.conf.d/zz_i386-biarch-compat.conf",
+            "original_sha256": "4e3c617050427d51497a0e5969b0159421580cf5e7c9649e39f45b5e2fcb47b6",
+            "archived_search_paths": [
+              "/lib32",
+              "/usr/lib32"
+            ],
+            "production_validation_changed": false,
+            "restored": true
+          },
+          "source_fixtures": [
+            {
+              "path": "/etc/apt/sources.list.d/ubuntu.sources",
+              "before_sha256": "4508181e0dd5578c33d1247db48ab4847910b25da85e0789c8e7b3140d1fb289"
+            }
+          ],
+          "python_local_fixture": "/usr/local/lib/python3.12/dist-packages",
+          "systemd_packages": {
+            "libnss-systemd": "255.4-1ubuntu8.19",
+            "libpam-systemd": "255.4-1ubuntu8.19",
+            "libsystemd-shared": "255.4-1ubuntu8.19",
+            "libsystemd0": "255.4-1ubuntu8.19",
+            "libudev1": "255.4-1ubuntu8.19",
+            "systemd": "255.4-1ubuntu8.19"
+          },
+          "reproduced_predecessor": {
+            "schema": 5,
+            "registrations": 0,
+            "invocations": 0,
+            "backend_qualification": "unqualified",
+            "reason": "reviewed systemd lookup dependency version differs: systemd"
+          },
+          "candidate_sha256": "4b7c04088d0082df80842716257c72f6a80f9186f10717e68b699843c8fdcf1e",
+          "error_type": "RuntimeError",
+          "error": "native-systemd19-closure-and-first-publication failed; inspect its retained sanitized diagnostic",
+          "fixture_cleanup_passed": true,
+          "cleanup_errors": [],
+          "cleanup_passed": true
+        }
+      },
+      {
+        "run_id": 46180528420,
+        "report": {
+          "passed": false,
+          "scope": "native source candidate; NOT signed public release acceptance",
+          "source": "021f2dc0461372dc6c65dcfbe727df8221f4b5ba",
+          "predecessor_tag": "v0.4.55",
+          "predecessor_source": "e5e27a7925e315150ff43987d474b647613aabfa",
+          "native_architecture": "amd64",
+          "ubuntu": "24.04",
+          "critical_mutations_hosted_only": true,
+          "commands": {
+            "pause-apt-daily.timer": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.008,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "pause-apt-daily-upgrade.timer": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.007,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "hostname": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.064,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "apt-refresh": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 6.532,
+              "private_log_sha256": "5de1564abdddb695bfa42c600d24ee15244a7059979991d031c296f582b87481"
+            },
+            "apt-security-baseline": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.365,
+              "private_log_sha256": "65a7b283b30903f5122142adff8a34d15606c3e1e23b32718b2c8b5fe2a1021d"
+            },
+            "libc-security-baseline": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.315,
+              "private_log_sha256": "3b1e09de921eebfc825041819e6ff4e69712c6d845e6c5f04dc75e0eb6d191e5"
+            },
+            "reviewed-systemd19": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.365,
+              "private_log_sha256": "a32d640b48fe1d0ed43233923b9d97be054117b1fc30b603a1a2bf9f132669b0"
+            },
+            "vendor-manager-reexec": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.164,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "cron-restart": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.016,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "vendor-pam-download": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.214,
+              "private_log_sha256": "3770843307d4620b7e346f4f0b5f57a9230472a4aae44d7d95f91e5b8001f196"
+            },
+            "stock-loader-cache": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 3.775,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "stock-source-refresh": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 3.523,
+              "private_log_sha256": "47e16feede5325e558fb3a14e1009c4d1e64f0b6fb317a6bc330d634798199d1"
+            },
+            "systemd-package-observation": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.016,
+              "private_log_sha256": "ae1081e769adf4f798dc40948315a334c5db04879cbb92da8e7850cd068a500d"
+            },
+            "download-public055-installer": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.164,
+              "private_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "published055-install": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 109.109,
+              "private_log_sha256": "238c58c1905845d07ca52f436af1d8c07c6902b7b4964443c1967808f699cde0"
+            },
+            "published055-current-rerun": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 1.116,
+              "private_log_sha256": "1301bb88e08694c3eca16d13fef4e0643d9fe92ea07f601bef7f49bf41981d5c"
+            },
+            "published055-diagnostics": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.164,
+              "private_log_sha256": "773fdc4e1aa38b8cb35b9f2b8e5ea231ec6f695983f6c038fe1ac5449d59f74a"
+            },
+            "published055-loader-inspect": {
+              "exit_code": 1,
+              "timed_out": false,
+              "seconds": 0.008,
+              "private_log_sha256": "4a9c76ed2cfb4c8a138d8bea72ae65cf968005d3b92963746184f6cd96235993"
+            },
+            "source059-normal-upgrade": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 51.91,
+              "private_log_sha256": "e3aa914f0b60f53569e5b81587f24a47e9f38e53e4bb0b432d43427df7a64f2a"
+            },
+            "source059-current-diagnostics": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.366,
+              "private_log_sha256": "042ae168ba71f9c62f7107acf8a6aacd6b37ccfaa6816b6adc9ec9595d721265"
+            },
+            "source059-current-loader": {
+              "exit_code": 0,
+              "timed_out": false,
+              "seconds": 0.515,
+              "private_log_sha256": "eff19949103663198a76992816fcd9ea5419d8a34a423a9c0866d16e0eeb2963"
+            },
+            "native-systemd19-closure-and-first-publication": {
+              "exit_code": 1,
+              "timed_out": false,
+              "seconds": 0.214,
+              "private_log_sha256": "762b5b7fe8fba8fd9eaa0890f6ef39cb0df194abaa691bf998646a3edfc6d2c6"
+            }
+          },
+          "fixture_directories": [
+            {
+              "path": "/usr",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/usr/share",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o777",
+              "symlink": false,
+              "fixture_permissions_hardened": true,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/usr/share/keyrings",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o777",
+              "symlink": false,
+              "fixture_permissions_hardened": true,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/usr/local",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/usr/local/bin",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o777",
+              "symlink": false,
+              "fixture_permissions_hardened": true,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/usr/local/sbin",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/etc",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/etc/apt",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/etc/apt/sources.list.d",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            },
+            {
+              "path": "/etc/apt/preferences.d",
+              "uid": 0,
+              "gid": 0,
+              "mode_before": "0o755",
+              "symlink": false,
+              "mode_after": "0o755"
+            }
+          ],
+          "nginx_fixture_permissions": [
+            [
+              "/usr/share/nginx",
+              511
+            ],
+            [
+              "/usr/share/nginx/html",
+              511
+            ],
+            [
+              "/usr/share/nginx/html/index.html",
+              511
+            ]
+          ],
+          "limits_vendor_archive_sha256": "c8e86ef52e3a743dc67d90f4c6654f7f529deafa6a523fe9076e809785aeea18",
+          "limits_fixture_before": "0adf64deecea56e9ed5c2229db357900218b10b76f7e69830c9d209347896206",
+          "limits_fixture_after": "0adf64deecea56e9ed5c2229db357900218b10b76f7e69830c9d209347896206",
+          "ci_apt_configuration_inventory": {
+            "90-index-targets": "bed2d7fb221486ac8973f5b42da90c5afcc48b58e390bd7f89bc29b9818e241e",
+            "50command-not-found": "3a6f9f5244e49bee66ce65101fb73e16ba90f7a6cbd19befeefdf2c63209e2f1",
+            "70debconf": "db749e19baf3b72ca2c157c70c52522cae23d94bc8b2dc5793fd43d427445367",
+            "01autoremove": "35b4360d9126e5e5efc1ce42cea8a957ba42921de749ad8502922d536c9f385c",
+            "99needrestart": "d453d945957bf2fb33a26cb74eacd38244291919715a1bb1d6179d0290c95c52",
+            "10dpkg-options": "21dd9d6fa9dd4a81c1c21eb3a095c0bdd3943e80806620f4b9f2abffbbfeffaf",
+            "10periodic": "82d9ce0d3f5d2c66945d8a1267445e9955409d1ef3cb9934107adccb46bf5f6a",
+            "50appstream": "8e89df0e4cfa24c7db4a165e776f40af7e0477f0d290bea4334edf6655db72bd",
+            "15update-stamp": "174cdb519fd06372847e23c20db869b2ff4b593252c0d2a6274d770eae2d92c9",
+            "02autoremove-postgresql": "66ba028b70c0ae78940bc1bc3cbec070316550b00180034113aa3d4057e93227",
+            "20packagekit": "549185db9256e57eaa25406d25ff52c339155cba1e5318148f1893bf728463c3",
+            "99-phased-updates": "5f37721464492e10f8062995cd99c64333216962b9af8e0b3167e894c94a4fe3",
+            "10apt-autoremove": "ff5162aa43f48a2b48c0fd995b77a288a7325e8d1cae3eff5e91a4c2811f9217",
+            "01-vendor-ubuntu": "364d5eeac5475b7dddfd629899ea88b91ed8d8e8e319c29bb9dbd6772e87ed55",
+            "20snapd.conf": "4f1a710936d83d53caa575af269db4311d7b461bdb1bb94ced5b1d331b0886ac",
+            "99bad_proxy": "42fcd394b7afc3a69473145d34266c69f8cba3ebecd573e61f0a9c5f448a6ec7",
+            "20apt-esm-hook.conf": "f7ab45bab1355711fcd031d78299cc3c7767654e7bf3f66a716ee3f2eae93733",
+            "99update-notifier": "c01bac21ce3df26d6a5ef0bcd6fae53c924d6915121f20f1d412824367bfe930",
+            "90assumeyes": "8f510b179758cb2266d2fca36c0c3d41a52bbb5d4ee35980e686d2d170565ddd",
+            "zz-retries": "0c21b1954807974c2d023e93c6ff62bffb52c55a4e1ad3cd8322e01a9c19f64b",
+            "99github-actions": "6c3422d8c28987ca319f9f6bee83e9ce03665a538f26c369571c8352c0431b31",
+            "80-retries": "cf1542296518fcb4f5cd2a05c2f9765e5d9ba80dd3150dc8f5301a69563106b4",
+            "20archive": "4a569793b6a530904ff0dfd160bbc069c8a5b247d72f5756d62e6aeb31eabfdc"
+          },
+          "apt_fixture_profile": "required-vendor-snippets-only; CI additions archived",
+          "biarch_loader_fixture": {
+            "path": "/etc/ld.so.conf.d/zz_i386-biarch-compat.conf",
+            "original_sha256": "4e3c617050427d51497a0e5969b0159421580cf5e7c9649e39f45b5e2fcb47b6",
+            "archived_search_paths": [
+              "/lib32",
+              "/usr/lib32"
+            ],
+            "production_validation_changed": false,
+            "restored": true
+          },
+          "source_fixtures": [
+            {
+              "path": "/etc/apt/sources.list.d/ubuntu.sources",
+              "before_sha256": "4508181e0dd5578c33d1247db48ab4847910b25da85e0789c8e7b3140d1fb289"
+            }
+          ],
+          "python_local_fixture": "/usr/local/lib/python3.12/dist-packages",
+          "systemd_packages": {
+            "libnss-systemd": "255.4-1ubuntu8.19",
+            "libpam-systemd": "255.4-1ubuntu8.19",
+            "libsystemd-shared": "255.4-1ubuntu8.19",
+            "libsystemd0": "255.4-1ubuntu8.19",
+            "libudev1": "255.4-1ubuntu8.19",
+            "systemd": "255.4-1ubuntu8.19"
+          },
+          "reproduced_predecessor": {
+            "schema": 5,
+            "registrations": 0,
+            "invocations": 0,
+            "backend_qualification": "unqualified",
+            "reason": "reviewed systemd lookup dependency version differs: systemd"
+          },
+          "candidate_sha256": "b73542343164790c2b970c785c1c0cc68c8df1fb1cbc41bb85507b8f426712b6",
+          "error_type": "RuntimeError",
+          "error": "native-systemd19-closure-and-first-publication failed; inspect its retained sanitized diagnostic",
+          "fixture_cleanup_passed": true,
+          "cleanup_errors": [],
+          "cleanup_passed": true
+        }
+      }
+    ],
+    "source_whole_jobs_passed": false,
+    "actual_source_upgrade_completed_both_attempts": true,
+    "actual_source_cli_backend_qualified_and_epoch_observed_second_attempt": true,
+    "observer_corrections": [
+      "021f2dc0461372dc6c65dcfbe727df8221f4b5ba",
+      "df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003"
+    ],
+    "corrected_observer_native_execution_claimed": false,
+    "final_public_native": null
+  },
+  "limits": [
+    "No native ARM .19 or current application/runtime-update acceptance claim.",
+    "No unknown future Ubuntu package revision is preapproved.",
+    "Source-native whole-job failures are retained; positive installer/CLI observations have their original source/image scope.",
+    "Existing admitted bases update directly; exact original-image recovery remains required for pending operations."
+  ],
+  "customer_vps_changed": false,
+  "local_vm_changed": false,
+  "main_changed": false,
+  "latest_changed": false
+}
