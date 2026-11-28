@@ -1,0 +1,55 @@
+name: Noble systemd compatibility source acceptance
+
+on:
+  push:
+    branches: [test/noble-systemd-compatibility]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: noble-systemd-source-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native:
+    if: github.ref == 'refs/heads/test/noble-systemd-compatibility'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.26.3'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Check fixture and build UI before native source candidate
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/ci -p noble_systemd_candidate_test.py
+          (cd ui && npm ci && npm run build)
+          mkdir -p "$RUNNER_TEMP/noble-systemd-build"
+          python3 scripts/ci/build_release_candidate.py "$RUNNER_TEMP/noble-systemd-build/fluxo" 0.4.59-source-acceptance
+          CGO_ENABLED=0 GOTOOLCHAIN=go1.26.3 go test -c -o "$RUNNER_TEMP/noble-systemd-build/scheduler.test" ./internal/services/scheduler
+      - name: Public055 refusal then source059 normal upgrade on actual Ubuntu systemd19
+        run: |
+          sudo env FLUXO_NOBLE_SYSTEMD_CANDIDATE=1 GITHUB_ACTIONS="$GITHUB_ACTIONS" \
+            GITHUB_REF="$GITHUB_REF" RUNNER_ARCH="$RUNNER_ARCH" \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" \
+            python3 scripts/ci/noble_systemd_candidate.py \
+              --build-dir "$RUNNER_TEMP/noble-systemd-build" \
+              --output "$RUNNER_TEMP/noble-systemd-report"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: noble-systemd-source-${{ github.sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/noble-systemd-report/
+          if-no-files-found: error
+          retention-days: 7
