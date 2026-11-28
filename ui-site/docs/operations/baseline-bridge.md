@@ -1,24 +1,24 @@
 ---
 title: Upgrade an older installation
-description: Move an older Fluxo installation through v0.4.55 to the current release.
+description: Move an older Fluxo installation through v0.4.59 to the current release.
 ---
 
 # Upgrade an older installation
 
 Use this guide only for installations that have not entered the base release.
-**New servers and existing base installations, including base-test releases,
-install or update directly to v0.4.58.** See [Installation](../getting-started/installation)
+**New servers and existing base installations, including v0.4.58 and base-test
+releases, install or update directly to v0.4.60.** See [Installation](../getting-started/installation)
 or [Upgrade Fluxo](../getting-started/upgrade).
 
-## 1. Complete v0.4.55
+## 1. Complete v0.4.59
 
 Back up your applications and Fluxo data, keep root SSH or provider-console
 access, and let active runtime maintenance finish. Download and run the
 supported intermediate release:
 
 ```bash
-sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.55/install.sh -o /root/fluxo-install-0.4.55.sh &&
-sudo env FLUXO_VERSION=v0.4.55 bash /root/fluxo-install-0.4.55.sh
+sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.59/install.sh -o /root/fluxo-install-0.4.59.sh &&
+sudo env FLUXO_VERSION=v0.4.59 bash /root/fluxo-install-0.4.59.sh
 ```
 
 This bridge prepares the existing database and scheduling state for the base.
@@ -31,11 +31,16 @@ loading must also finish verification, even when no jobs are configured. If
 verification fails, keep its diagnostic and follow the installer's retry or
 recovery instructions; do not delete scheduling files to bypass the check.
 
-## 2. Install v0.4.58
+Ubuntu 24.04 scheduling supports the reviewed, matching systemd revisions
+`255.4-1ubuntu8.18` and `255.4-1ubuntu8.19`. If the installer reports an unsupported
+revision, open a Fluxo issue with that message. Retrying alone does not make an
+unreviewed revision supported.
+
+## 2. Install v0.4.60
 
 ```bash
-sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.58/install.sh -o /root/fluxo-install-0.4.58.sh &&
-sudo env FLUXO_VERSION=v0.4.58 bash /root/fluxo-install-0.4.58.sh
+sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.60/install.sh -o /root/fluxo-install-0.4.60.sh &&
+sudo env FLUXO_VERSION=v0.4.60 bash /root/fluxo-install-0.4.60.sh
 ```
 
 The installer verifies the completed bridge, installation identity, credentials

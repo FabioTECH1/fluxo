@@ -52,13 +52,13 @@ BRANCH = 'refs/heads/test/base-public-release-acceptance'
 WORKFLOW = 'Native public base release acceptance'
 TAGS = {'base': 'v0.4.60', 'bridge': 'v0.4.59',
         'bootstrap': 'v0.4.55', 'old_base': 'v0.4.56'}
-# Unbound is intentional: no future public source/image is guessed. Subject
-# admission fails until independently verified official bridge identities arrive.
-PINNED_SOURCES = {'bridge': None,
+# Exact official public v0.4.59 identities. The future base subject is supplied
+# only after its own immutable publication; no base source/image is inferred.
+PINNED_SOURCES = {'bridge': 'df30e32a3bfbcbcc0ddd5013a6aa1868b39e4003',
                   'bootstrap': 'e5e27a7925e315150ff43987d474b647613aabfa',
                   'old_base': 'c9047da3a3b0f2d86aee565efde1efe25455f45c'}
 PINNED_IMAGES = {
-    'bridge': {'amd64': None, 'arm64': None},
+    'bridge': {'amd64': '10f6eaa28bb3ca04a2bc6a1bd460e4c310ac6a7514d27ef2b3a2bb8f3fe612e6', 'arm64': '29b86c9107dfcef8c59e898479edf3de1a7dabae3664dacc04be264829f586ef'},
     'bootstrap': {'amd64': '4be2cf6e84a9c0412f313721dedf432d227a2a1f1b17197639c0c1c6f7d4a418',
                   'arm64': '0e9f87f7d240afbdcbe7f5f3b2506d5e097ccf1dc092e34ed67968e1466eb02c'},
     'old_base': {'amd64': '546d5828ff8db3feb2b751dbf649ac26dc451b9afbca64c65f0ddec5eadc30fc',

@@ -108,8 +108,14 @@ func TestBaseStatusExcludesBridgeLineageAndKeepsFutureUpdates(t *testing.T) {
 		{"0.4.56", "0.4.55", false, false},
 		{"0.4.54-base-test.4", "0.4.55", false, false},
 		{"0.4.55-base-test.1", "0.4.55", false, false},
-		{"0.4.55-base-test.1", "0.4.56", true, true},
-		{"0.4.57", "0.4.56", true, false},
+		{"0.4.55-base-test.1", "0.4.56", false, false},
+		{"0.4.57", "0.4.56", false, false},
+		{"0.4.58", "0.4.58", false, false},
+		{"0.4.58", "0.4.59", false, false},
+		{"0.4.59-base-test.1", "0.4.59", false, false},
+		{"0.4.58", "0.4.60", true, true},
+		{"0.4.60", "0.4.60", true, false},
+		{"0.4.60", "0.4.61", true, true},
 	} {
 		t.Run(tc.current+"-"+tc.latest, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

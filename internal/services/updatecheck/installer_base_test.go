@@ -62,7 +62,7 @@ set -euo pipefail
 PREPARED_BINARY=""
 MAINTENANCE_AUTH_BINARY=""
 SCHEDULER_LEASE_ID=""
-INSTALL_VERSION_LABEL="v0.4.58"
+INSTALL_VERSION_LABEL="v0.4.60"
 prepare_fluxo_binary() { echo stage >> "$TRACE"; PREPARED_BINARY="$CANDIDATE"; }
 authenticate_maintenance_candidate() {
  echo auth >> "$TRACE"
@@ -100,13 +100,13 @@ preflight_host() { echo host >> "$TRACE"; }
 				t.Fatalf("exit=%d want=%d trace=%q want=%q out=%s", code, tc.exit, gotTrace, tc.wantTrace, out)
 			}
 			if tc.mode == "refuse" && tc.name != "exact recovery" && tc.name != "admitted base damaged" {
-				const bridgeCommand = "sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.55/install.sh -o /root/fluxo-prepare.sh &&\nsudo env FLUXO_VERSION=v0.4.55 bash /root/fluxo-prepare.sh"
+				const bridgeCommand = "sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.59/install.sh -o /root/fluxo-prepare.sh &&\nsudo env FLUXO_VERSION=v0.4.59 bash /root/fluxo-prepare.sh"
 				if !strings.Contains(string(out), bridgeCommand) {
 					t.Fatalf("refusal lacks exact published bridge command: %s", out)
 				}
 			}
 			if tc.name == "exact recovery" || tc.name == "admitted base damaged" || tc.mode == "base" || tc.mode == "base-recovery" || strings.HasPrefix(tc.mode, "fresh") {
-				if strings.Contains(string(out), "fluxo.fabiotech.dev/releases/v0.4.55/install.sh") {
+				if strings.Contains(string(out), "fluxo.fabiotech.dev/releases/v0.4.59/install.sh") {
 					t.Fatalf("admitted base/fresh installation was routed back to the bridge: %s", out)
 				}
 			}
@@ -125,7 +125,7 @@ preflight_host() { echo host >> "$TRACE"; }
 			}
 			if tc.mode == "refuse" && tc.name != "exact recovery" && tc.name != "admitted base damaged" {
 				text := string(out)
-				for _, required := range []string{"before Fluxo v0.4.58 can be installed.", "sudo curl -fsSL https://fluxo.fabiotech.dev/install.sh -o /root/fluxo-install.sh &&\nsudo bash /root/fluxo-install.sh", "site configuration or database."} {
+				for _, required := range []string{"before Fluxo v0.4.60 can be installed.", "sudo curl -fsSL https://fluxo.fabiotech.dev/install.sh -o /root/fluxo-install.sh &&\nsudo bash /root/fluxo-install.sh", "site configuration or database."} {
 					if !strings.Contains(text, required) {
 						t.Fatalf("incomplete upgrade instructions: %s", text)
 					}
