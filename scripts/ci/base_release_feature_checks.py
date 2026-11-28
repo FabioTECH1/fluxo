@@ -19,7 +19,7 @@ import time
 MARKERS = ('Automatic security updates', 'Password Protection', 'Allow wildcard subdomains',
            'Nginx update instructions', 'Reload Nginx', 'Last successful check', 'Run these commands over SSH.',
            'Traffic history range', 'All retained history', 'Running kernel', 'Earlier dates are unavailable.',
-           'Server restart status', 'Dismiss completed restart status')
+           'Server restart required', 'Fluxo is reconnecting automatically.')
 
 
 def require(value, reason):
@@ -29,7 +29,8 @@ def require(value, reason):
 
 def public_ui_markers(path):
     raw = Path(path).read_bytes()
-    require(all(text.encode() in raw for text in MARKERS), 'New public base feature marker missing')
+    missing = [text for text in MARKERS if text.encode() not in raw]
+    require(not missing, 'New public base feature marker missing: ' + ', '.join(missing))
     return {'system_network_nginx_markers': list(MARKERS), 'all_present': True}
 
 

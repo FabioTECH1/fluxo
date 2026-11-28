@@ -1135,9 +1135,9 @@ def main():
             report['releases'][role] = verify_release(role, subject, private, command, args.go)
             if role == 'base':
                 base_release_contract(json.loads((private / 'base/BRIDGE-CONTRACT.json').read_text()), subject['tag'])
-                report['new_public_feature_markers'] = {a: feature_checks.public_ui_markers(private / 'base' / ('fluxo-linux-' + a)) for a in ('amd64', 'arm64')}
                 report['public_asset_relay'] = export_public_assets(private / 'base', args.output,
                     subject, report['releases']['base'], os.environ['GITHUB_SHA'])
+                report['new_public_feature_markers'] = {a: feature_checks.public_ui_markers(private / 'base' / ('fluxo-linux-' + a)) for a in ('amd64', 'arm64')}
         offmain = subprocess.run(['git', '-c', 'safe.directory=' + os.getcwd(), 'merge-base', '--is-ancestor',
             subjects['base']['source'], 'refs/remotes/origin/main'], capture_output=True, timeout=30)
         require(offmain.returncode == 1, 'Opt-in base source must remain off main')

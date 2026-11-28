@@ -69,6 +69,16 @@ class FeatureOracleTests(unittest.TestCase):
             path=Path(directory)/'binary';path.write_bytes('\n'.join(probe.MARKERS).encode())
             self.assertTrue(probe.public_ui_markers(path)['all_present'])
             path.write_bytes('\n'.join(probe.MARKERS[:-1]).encode())
-            with self.assertRaises(RuntimeError):probe.public_ui_markers(path)
+            with self.assertRaisesRegex(RuntimeError, 'Fluxo is reconnecting automatically'):
+                probe.public_ui_markers(path)
+
+    def test_public_marker_oracle_tracks_current_approved_source_not_retired_restart_ui(self):
+        source = '\n'.join(path.read_text() for path in Path('ui/src').rglob('*')
+                           if path.suffix in ('.vue', '.ts'))
+        self.assertEqual([marker for marker in probe.MARKERS if marker not in source], [])
+        self.assertIn('Server restart required', probe.MARKERS)
+        self.assertIn('Fluxo is reconnecting automatically.', probe.MARKERS)
+        self.assertNotIn('Server restart status', probe.MARKERS)
+        self.assertNotIn('Dismiss completed restart status', probe.MARKERS)
 
 if __name__=='__main__':unittest.main()
