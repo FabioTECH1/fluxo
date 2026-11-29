@@ -233,6 +233,23 @@ cleanup_installer() {
 trap cleanup_installer EXIT
 
 # BEGIN INSTALLER RESULT REPORTING
+installer_report_version() {
+    local value="${1#v}"
+    if [[ "$value" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(-(base-|bridge-)?test\.[1-9][0-9]{0,3})?$ ]]; then
+        printf '%s' "$value"
+    fi
+}
+
+installer_report_signal() {
+    # Restore and forward the original signal, preserving Bash/EXIT cleanup
+    # semantics. Only the report records its conventional 128+signal status.
+    INSTALLER_REPORT_SIGNAL="$1"
+    trap - "$1"
+    kill -s "$1" "$BASHPID"
+}
+trap 'installer_report_signal TERM' TERM
+trap 'installer_report_signal INT' INT
+
 installer_report_result() {
     [ "${INSTALLER_REPORT_ACTIVE:-false}" = true ] || return 0
     [ "$BASHPID" = "${INSTALLER_REPORT_PID:-}" ] || return 0
@@ -242,10 +259,23 @@ installer_report_result() {
     # CI/native qualification and custom artifacts never contact the collector.
     [ -z "${CI:-}${GITHUB_ACTIONS:-}${FLUXO_BASE_RELEASE_ACCEPTANCE:-}${FLUXO_PHP_UPDATE_VM_TEST:-}${FLUXO_NODE_UPDATE_VM_TEST:-}" ] || return 0
     command -v python3 >/dev/null 2>&1 || return 0
+    [ -x /usr/bin/timeout ] || return 0
     local status="$1" original_status="$2" outcome="${INSTALLER_REPORT_OUTCOME:-}" operation error="" stage="${INSTALLER_REPORT_STAGE:-preflight}"
-    operation=upgrade
-    if [ "$INSTALLER_REPORT_ORIGIN" = fresh ]; then operation=fresh
+    local origin="${INSTALLER_REPORT_ORIGIN:-unknown}" previous target installed
+    # Reconcile the initial informational observation with authenticated base
+    # admission. Unknown observations are never counted as existing installs.
+    case "${BASE_INSTALL_MODE:-}" in
+        fresh|fresh-pending) origin=fresh ;;
+        bridge|base|base-recovery) origin=existing ;;
+    esac
+    [ "$origin" = fresh ] || [ "$origin" = existing ] || return 0
+    operation="${INSTALLER_REPORT_OPERATION:-upgrade}"
+    if [ "$origin" = fresh ]; then operation=fresh
     elif [ "$REINSTALL" = true ]; then operation=reinstall; fi
+    case "${INSTALLER_REPORT_SIGNAL:-}" in
+        TERM) status=143; original_status=143 ;;
+        INT) status=130; original_status=130 ;;
+    esac
     if [ "$status" -ne 0 ]; then
         outcome=failed
         error="${INSTALLER_REPORT_ERROR:-installer_failed}"
@@ -253,10 +283,17 @@ installer_report_result() {
         elif [ "$status" = 130 ] || [ "$status" = 143 ]; then error=interrupted; fi
     elif [ "$outcome" = unchanged ]; then operation=verify
     elif [ "$outcome" != success ]; then return 0; fi
+    previous="$(installer_report_version "${INSTALLER_REPORT_PREVIOUS:-}")"
+    target="$(installer_report_version "${FLUXO_VERSION:-}")"
+    installed="$(installer_report_version "${INSTALLER_REPORT_INSTALLED:-}")"
+    if [ "$origin" = fresh ]; then previous=""; fi
+    if [ "$outcome" = failed ]; then installed=""; fi
     local -a reporter=(python3 -I -)
     if [ "$EUID" -ne 0 ]; then reporter=(sudo -n "${reporter[@]}"); fi
-    "${reporter[@]}" "$INSTALLER_REPORT_ORIGIN" "$operation" "$outcome" \
-        "${INSTALLER_REPORT_PREVIOUS:-}" "${FLUXO_VERSION:-}" "${INSTALLER_REPORT_INSTALLED:-}" \
+    # Bound foreground interpreter/sudo startup too; the detached sender has
+    # its own deadline and has already released all inherited descriptors.
+    /usr/bin/timeout --signal=KILL 2 "${reporter[@]}" "$origin" "$operation" "$outcome" \
+        "$previous" "$target" "$installed" \
         "$stage" "$error" "$status" <<'PY_INSTALLER_REPORT' >/dev/null 2>&1 || true
 """One bounded installer result. No daemon, retries, logs, or host identity.
 
@@ -264,6 +301,8 @@ This source is embedded verbatim in the standalone installer by embed_report.py.
 Only fixed enums and validated versions can reach the collector.
 """
 import fcntl
+import ctypes
+import errno
 import json
 import os
 import re
@@ -280,6 +319,30 @@ STAGES = frozenset(('preflight', 'release', 'compatibility', 'repositories',
 ERRORS = frozenset(('installer_failed', 'preparation_required', 'interrupted', 'cleanup_failed'))
 VERSION = re.compile(r'(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})(?:-(?:base-|bridge-)?test\.[1-9][0-9]{0,3})?\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z')
+
+
+def publish_id(directory_fd, temporary_name):
+    """Linux atomic no-replace rename: the published ID never has two links."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    rename = libc.renameat2
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(directory_fd, temporary_name.encode('ascii'), directory_fd, b'id', 1):
+        code = ctypes.get_errno()
+        if code != errno.EEXIST:
+            raise OSError(code, os.strerror(code))
+    os.fsync(directory_fd)
+
+
+def clean_temporary_ids(directory_fd, owner):
+    # This namespace is reserved for interrupted reporter writes. Never touch
+    # unrelated names, links, devices or files with unexpected ownership/mode.
+    for name in os.listdir(directory_fd)[:100]:
+        if not name.startswith('.id-') or not UUID.fullmatch(name[4:]):
+            continue
+        info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        if stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= 37:
+            os.unlink(name, dir_fd=directory_fd)
 
 
 def version(value):
@@ -313,23 +376,24 @@ def installation_id(directory=ID_DIRECTORY, owner=0):
                 raise ValueError('unprotected reporting directory')
         # Only the reporting directory is locked; never a Fluxo maintenance lock.
         fcntl.flock(fd, fcntl.LOCK_EX)
+        clean_temporary_ids(fd, owner)
         try:
             read_fd = os.open('id', os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=fd)
         except FileNotFoundError:
             name = '.id-' + str(uuid.uuid4())
             temporary = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd)
             try:
-                os.write(temporary, (str(uuid.uuid4()) + '\n').encode('ascii'))
+                body = (str(uuid.uuid4()) + '\n').encode('ascii')
+                if os.write(temporary, body) != len(body):
+                    raise OSError('short reporting identity write')
                 os.fsync(temporary)
+                publish_id(fd, name)
             finally:
                 os.close(temporary)
-            try:
                 try:
-                    os.link(name, 'id', src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
-                except FileExistsError:
+                    os.unlink(name, dir_fd=fd)
+                except FileNotFoundError:
                     pass
-            finally:
-                os.unlink(name, dir_fd=fd)
             read_fd = os.open('id', os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=fd)
         try:
             info = os.fstat(read_fd)
@@ -395,6 +459,7 @@ def detach(args, work=None):
     try:
         os.setsid()
         signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
         signal.alarm(3)
         null = os.open(os.devnull, os.O_RDWR)
         for fd in (0, 1, 2):
@@ -1719,8 +1784,9 @@ show_installer_current_version() {
         current_version='Unable to determine'
     fi
     INSTALLER_REPORT_PREVIOUS="$current_version"
-    INSTALLER_REPORT_ORIGIN=existing
-    if [ "$current_version" = 'Not installed' ]; then INSTALLER_REPORT_ORIGIN=fresh; fi
+    INSTALLER_REPORT_ORIGIN=unknown
+    if [ "$current_version" = 'Not installed' ]; then INSTALLER_REPORT_ORIGIN=fresh
+    elif [ -n "$(installer_report_version "$current_version")" ]; then INSTALLER_REPORT_ORIGIN=existing; fi
     INSTALLER_REPORT_ACTIVE=true
     fluxo_message heading "Current Fluxo version: ${current_version}"
 }
@@ -1831,6 +1897,7 @@ PY
     if [ "$relation" != 0 ] && { [ "$REQUESTED_FLUXO_VERSION" != latest ] || [ "$relation" != 1 ]; }; then
         return
     fi
+    INSTALLER_REPORT_OPERATION=verify
     if [ "$relation" = 0 ] &&
        [ "$(sudo /usr/local/bin/fluxo --installer-execution-support 2>/dev/null || true)" = 1 ] &&
        ! sudo test -e /var/lib/fluxo/execution-readers.json; then
@@ -2986,6 +3053,7 @@ if [ "$BASE_INSTALL_MODE" = base ] || [ "$BASE_INSTALL_MODE" = base-recovery ]; 
 fi
 preflight_execution_reader_formats
 skip_current_fluxo_release
+INSTALLER_REPORT_STAGE=preflight
 preflight_host
 select_optional_components
 warn_external_node_process_managers
@@ -4577,6 +4645,7 @@ install_fluxo_binary() {
         echo ""
     fi
 
+    INSTALLER_REPORT_STAGE=binary
     sudo mv -f "$CANDIDATE_BINARY" /usr/local/bin/fluxo
     CANDIDATE_BINARY=""
 }

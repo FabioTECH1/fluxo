@@ -4,6 +4,8 @@ This source is embedded verbatim in the standalone installer by embed_report.py.
 Only fixed enums and validated versions can reach the collector.
 """
 import fcntl
+import ctypes
+import errno
 import json
 import os
 import re
@@ -20,6 +22,30 @@ STAGES = frozenset(('preflight', 'release', 'compatibility', 'repositories',
 ERRORS = frozenset(('installer_failed', 'preparation_required', 'interrupted', 'cleanup_failed'))
 VERSION = re.compile(r'(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})(?:-(?:base-|bridge-)?test\.[1-9][0-9]{0,3})?\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z')
+
+
+def publish_id(directory_fd, temporary_name):
+    """Linux atomic no-replace rename: the published ID never has two links."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    rename = libc.renameat2
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(directory_fd, temporary_name.encode('ascii'), directory_fd, b'id', 1):
+        code = ctypes.get_errno()
+        if code != errno.EEXIST:
+            raise OSError(code, os.strerror(code))
+    os.fsync(directory_fd)
+
+
+def clean_temporary_ids(directory_fd, owner):
+    # This namespace is reserved for interrupted reporter writes. Never touch
+    # unrelated names, links, devices or files with unexpected ownership/mode.
+    for name in os.listdir(directory_fd)[:100]:
+        if not name.startswith('.id-') or not UUID.fullmatch(name[4:]):
+            continue
+        info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        if stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= 37:
+            os.unlink(name, dir_fd=directory_fd)
 
 
 def version(value):
@@ -53,23 +79,24 @@ def installation_id(directory=ID_DIRECTORY, owner=0):
                 raise ValueError('unprotected reporting directory')
         # Only the reporting directory is locked; never a Fluxo maintenance lock.
         fcntl.flock(fd, fcntl.LOCK_EX)
+        clean_temporary_ids(fd, owner)
         try:
             read_fd = os.open('id', os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=fd)
         except FileNotFoundError:
             name = '.id-' + str(uuid.uuid4())
             temporary = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd)
             try:
-                os.write(temporary, (str(uuid.uuid4()) + '\n').encode('ascii'))
+                body = (str(uuid.uuid4()) + '\n').encode('ascii')
+                if os.write(temporary, body) != len(body):
+                    raise OSError('short reporting identity write')
                 os.fsync(temporary)
+                publish_id(fd, name)
             finally:
                 os.close(temporary)
-            try:
                 try:
-                    os.link(name, 'id', src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
-                except FileExistsError:
+                    os.unlink(name, dir_fd=fd)
+                except FileNotFoundError:
                     pass
-            finally:
-                os.unlink(name, dir_fd=fd)
             read_fd = os.open('id', os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=fd)
         try:
             info = os.fstat(read_fd)
@@ -135,6 +162,7 @@ def detach(args, work=None):
     try:
         os.setsid()
         signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
         signal.alarm(3)
         null = os.open(os.devnull, os.O_RDWR)
         for fd in (0, 1, 2):

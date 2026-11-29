@@ -38,6 +38,30 @@ class Reports(unittest.TestCase):
             ids=list(pool.map(lambda _:self.identity(),range(16)))
         self.assertEqual(len(set(ids)),1)
         self.assertEqual([p.name for p in (self.path/'reporting').iterdir()],['id'])
+    def test_identity_publication_interruption_and_write_failure_recover(self):
+        for moment in ('before','after'):
+            directory=self.path/moment
+            script=f'''import importlib.util,os
+s=importlib.util.spec_from_file_location('r',{str(ROOT/'scripts/installer/install_report.py')!r});r=importlib.util.module_from_spec(s);s.loader.exec_module(r)
+original=r.publish_id
+def stop(fd,name):
+ if {moment!r}=='after': original(fd,name)
+ os._exit(87)
+r.publish_id=stop
+r.installation_id({str(directory)!r},os.geteuid())
+'''
+            self.assertEqual(subprocess.run([sys.executable,'-I','-c',script],timeout=2).returncode,87)
+            published=(directory/'id').read_text().strip() if (directory/'id').exists() else None
+            result=self.identity(directory)
+            if published:self.assertEqual(result,published)
+            self.assertEqual((directory/'id').stat().st_nlink,1)
+            self.assertEqual([p.name for p in directory.iterdir()],['id'])
+        for method in ('write','fsync'):
+            directory=self.path/method
+            with mock.patch.object(m.os,method,side_effect=OSError('injected write failure')):
+                with self.assertRaises(OSError):self.identity(directory)
+            self.assertEqual(list(directory.iterdir()),[])
+            self.assertRegex(self.identity(directory),m.UUID)
     def test_unsafe_symlink_directory_refused_unchanged(self):
         target=self.path/'real';target.mkdir(mode=0o700)
         (self.path/'reporting').symlink_to(target)
@@ -105,8 +129,9 @@ r.detach([],check)
         self.assertEqual(json.loads(result.read_text()),{'env':{},'ok':True})
     def test_detached_child_has_hard_deadline_when_work_hangs(self):
         pidfile=self.path/'pid'
-        script=f'''import importlib.util,os,time
+        script=f'''import importlib.util,os,time,signal
 s=importlib.util.spec_from_file_location('r',{str(ROOT/'scripts/installer/install_report.py')!r});r=importlib.util.module_from_spec(s);s.loader.exec_module(r)
+signal.pthread_sigmask(signal.SIG_BLOCK,{{signal.SIGALRM}})
 def hang(args):
  open({str(pidfile)!r},'w').write(str(os.getpid()))
  time.sleep(30)
@@ -136,6 +161,50 @@ r.detach([],hang)
     def test_shell_failure_isolation_and_coarse_args_only(self):
         context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nINSTALLER_REPORT_ORIGIN=existing\nREINSTALL=false\nINSTALLER_REPORT_PREVIOUS=v0.4.61\nFLUXO_VERSION=v0.4.62\nINSTALLER_REPORT_STAGE=repositories\n'
         value=self.shell(context,37);self.assertIn('installer_failed',value);self.assertIn('37',value)
+        value=self.shell(context+'INSTALLER_REPORT_PREVIOUS=v0.4.61+private\nFLUXO_VERSION=v0.4.62+private\nINSTALLER_REPORT_INSTALLED=v0.4.62+private\n',37)
+        self.assertNotIn('private',value)
+    def test_shell_reconciles_origin_and_records_failed_current_check(self):
+        context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nREINSTALL=false\nINSTALLER_REPORT_ORIGIN=unknown\nINSTALLER_REPORT_PREVIOUS=v0.4.61\n'
+        self.assertIsNone(self.shell(context,1))
+        value=self.shell(context+'BASE_INSTALL_MODE=fresh-pending\n',1)
+        self.assertIn('fresh\nfresh\nfailed\n\n',value);self.assertNotIn('0.4.61',value)
+        value=self.shell(context+'BASE_INSTALL_MODE=base\nINSTALLER_REPORT_OPERATION=verify\n',1)
+        self.assertIn('existing\nverify\nfailed',value)
+    def test_signal_reporting_preserves_original_process_and_cleanup_status(self):
+        s=(ROOT/'install.sh').read_text()
+        prefix=s.split('# BEGIN INSTALLER RESULT REPORTING\n',1)[0]
+        block=s.split('# BEGIN INSTALLER RESULT REPORTING\n',1)[1].split('# END INSTALLER RESULT REPORTING',1)[0]
+        fake=self.path/'signal-bin';fake.mkdir()
+        py=fake/'python3';py.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURE"\ncat >/dev/null\n');py.chmod(0o700)
+        sudo=fake/'sudo';sudo.write_text('#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n');sudo.chmod(0o700)
+        env={k:v for k,v in os.environ.items() if k not in ('CI','GITHUB_ACTIONS','FLUXO_BASE_RELEASE_ACCEPTANCE','FLUXO_PHP_UPDATE_VM_TEST','FLUXO_NODE_UPDATE_VM_TEST')}
+        env['PATH']=str(fake)+':'+env['PATH']
+        for sig in ('TERM','INT'):
+            for completed in (False,True):
+                for group in (False,True):
+                    returns=[];outputs=[]
+                    for enabled in (False,True):
+                        name=f'{sig}-{completed}-{group}-{enabled}';capture=self.path/name;ready=self.path/(name+'-ready')
+                        env['CAPTURE']=str(capture)
+                        context='\nINSTALLER_REPORT_ACTIVE=true\nINSTALLER_REPORT_ORIGIN=existing\nFLUXO_REPO=FabioTECH1/fluxo\n'
+                        if completed:context+='INSTALLER_REPORT_OUTCOME=success\nINSTALLER_REPORT_INSTALLED=v0.4.61\nINSTALLER_REPORT_STAGE=complete\n'
+                        context+=f'printf ready > {str(ready)!r}\n'
+                        context+='sleep 20\n' if group else f'kill -{sig} "$BASHPID"\n'
+                        p=subprocess.Popen(['bash','-c',prefix+(block if enabled else '')+context],env=env,start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                        if group:
+                            until=time.monotonic()+2
+                            while not ready.exists() and time.monotonic()<until:time.sleep(.01)
+                            self.assertTrue(ready.exists());os.killpg(p.pid,getattr(signal,'SIG'+sig))
+                        out,err=p.communicate(timeout=4);returns.append(p.returncode)
+                        outputs.append((out,err))
+                        if enabled:
+                            args=capture.read_text();self.assertIn('failed',args);self.assertIn('interrupted',args);self.assertNotIn('\nsuccess\n',args)
+                    self.assertEqual(returns[0],returns[1],(sig,completed,group,returns))
+                    for out,err in outputs:
+                        self.assertEqual(out,b'')
+                        # Bash may print its ordinary foreground-child signal
+                        # diagnostic when a handler observes a group signal.
+                        self.assertIn(err,(b'',b'Terminated\n',b'\n'))
     def test_shell_skips_ci_forks_custom_and_registration(self):
         context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nINSTALLER_REPORT_ORIGIN=existing\nREINSTALL=false\n'
         for extra in ('CI=true','GITHUB_ACTIONS=true','FLUXO_BASE_RELEASE_ACCEPTANCE=1','FLUXO_REPO=private/fork','LOCAL_BINARY=/local','FLUXO_BINARY_URL=https://private.invalid','MAINTENANCE_REGISTRATION_REQUEST=private','SKIP_RELEASE_ATTESTATION=true','INSTALLER_REPORT_ACTIVE=false','INSTALLER_REPORT_PID=0'):
