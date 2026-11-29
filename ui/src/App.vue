@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-screen bg-gray-50 dark:bg-gray-950 flex flex-col text-gray-900 dark:text-gray-100 font-sans">
+  <div :class="$route.path === '/login' ? 'min-h-dvh' : 'min-h-screen'" class="bg-gray-50 dark:bg-gray-950 flex flex-col text-gray-900 dark:text-gray-100 font-sans">
     <ToastContainer />
     <ConfirmModal />
 

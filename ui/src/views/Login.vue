@@ -1,6 +1,6 @@
 <template>
-  <div class="min-h-screen bg-gray-50 dark:bg-gray-950 flex flex-col justify-center py-12 sm:px-6 lg:px-8 font-sans">
-    <div class="sm:mx-auto sm:w-full sm:max-w-md">
+  <div class="login-screen bg-gray-50 dark:bg-gray-950 px-4 py-8 sm:px-6 lg:px-8 font-sans">
+    <div class="login-heading">
       <div class="flex items-center justify-center gap-2 text-2xl font-bold text-gray-900 dark:text-gray-100">
         <img src="/logo.png" alt="" aria-hidden="true" class="h-10 w-10 object-cover" />
         <span>fluxo</span>
@@ -14,7 +14,7 @@
       </p>
     </div>
 
-    <div class="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
+    <div class="login-card">
       <div class="bg-white dark:bg-gray-900 py-8 px-4 shadow sm:rounded-lg sm:px-10 border border-gray-100 dark:border-gray-800">
         <form class="space-y-6" @submit.prevent="handleLogin">
 
@@ -105,3 +105,32 @@ const handleLogin = async () => {
   }
 };
 </script>
+
+<style scoped>
+.login-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-rows: minmax(min-content, 1fr) auto minmax(0, 1fr);
+  justify-items: center;
+  row-gap: 2rem;
+}
+
+.login-screen::after {
+  content: '';
+}
+
+.login-heading,
+.login-card {
+  width: 100%;
+  max-width: 28rem;
+}
+
+.login-heading {
+  align-self: end;
+}
+
+.login-card {
+  align-self: start;
+}
+</style>
