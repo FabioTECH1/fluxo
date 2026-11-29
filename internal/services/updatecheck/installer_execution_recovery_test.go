@@ -17,6 +17,12 @@ func TestInstallerExecutionRecoveryBeforeProvisioning(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := string(raw)
+	// Retain the real initialization and cleanup when exercising recovery's
+	// explicit ordinary completion. Strict sudo below still rejects host actions.
+	initialization, _, initOK := strings.Cut(script, "# BEGIN INSTALLER RESULT REPORTING\n")
+	if !initOK || !strings.Contains(initialization, "trap cleanup_installer EXIT") {
+		t.Fatal("missing installer initialization and cleanup")
+	}
 	_, tail, ok := strings.Cut(script, "resume_installer_execution_setup() {\n")
 	functions, _, end := strings.Cut(tail, "# Base eligibility is checked before runtime recovery, package/repository work,")
 	if !ok || !end || !strings.Contains(script, "\npreflight_base_installation\n") {
@@ -84,11 +90,11 @@ resume_installer_execution_setup
 echo ORDINARY_PREFLIGHT
 `
 			path := filepath.Join(t.TempDir(), "recovery.sh")
-			if err = os.WriteFile(path, []byte(installerPresentationFixture(t)+fixture), 0600); err != nil {
+			if err = os.WriteFile(path, []byte(initialization+fixture), 0600); err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.Command("bash", path)
-			cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, tc.env...)
+			cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "CI=true"}, tc.env...)
 			out, runErr := cmd.CombinedOutput()
 			code := 0
 			if runErr != nil {

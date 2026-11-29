@@ -91,6 +91,12 @@ func TestInstallerVersionSummaryFirstAndNonBlocking(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := string(raw)
+	_, reportTail, reportOK := strings.Cut(source, "installer_report_version() {\n")
+	reportBody, _, reportEnd := strings.Cut(reportTail, "\n}\n")
+	if !reportOK || !reportEnd {
+		t.Fatal("missing coarse reporting version validator")
+	}
+	reportValidator := "installer_report_version() {\n" + reportBody + "\n}\n"
 	_, tail, ok := strings.Cut(source, "show_installer_current_version() {\n")
 	function, _, end := strings.Cut(tail, "\n# END INSTALLER VERSION SUMMARY\n")
 	if !ok || !end {
@@ -108,7 +114,7 @@ func TestInstallerVersionSummaryFirstAndNonBlocking(t *testing.T) {
 		{"known", "printf '%s\\n' v0.4.54", "v0.4.54"}, {"fresh", "printf '%s\\n' 'Not installed'", "Not installed"}, {"unreadable", "return 1", "Unable to determine"}, {"empty", "return 0", "Unable to determine"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			script := installerPresentationFixture(t) + "\nset -euo pipefail\nLOCAL_BINARY=\"\"\nFLUXO_BINARY_URL=\"\"\nFLUXO_VERSION=latest\ninstaller_current_fluxo_version() { " + tc.body + "; }\ncurl() { printf '%s' https://github.com/FabioTECH1/fluxo/releases/tag/v0.4.58; }\nshow_installer_current_version() {\n" + function + "\n" + entry
+			script := installerPresentationFixture(t) + reportValidator + "\nset -euo pipefail\nLOCAL_BINARY=\"\"\nFLUXO_BINARY_URL=\"\"\nFLUXO_VERSION=latest\ninstaller_current_fluxo_version() { " + tc.body + "; }\ncurl() { printf '%s' https://github.com/FabioTECH1/fluxo/releases/tag/v0.4.58; }\nshow_installer_current_version() {\n" + function + "\n" + entry
 			cmd := exec.Command("bash", "-c", script)
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "NO_COLOR=1"}
 			out, err := cmd.CombinedOutput()

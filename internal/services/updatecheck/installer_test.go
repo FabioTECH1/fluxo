@@ -16,7 +16,7 @@ func TestInstallerCurrentReleaseGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	prefix, suffix, ok := strings.Cut(string(script), "\npreflight_base_installation\n")
-	if !ok || !strings.Contains(suffix, "\nskip_current_fluxo_release\npreflight_host\nselect_optional_components\n") {
+	if !ok || !strings.Contains(suffix, "\nskip_current_fluxo_release\nINSTALLER_REPORT_STAGE=preflight\npreflight_host\nselect_optional_components\n") {
 		t.Fatal("version guard must run before host preflight and component selection")
 	}
 	_, readerTail, ok := strings.Cut(string(script), "<<'PY_EXECUTION_FORMATS'\n")
@@ -127,8 +127,10 @@ exit 42
 			if latest == "" {
 				latest = "v0.4.33"
 			}
-			// Keep credentials, caller installer options, and host state out of tests.
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "TEST_INSTALLED=" + tc.installed, "TEST_LATEST=" + latest, "FLUXO_VERSION=" + tc.target, "TEST_EXECUTION_READER_PREFLIGHT=" + readerProgram}
+			// Keep credentials, caller options and reporting out of host-free tests.
+			// The fixture deliberately clears inherited CI variables, so mark this
+			// child explicitly rather than relying on the surrounding runner.
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "CI=true", "TEST_INSTALLED=" + tc.installed, "TEST_LATEST=" + latest, "FLUXO_VERSION=" + tc.target, "TEST_EXECUTION_READER_PREFLIGHT=" + readerProgram}
 			cmd.Env = append(cmd.Env, tc.env...)
 			output, err := cmd.CombinedOutput()
 			exit := 0
