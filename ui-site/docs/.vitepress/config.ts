@@ -165,6 +165,7 @@ export default defineConfig({
           { text: 'CLI commands', link: '/reference/cli' },
           { text: 'REST API', link: '/reference/api' },
           { text: 'Paths and services', link: '/reference/paths-services' },
+          { text: 'Installation reporting', link: '/reference/installation-reporting' },
           { text: 'Troubleshooting', link: '/reference/troubleshooting' },
           { text: 'Development', link: '/reference/development' },
           { text: 'License and contributions', link: '/reference/license' },

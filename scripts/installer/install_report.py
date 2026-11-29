@@ -1,0 +1,169 @@
+"""One bounded installer result. No daemon, retries, logs, or host identity.
+
+This source is embedded verbatim in the standalone installer by embed_report.py.
+Only fixed enums and validated versions can reach the collector.
+"""
+import fcntl
+import json
+import os
+import re
+import signal
+import stat
+import sys
+import uuid
+
+ENDPOINT = 'https://fluxo-stats.fabiotech.dev/api/v1/install-report'
+ID_DIRECTORY = '/var/lib/fluxo-install-reporting'
+STAGES = frozenset(('preflight', 'release', 'compatibility', 'repositories',
+    'packages', 'security', 'binary', 'runtime', 'service', 'execution',
+    'finalize', 'complete', 'cleanup'))
+ERRORS = frozenset(('installer_failed', 'preparation_required', 'interrupted', 'cleanup_failed'))
+VERSION = re.compile(r'(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})(?:-(?:base-|bridge-)?test\.[1-9][0-9]{0,3})?\Z')
+UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z')
+
+
+def version(value):
+    value = value.removeprefix('v')
+    return value if VERSION.fullmatch(value) else None
+
+
+def installation_id(directory=ID_DIRECTORY, owner=0):
+    """Walk protected directories by fd; never follow or repair unsafe objects."""
+    if not directory.startswith('/'):
+        raise ValueError('absolute directory required')
+    parts = directory.strip('/').split('/')
+    fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        for index, part in enumerate(parts):
+            if part in ('', '.', '..'):
+                raise ValueError('unsafe directory')
+            if index == len(parts) - 1:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+            info = os.fstat(fd)
+            # Test fixtures may have root-owned ancestors before an owned root.
+            if info.st_uid not in (0, owner) or info.st_mode & 0o022:
+                raise ValueError('unprotected directory')
+            if index == len(parts) - 1 and (info.st_uid != owner or info.st_mode & 0o077):
+                raise ValueError('unprotected reporting directory')
+        # Only the reporting directory is locked; never a Fluxo maintenance lock.
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            read_fd = os.open('id', os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=fd)
+        except FileNotFoundError:
+            name = '.id-' + str(uuid.uuid4())
+            temporary = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd)
+            try:
+                os.write(temporary, (str(uuid.uuid4()) + '\n').encode('ascii'))
+                os.fsync(temporary)
+            finally:
+                os.close(temporary)
+            try:
+                try:
+                    os.link(name, 'id', src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+                except FileExistsError:
+                    pass
+            finally:
+                os.unlink(name, dir_fd=fd)
+            read_fd = os.open('id', os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=fd)
+        try:
+            info = os.fstat(read_fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size != 37:
+                raise ValueError('unsafe reporting id')
+            value = os.read(read_fd, 38).decode('ascii').removesuffix('\n')
+            if not UUID.fullmatch(value):
+                raise ValueError('invalid reporting id')
+            return value
+        finally:
+            os.close(read_fd)
+    finally:
+        os.close(fd)
+
+
+def report(args, identity):
+    if len(args) != 9 or not UUID.fullmatch(identity):
+        raise ValueError('invalid reporting arguments')
+    origin, operation, outcome, previous, target, installed, stage, error, status = args
+    if origin not in ('fresh', 'existing') or operation not in ('fresh', 'upgrade', 'reinstall', 'verify') or outcome not in ('success', 'failed', 'unchanged'):
+        raise ValueError('invalid result')
+    if stage not in STAGES or error and error not in ERRORS or not status.isdecimal() or not 0 <= int(status) <= 255:
+        raise ValueError('invalid stage or status')
+    previous, target, installed = version(previous), version(target), version(installed)
+    if outcome == 'failed':
+        if int(status) == 0 or not error:
+            raise ValueError('invalid failure')
+        installed = None  # A failed attempt never proves the target was installed.
+    elif int(status) != 0 or error or not installed:
+        raise ValueError('unverified completion')
+    if origin == 'fresh' and previous is not None or operation == 'fresh' and origin != 'fresh' or outcome == 'unchanged' and origin != 'existing':
+        raise ValueError('invalid installation state')
+    return dict(schema=1, event_id=str(uuid.uuid4()), installation_id=identity,
+        origin=origin, operation=operation, outcome=outcome, previous_version=previous,
+        target_version=target, installed_version=installed, stage=stage,
+        error_code=error or None, exit_code=int(status))
+
+
+def send(value):
+    # Imported after environment/FD cleanup. No environment proxy or credentials.
+    import ssl
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    body = json.dumps(value, separators=(',', ':')).encode('ascii')
+    if len(body) > 2048:
+        return
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(),
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    request = urllib.request.Request(ENDPOINT, data=body, method='POST',
+        headers={'Content-Type': 'application/json', 'User-Agent': 'Fluxo-Installer/1'})
+    with opener.open(request, timeout=1.5):
+        pass  # Never read a response body, follow redirects, or retry.
+
+
+def detach(args, work=None):
+    """Parent returns immediately; one detached child has a hard 3-second life."""
+    if os.fork():
+        return
+    try:
+        os.setsid()
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.alarm(3)
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        # Enumerate actual inherited descriptors: a caller may have lowered its
+        # limit after opening a maintenance-lock fd above that limit.
+        for entry in os.listdir('/proc/self/fd'):
+            fd = int(entry)
+            if fd > 2:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        os.environ.clear()
+        os.umask(0o077)
+        os.chdir('/')
+        if work is not None:
+            work(args)  # Test-only callable, unreachable through installer argv/env.
+        else:
+            send(report(args, installation_id()))
+    except BaseException:
+        pass
+    finally:
+        os._exit(0)
+
+
+if __name__ == '__main__':
+    try:
+        if os.geteuid() == 0:
+            detach(sys.argv[1:])
+    except BaseException:
+        pass

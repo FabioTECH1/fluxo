@@ -48,6 +48,11 @@ jobs:
           grep -qx "DEFAULT_COMPOSER_VERSION=\"$COMPOSER_VERSION\"" install.sh
           grep -qx "DEFAULT_COMPOSER_SHA256=\"$COMPOSER_SHA256\"" install.sh
 
+      - name: Check installer-only reporting isolation
+        run: |
+          python3 scripts/installer/embed_report.py --check
+          python3 -B scripts/installer/install_report_test.py
+
       - name: Build dashboard
         working-directory: ui
         run: npm ci && npm test && npm run build

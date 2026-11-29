@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Local only: no real collector requests, packages, services, or customer files."""
+import concurrent.futures
+import contextlib
+import fcntl
+import importlib.util
+import json
+import os
+from pathlib import Path
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+ROOT=Path(__file__).resolve().parents[2]
+spec=importlib.util.spec_from_file_location('install_report',ROOT/'scripts/installer/install_report.py')
+m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+BASE=['existing','upgrade','failed','v0.4.61','v0.4.62','','repositories','installer_failed','1']
+
+class Reports(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(dir=Path.home())
+        self.addCleanup(self.temp.cleanup)
+        self.path=Path(self.temp.name)
+    def identity(self,p=None):
+        return m.installation_id(str(p or self.path/'reporting'),os.geteuid())
+    def test_random_stable_protected_id_not_machine_identity(self):
+        a=self.identity();self.assertRegex(a,m.UUID);self.assertEqual(a,self.identity())
+        self.assertEqual(stat.S_IMODE((self.path/'reporting/id').stat().st_mode),0o600)
+        self.assertEqual(stat.S_IMODE((self.path/'reporting').stat().st_mode),0o700)
+        self.assertNotEqual(a,self.identity(self.path/'another'))
+    def test_concurrent_creation_publishes_one_identity(self):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            ids=list(pool.map(lambda _:self.identity(),range(16)))
+        self.assertEqual(len(set(ids)),1)
+        self.assertEqual([p.name for p in (self.path/'reporting').iterdir()],['id'])
+    def test_unsafe_symlink_directory_refused_unchanged(self):
+        target=self.path/'real';target.mkdir(mode=0o700)
+        (self.path/'reporting').symlink_to(target)
+        with self.assertRaises(OSError):self.identity()
+        self.assertEqual(list(target.iterdir()),[])
+    def test_symlink_hardlink_fifo_and_writable_identity_refused(self):
+        self.identity();p=self.path/'reporting/id';original=p.read_bytes()
+        for kind in ('symlink','hardlink','fifo','writable','corrupt'):
+            with self.subTest(kind=kind):
+                p.unlink();other=self.path/(kind+'-target');other.write_bytes(original);other.chmod(0o600)
+                if kind=='symlink':p.symlink_to(other)
+                elif kind=='hardlink':os.link(other,p)
+                elif kind=='fifo':os.mkfifo(p,0o600)
+                else:p.write_bytes(original if kind=='writable' else b'bad');p.chmod(0o666 if kind=='writable' else 0o600)
+                with self.assertRaises((OSError,ValueError)):self.identity()
+                self.assertEqual(other.read_bytes(),original)
+    def test_unsafe_reporting_directory_not_repaired(self):
+        p=self.path/'reporting';p.mkdir(mode=0o777);p.chmod(0o777)
+        with self.assertRaises(ValueError):self.identity()
+        self.assertEqual(stat.S_IMODE(p.stat().st_mode),0o777)
+    def test_failure_never_sends_target_as_installed(self):
+        args=BASE.copy();args[5]='0.4.62';r=m.report(args,self.identity())
+        self.assertIsNone(r['installed_version']);self.assertEqual(r['previous_version'],'0.4.61');self.assertEqual(r['target_version'],'0.4.62')
+        self.assertEqual(set(r),{'schema','event_id','installation_id','origin','operation','outcome','previous_version','target_version','installed_version','stage','error_code','exit_code'})
+    def test_private_version_suffixes_are_not_reported(self):
+        args=BASE.copy();args[3]='v0.4.61+private-domain';args[4]='v0.4.62-malicious\nsecret';r=m.report(args,self.identity());self.assertIsNone(r['previous_version']);self.assertIsNone(r['target_version'])
+    def test_success_requires_verified_version_and_truthful_status(self):
+        args=BASE.copy();args[2]='success';args[5]='v0.4.62';args[6]='complete';args[7]='';args[8]='0'
+        self.assertEqual(m.report(args,self.identity())['installed_version'],'0.4.62')
+        args[5]='unknown'
+        with self.assertRaises(ValueError):m.report(args,self.identity())
+        args[5]='0.4.62';args[8]='1'
+        with self.assertRaises(ValueError):m.report(args,self.identity())
+    def test_fixed_error_enum_refuses_raw_log(self):
+        args=BASE.copy();args[7]='failed password SECRET'
+        with self.assertRaises(ValueError):m.report(args,self.identity())
+    def test_transport_uses_tls_fixed_url_no_proxy_no_retry_or_body_read(self):
+        import urllib.request
+        response=mock.MagicMock();opener=mock.MagicMock();opener.open.return_value.__enter__.return_value=response
+        with mock.patch('urllib.request.build_opener',return_value=opener) as factory:
+            m.send(m.report(BASE,self.identity()))
+        request=opener.open.call_args.args[0]
+        self.assertEqual(request.full_url,m.ENDPOINT);self.assertEqual(request.get_method(),'POST');self.assertLessEqual(len(request.data),2048)
+        self.assertEqual(request.get_header('User-agent'),'Fluxo-Installer/1');self.assertEqual(opener.open.call_count,1);response.read.assert_not_called()
+        handlers=factory.call_args.args
+        self.assertEqual(next(x for x in handlers if isinstance(x,urllib.request.ProxyHandler)).proxies,{})
+        redirect=next(x for x in handlers if type(x).__name__=='NoRedirect');self.assertIsNone(redirect.redirect_request(None,None,302,'',{},'https://other.invalid'))
+    def test_detached_child_closes_lock_fds_clears_env_and_parent_returns(self):
+        lock=self.path/'lock';result=self.path/'result'
+        with lock.open('w') as owned:
+            fcntl.flock(owned,fcntl.LOCK_EX)
+            script=f'''import importlib.util,os,time,fcntl,json
+s=importlib.util.spec_from_file_location('r',{str(ROOT/'scripts/installer/install_report.py')!r});r=importlib.util.module_from_spec(s);s.loader.exec_module(r)
+def check(args):
+ time.sleep(.3)
+ f=open({str(lock)!r},'r')
+ fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ open({str(result)!r},'w').write(json.dumps(dict(env=dict(os.environ),ok=True)))
+r.detach([],check)
+'''
+            start=time.monotonic();p=subprocess.run([sys.executable,'-I','-c',script],pass_fds=(owned.fileno(),),env={**os.environ,'PRIVATE_TOKEN':'do-not-leak'},capture_output=True,timeout=2)
+            self.assertEqual(p.returncode,0);self.assertLess(time.monotonic()-start,.75);self.assertEqual(p.stdout,b'');self.assertEqual(p.stderr,b'')
+        deadline=time.monotonic()+2
+        while not result.exists() and time.monotonic()<deadline:time.sleep(.025)
+        self.assertEqual(json.loads(result.read_text()),{'env':{},'ok':True})
+    def test_detached_child_has_hard_deadline_when_work_hangs(self):
+        pidfile=self.path/'pid'
+        script=f'''import importlib.util,os,time
+s=importlib.util.spec_from_file_location('r',{str(ROOT/'scripts/installer/install_report.py')!r});r=importlib.util.module_from_spec(s);s.loader.exec_module(r)
+def hang(args):
+ open({str(pidfile)!r},'w').write(str(os.getpid()))
+ time.sleep(30)
+r.detach([],hang)
+'''
+        subprocess.run([sys.executable,'-I','-c',script],check=True,timeout=1)
+        until=time.monotonic()+1
+        while not pidfile.exists() and time.monotonic()<until:time.sleep(.02)
+        pid=int(pidfile.read_text());until=time.monotonic()+4
+        alive=True
+        while time.monotonic()<until:
+            try:alive=Path(f'/proc/{pid}/stat').read_text().split(') ')[1][0]!='Z'
+            except FileNotFoundError:alive=False
+            if not alive:break
+            time.sleep(.05)
+        self.assertFalse(alive,'one-shot reporting child outlived its deadline')
+    def shell(self,context,status=0):
+        text=(ROOT/'install.sh').read_text();block=text.split('# BEGIN INSTALLER RESULT REPORTING\n',1)[1].split('# END INSTALLER RESULT REPORTING',1)[0]
+        capture=self.path/'captured';fake=self.path/'bin';fake.mkdir(exist_ok=True)
+        p=fake/'python3';p.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURE"\ncat >/dev/null\nexit 99\n');p.chmod(0o700)
+        sudo=fake/'sudo';sudo.write_text('#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n');sudo.chmod(0o700)
+        script=block+'\n'+context+f'\ninstaller_report_result {status} {status} || true\nexit {status}\n'
+        env={k:v for k,v in os.environ.items() if k not in ('CI','GITHUB_ACTIONS','FLUXO_BASE_RELEASE_ACCEPTANCE')};env.update(PATH=str(fake)+':'+env['PATH'],CAPTURE=str(capture))
+        r=subprocess.run(['bash','-c',script],env=env,capture_output=True,timeout=2)
+        self.assertEqual(r.returncode,status);self.assertEqual(r.stdout,b'');self.assertEqual(r.stderr,b'')
+        return capture.read_text() if capture.exists() else None
+    def test_shell_failure_isolation_and_coarse_args_only(self):
+        context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nINSTALLER_REPORT_ORIGIN=existing\nREINSTALL=false\nINSTALLER_REPORT_PREVIOUS=v0.4.61\nFLUXO_VERSION=v0.4.62\nINSTALLER_REPORT_STAGE=repositories\n'
+        value=self.shell(context,37);self.assertIn('installer_failed',value);self.assertIn('37',value)
+    def test_shell_skips_ci_forks_custom_and_registration(self):
+        context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nINSTALLER_REPORT_ORIGIN=existing\nREINSTALL=false\n'
+        for extra in ('CI=true','GITHUB_ACTIONS=true','FLUXO_BASE_RELEASE_ACCEPTANCE=1','FLUXO_REPO=private/fork','LOCAL_BINARY=/local','FLUXO_BINARY_URL=https://private.invalid','MAINTENANCE_REGISTRATION_REQUEST=private','SKIP_RELEASE_ATTESTATION=true','INSTALLER_REPORT_ACTIVE=false','INSTALLER_REPORT_PID=0'):
+            with self.subTest(extra=extra):self.assertIsNone(self.shell(context+extra+'\n',1))
+    def test_installer_embed_cleanup_order_and_metadata_stays_untouched(self):
+        subprocess.run([sys.executable,str(ROOT/'scripts/installer/embed_report.py'),'--check'],check=True)
+        s=(ROOT/'install.sh').read_text();cleanup=s.split('cleanup_installer() {',1)[1].split('trap cleanup_installer EXIT',1)[0]
+        self.assertGreater(cleanup.index('installer_report_result "$status"'),cleanup.index('end_scheduler_installer_lease'))
+        self.assertGreater(cleanup.index('installer_report_result "$status"'),cleanup.index('sudo rm -f -- "$SCHEDULER_LEASE_BINARY"'))
+        self.assertNotIn('BASH_COMMAND',s.split('# BEGIN INSTALLER RESULT REPORTING',1)[1].split('# END INSTALLER RESULT REPORTING',1)[0])
+
+if __name__=='__main__':unittest.main()
