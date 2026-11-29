@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shlex
 import stat
 import subprocess
 import sys
@@ -192,8 +193,10 @@ r.detach([],hang)
                         env['CAPTURE']=str(capture)
                         context='\nINSTALLER_REPORT_ACTIVE=true\nINSTALLER_REPORT_ORIGIN=existing\nFLUXO_REPO=FabioTECH1/fluxo\n'
                         if completed:context+='INSTALLER_REPORT_OUTCOME=success\nINSTALLER_REPORT_INSTALLED=v0.4.61\nINSTALLER_REPORT_STAGE=complete\n'
-                        context+=f'printf ready > {str(ready)!r}\n'
-                        context+=f'kill -{sig} "$BASHPID"\n' if delivery=='between' else 'sleep 1.2 >/dev/null 2>&1\n'
+                        if delivery=='between':context+=f'printf ready > {str(ready)!r}\nkill -{sig} "$BASHPID"\n'
+                        else:
+                            child=f'printf ready > {shlex.quote(str(ready))}; exec sleep 1.2'
+                            context+='bash -c '+shlex.quote(child)+' >/dev/null 2>&1\n'
                         context+=f'printf continued > {str(continued)!r}\n'
                         context+='cleanup_installer true\n' if enabled else 'exit 0\n'
                         p=subprocess.Popen(['bash','-c',(prefix+block if enabled else original)+context],env=env,start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
@@ -208,8 +211,10 @@ r.detach([],hang)
                         self.assertEqual(out,b'');self.assertIn(err,(b'',b'Terminated\n',b'\n'))
                         if enabled and capture.exists():
                             args=capture.read_text()
-                            if p.returncode!=0:self.assertNotIn('\nsuccess\n',args)
+                            if p.returncode!=0 or not continued.exists():self.assertNotIn('\nsuccess\n',args)
                             elif completed:self.assertIn('\nsuccess\n',args)
+                        elif enabled and completed and p.returncode==0 and continued.exists():
+                            self.fail('ordinary completed setup must still report')
                     self.assertEqual(results[0][:2],results[1][:2],(sig,completed,delivery,results))
                     self.assertLess(abs(results[0][2]-results[1][2]),.4,(sig,completed,delivery,results))
     def test_report_state_is_initialized_not_inherited(self):
