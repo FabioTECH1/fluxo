@@ -7,6 +7,7 @@ import fcntl
 import ctypes
 import errno
 import json
+import itertools
 import os
 import re
 import signal
@@ -40,7 +41,9 @@ def publish_id(directory_fd, temporary_name):
 def clean_temporary_ids(directory_fd, owner):
     # This namespace is reserved for interrupted reporter writes. Never touch
     # unrelated names, links, devices or files with unexpected ownership/mode.
-    for name in os.listdir(directory_fd)[:100]:
+    with os.scandir(directory_fd) as entries:
+        names = [entry.name for entry in itertools.islice(entries, 100)]
+    for name in names:
         if not name.startswith('.id-') or not UUID.fullmatch(name[4:]):
             continue
         info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)

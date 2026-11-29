@@ -13,16 +13,6 @@ wrapper='''installer_report_version() {
     fi
 }
 
-installer_report_signal() {
-    # Restore and forward the original signal, preserving Bash/EXIT cleanup
-    # semantics. Only the report records its conventional 128+signal status.
-    INSTALLER_REPORT_SIGNAL="$1"
-    trap - "$1"
-    kill -s "$1" "$BASHPID"
-}
-trap 'installer_report_signal TERM' TERM
-trap 'installer_report_signal INT' INT
-
 installer_report_result() {
     [ "${INSTALLER_REPORT_ACTIVE:-false}" = true ] || return 0
     [ "$BASHPID" = "${INSTALLER_REPORT_PID:-}" ] || return 0
@@ -45,10 +35,6 @@ installer_report_result() {
     operation="${INSTALLER_REPORT_OPERATION:-upgrade}"
     if [ "$origin" = fresh ]; then operation=fresh
     elif [ "$REINSTALL" = true ]; then operation=reinstall; fi
-    case "${INSTALLER_REPORT_SIGNAL:-}" in
-        TERM) status=143; original_status=143 ;;
-        INT) status=130; original_status=130 ;;
-    esac
     if [ "$status" -ne 0 ]; then
         outcome=failed
         error="${INSTALLER_REPORT_ERROR:-installer_failed}"

@@ -8,6 +8,10 @@ INSTALLER_REPORT_PID="$BASHPID"
 INSTALLER_REPORT_STAGE=preflight
 INSTALLER_REPORT_OUTCOME=""
 INSTALLER_REPORT_ERROR=installer_failed
+INSTALLER_REPORT_PREVIOUS=""
+INSTALLER_REPORT_ORIGIN=unknown
+INSTALLER_REPORT_OPERATION=upgrade
+INSTALLER_REPORT_INSTALLED=""
 
 # Human presentation only. No terminfo utilities, terminal probing commands or
 # global output filters: metadata, captured values and child logs stay untouched.
@@ -123,6 +127,7 @@ print_installer_retry_guidance() {
 
 cleanup_installer() {
     local status=$?
+    local report_normal_completion="${1:-false}"
     local report_initial_status="$status"
     local node_restore_needed=false node_rollback_failed=false
     local restored_version_output restored_version restored_panel_domain
@@ -225,7 +230,11 @@ cleanup_installer() {
         print_installer_retry_guidance
     fi
     # This optional one-shot hook runs only after all existing cleanup.
-    if declare -F installer_report_result >/dev/null; then
+    # EXIT can run with status zero after a signal. Only an explicit ordinary
+    # completion path proves successful setup; ambiguous EXIT completions are
+    # deliberately unreported. Do not change cancellation or rollback behavior.
+    if { [ "$status" -ne 0 ] || [ "$report_normal_completion" = true ]; } &&
+       declare -F installer_report_result >/dev/null; then
         installer_report_result "$status" "$report_initial_status" || true
     fi
     exit "$status"
@@ -239,16 +248,6 @@ installer_report_version() {
         printf '%s' "$value"
     fi
 }
-
-installer_report_signal() {
-    # Restore and forward the original signal, preserving Bash/EXIT cleanup
-    # semantics. Only the report records its conventional 128+signal status.
-    INSTALLER_REPORT_SIGNAL="$1"
-    trap - "$1"
-    kill -s "$1" "$BASHPID"
-}
-trap 'installer_report_signal TERM' TERM
-trap 'installer_report_signal INT' INT
 
 installer_report_result() {
     [ "${INSTALLER_REPORT_ACTIVE:-false}" = true ] || return 0
@@ -272,10 +271,6 @@ installer_report_result() {
     operation="${INSTALLER_REPORT_OPERATION:-upgrade}"
     if [ "$origin" = fresh ]; then operation=fresh
     elif [ "$REINSTALL" = true ]; then operation=reinstall; fi
-    case "${INSTALLER_REPORT_SIGNAL:-}" in
-        TERM) status=143; original_status=143 ;;
-        INT) status=130; original_status=130 ;;
-    esac
     if [ "$status" -ne 0 ]; then
         outcome=failed
         error="${INSTALLER_REPORT_ERROR:-installer_failed}"
@@ -304,6 +299,7 @@ import fcntl
 import ctypes
 import errno
 import json
+import itertools
 import os
 import re
 import signal
@@ -337,7 +333,9 @@ def publish_id(directory_fd, temporary_name):
 def clean_temporary_ids(directory_fd, owner):
     # This namespace is reserved for interrupted reporter writes. Never touch
     # unrelated names, links, devices or files with unexpected ownership/mode.
-    for name in os.listdir(directory_fd)[:100]:
+    with os.scandir(directory_fd) as entries:
+        names = [entry.name for entry in itertools.islice(entries, 100)]
+    for name in names:
         if not name.startswith('.id-') or not UUID.fullmatch(name[4:]):
             continue
         info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
@@ -1961,7 +1959,7 @@ PY_STAGED_PANEL
         INSTALLER_REPORT_STAGE=complete
         echo "Fluxo $installed_version is current."
         echo "Use --reinstall to change optional components or other installation choices."
-        exit 0
+        cleanup_installer true
     fi
     if [ "$relation" = 0 ]; then
         echo "Fluxo is already up to date ($installed_version; selected release $FLUXO_VERSION)."
@@ -1974,7 +1972,7 @@ PY_STAGED_PANEL
     echo "No packages, configuration or services were changed."
     echo "Use --reinstall to apply the selected release and optional component/configuration choices."
     echo "To repair a specific release, also pin FLUXO_VERSION to its published tag; --reinstall alone selects latest."
-    exit 0
+    cleanup_installer true
 }
 
 verify_release_attestation() {
@@ -2903,7 +2901,7 @@ resume_installer_execution_setup() {
     INSTALLER_REPORT_INSTALLED="$INSTALLED_FLUXO_VERSION"
     INSTALLER_REPORT_STAGE=complete
     echo "Fluxo ${INSTALLED_FLUXO_VERSION} setup recovered successfully. Sign in normally."
-    exit 0
+    cleanup_installer true
 }
 
 read_installer_execution_floor_id() {
@@ -4892,3 +4890,4 @@ fi
 
 
 echo ""
+cleanup_installer true

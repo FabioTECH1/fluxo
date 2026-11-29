@@ -171,9 +171,13 @@ r.detach([],hang)
         value=self.shell(context+'BASE_INSTALL_MODE=base\nINSTALLER_REPORT_OPERATION=verify\n',1)
         self.assertIn('existing\nverify\nfailed',value)
     def test_signal_reporting_preserves_original_process_and_cleanup_status(self):
-        s=(ROOT/'install.sh').read_text()
-        prefix=s.split('# BEGIN INSTALLER RESULT REPORTING\n',1)[0]
-        block=s.split('# BEGIN INSTALLER RESULT REPORTING\n',1)[1].split('# END INSTALLER RESULT REPORTING',1)[0]
+        current=(ROOT/'install.sh').read_text()
+        baseline=subprocess.check_output(['git','show','b8bc04eb684ae983661a28ec8b634c1d47c09cc0:install.sh'],cwd=ROOT,text=True)
+        marker='trap cleanup_installer EXIT'
+        original=baseline.split(marker,1)[0]+marker+'\n'
+        prefix=current.split(marker,1)[0]+marker+'\n'
+        block=current.split('# BEGIN INSTALLER RESULT REPORTING\n',1)[1].split('# END INSTALLER RESULT REPORTING',1)[0]
+        self.assertNotIn("trap 'installer_report_signal",block)
         fake=self.path/'signal-bin';fake.mkdir()
         py=fake/'python3';py.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURE"\ncat >/dev/null\n');py.chmod(0o700)
         sudo=fake/'sudo';sudo.write_text('#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n');sudo.chmod(0o700)
@@ -181,30 +185,37 @@ r.detach([],hang)
         env['PATH']=str(fake)+':'+env['PATH']
         for sig in ('TERM','INT'):
             for completed in (False,True):
-                for group in (False,True):
-                    returns=[];outputs=[]
+                for delivery in ('between','pid-foreground','group-foreground'):
+                    results=[]
                     for enabled in (False,True):
-                        name=f'{sig}-{completed}-{group}-{enabled}';capture=self.path/name;ready=self.path/(name+'-ready')
+                        name=f'{sig}-{completed}-{delivery}-{enabled}';capture=self.path/name;ready=self.path/(name+'-ready');continued=self.path/(name+'-continued')
                         env['CAPTURE']=str(capture)
                         context='\nINSTALLER_REPORT_ACTIVE=true\nINSTALLER_REPORT_ORIGIN=existing\nFLUXO_REPO=FabioTECH1/fluxo\n'
                         if completed:context+='INSTALLER_REPORT_OUTCOME=success\nINSTALLER_REPORT_INSTALLED=v0.4.61\nINSTALLER_REPORT_STAGE=complete\n'
                         context+=f'printf ready > {str(ready)!r}\n'
-                        context+='sleep 20\n' if group else f'kill -{sig} "$BASHPID"\n'
-                        p=subprocess.Popen(['bash','-c',prefix+(block if enabled else '')+context],env=env,start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-                        if group:
-                            until=time.monotonic()+2
-                            while not ready.exists() and time.monotonic()<until:time.sleep(.01)
-                            self.assertTrue(ready.exists());os.killpg(p.pid,getattr(signal,'SIG'+sig))
-                        out,err=p.communicate(timeout=4);returns.append(p.returncode)
-                        outputs.append((out,err))
-                        if enabled:
-                            args=capture.read_text();self.assertIn('failed',args);self.assertIn('interrupted',args);self.assertNotIn('\nsuccess\n',args)
-                    self.assertEqual(returns[0],returns[1],(sig,completed,group,returns))
-                    for out,err in outputs:
-                        self.assertEqual(out,b'')
-                        # Bash may print its ordinary foreground-child signal
-                        # diagnostic when a handler observes a group signal.
-                        self.assertIn(err,(b'',b'Terminated\n',b'\n'))
+                        context+=f'kill -{sig} "$BASHPID"\n' if delivery=='between' else 'sleep 1.2 >/dev/null 2>&1\n'
+                        context+=f'printf continued > {str(continued)!r}\n'
+                        context+='cleanup_installer true\n' if enabled else 'exit 0\n'
+                        p=subprocess.Popen(['bash','-c',(prefix+block if enabled else original)+context],env=env,start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                        until=time.monotonic()+2
+                        while not ready.exists() and time.monotonic()<until:time.sleep(.005)
+                        self.assertTrue(ready.exists());start=time.monotonic()
+                        if delivery!='between':
+                            if delivery=='pid-foreground':os.kill(p.pid,getattr(signal,'SIG'+sig))
+                            else:os.killpg(p.pid,getattr(signal,'SIG'+sig))
+                        out,err=p.communicate(timeout=4);elapsed=time.monotonic()-start
+                        results.append((p.returncode,continued.exists(),elapsed))
+                        self.assertEqual(out,b'');self.assertIn(err,(b'',b'Terminated\n',b'\n'))
+                        if enabled and capture.exists():
+                            args=capture.read_text()
+                            if p.returncode!=0:self.assertNotIn('\nsuccess\n',args)
+                            elif completed:self.assertIn('\nsuccess\n',args)
+                    self.assertEqual(results[0][:2],results[1][:2],(sig,completed,delivery,results))
+                    self.assertLess(abs(results[0][2]-results[1][2]),.4,(sig,completed,delivery,results))
+    def test_report_state_is_initialized_not_inherited(self):
+        text=(ROOT/'install.sh').read_text();initial=text.split('# Human presentation only.',1)[0]
+        result=subprocess.check_output(['bash','-c',initial+'printf "%s|%s|%s" "$INSTALLER_REPORT_OPERATION" "$INSTALLER_REPORT_INSTALLED" "$INSTALLER_REPORT_ORIGIN"'],env={**os.environ,'INSTALLER_REPORT_OPERATION':'private-operation','INSTALLER_REPORT_INSTALLED':'private-value','INSTALLER_REPORT_ORIGIN':'existing'},text=True)
+        self.assertEqual(result,'upgrade||unknown')
     def test_shell_skips_ci_forks_custom_and_registration(self):
         context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nINSTALLER_REPORT_ORIGIN=existing\nREINSTALL=false\n'
         for extra in ('CI=true','GITHUB_ACTIONS=true','FLUXO_BASE_RELEASE_ACCEPTANCE=1','FLUXO_REPO=private/fork','LOCAL_BINARY=/local','FLUXO_BINARY_URL=https://private.invalid','MAINTENANCE_REGISTRATION_REQUEST=private','SKIP_RELEASE_ATTESTATION=true','INSTALLER_REPORT_ACTIVE=false','INSTALLER_REPORT_PID=0'):
