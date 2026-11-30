@@ -261,7 +261,10 @@ installer_report_open() {
     [ ! -L /tmp ] && [ "$(stat -c '%u:%a' /tmp)" = 0:1777 ] || return 0
     if temporary="$(umask 077; mktemp /tmp/fluxo-install-report.XXXXXXXX)"; then
         if { exec {INSTALLER_REPORT_FD}<> "$temporary"; } 2>/dev/null; then
-            rm -f -- "$temporary" || true
+            if ! rm -f -- "$temporary"; then
+                exec {INSTALLER_REPORT_FD}>&- || true
+                INSTALLER_REPORT_FD=""
+            fi
         else
             rm -f -- "$temporary" || true
             INSTALLER_REPORT_FD=""
@@ -275,9 +278,13 @@ installer_report_store() {
     [ -n "${INSTALLER_REPORT_FD:-}" ] || return 0
     # Sanitize before even local storage, as well as before reporter argv.
     installer_report_sanitize
-    { printf '%s|%s|%s|%s|%s\n' "$INSTALLER_REPORT_STAGE" "$INSTALLER_REPORT_STEP" \
+    # A caller's file-size limit must not signal the installer or skip cleanup.
+    # Ignore SIGXFSZ only in this reporting subprocess; writes remain optional.
+    ( trap '' XFSZ
+      printf '%s|%s|%s|%s|%s\n' "$INSTALLER_REPORT_STAGE" "$INSTALLER_REPORT_STEP" \
         "$INSTALLER_REPORT_CAUSE" "$INSTALLER_REPORT_TOOL_EXIT" "$INSTALLER_REPORT_HTTP_STATUS" \
-        > "/proc/self/fd/$INSTALLER_REPORT_FD"; } 2>/dev/null || true
+        > "/proc/self/fd/$INSTALLER_REPORT_FD"
+    ) 2>/dev/null || true
     return 0
 }
 
@@ -2106,6 +2113,7 @@ if running==installed:raise SystemExit(1)
 PY_STAGED_PANEL
         then
             echo "A staged Fluxo upgrade has not finished; continuing the installer."
+            INSTALLER_REPORT_OPERATION=upgrade
             return
         fi
         installer_report_failure service_unhealthy

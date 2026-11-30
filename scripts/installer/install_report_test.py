@@ -326,6 +326,69 @@ test -z "$INSTALLER_REPORT_FD"
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(result.stdout,'preflight|unknown|unknown||\n')
 
+    def test_context_write_under_file_size_limit_preserves_exit_and_cleanup(self):
+        for record_context in (False,True):
+            script=HELPERS+'''set -euo pipefail
+ulimit -c 0
+ulimit -f 0
+trap 'printf "cleanup\\n"' EXIT
+installer_report_open
+'''+('installer_report_context service service_health\n' if record_context else '')+'''printf 'continued\\n'
+exit 47
+'''
+            result=subprocess.run(['bash','-c',script],capture_output=True,text=True,timeout=2)
+            self.assertEqual(result.returncode,47,result.stderr)
+            self.assertEqual(result.stdout,'continued\ncleanup\n')
+            self.assertEqual(result.stderr,'')
+
+    def test_failed_context_unlink_disables_channel_before_any_write(self):
+        temporary=self.path/'unlinked-failure'
+        script=HELPERS+'''set -euo pipefail
+mktemp() { : > "$CONTEXT_FIXTURE"; printf '%s\\n' "$CONTEXT_FIXTURE"; }
+rm() { return 13; }
+installer_report_open
+test -z "${INSTALLER_REPORT_FD:-}"
+installer_report_context service service_health
+installer_report_failure command_failed 47
+installer_report_freeze
+'''
+        result=subprocess.run(['bash','-c',script],env={**os.environ,'CONTEXT_FIXTURE':str(temporary)},capture_output=True,text=True,timeout=2)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout,'');self.assertEqual(result.stderr,'')
+        self.assertEqual(temporary.read_bytes(),b'')
+
+    def test_staged_upgrade_continuation_reports_upgrade_instead_of_verify(self):
+        source=(ROOT/'install.sh').read_text()
+        function='skip_current_fluxo_release() {'+source.split('skip_current_fluxo_release() {',1)[1].split('\n}\n',1)[0]+'\n}\n'
+        script=HELPERS+'''set -euo pipefail
+MIGRATE_PHP_REPOSITORY=false
+REINSTALL=false
+LOCAL_BINARY=""
+FLUXO_REPO=FabioTECH1/fluxo
+SKIP_RELEASE_ATTESTATION=false
+REQUESTED_FLUXO_VERSION=latest
+FLUXO_VERSION=v0.4.61
+sudo() {
+ case "$*" in
+  -v|'test -e /var/lib/fluxo/execution-readers.json'|'systemctl is-active --quiet fluxo') return 0 ;;
+  '/usr/local/bin/fluxo --version') printf 'fluxo version 0.4.61\\n' ;;
+  '/usr/local/bin/fluxo --installer-execution-support') printf '1\\n' ;;
+  'python3 - '*) cat >/dev/null ;;
+  *) printf 'Unexpected fixture invocation\\n' >&2; return 99 ;;
+ esac
+}
+validate_existing_fluxo_installation() { EXISTING_INSTALL=true; }
+detect_existing_dashboard_runtime() { :; }
+wait_for_fluxo_dashboard() { return 1; }
+'''+function+'''skip_current_fluxo_release
+printf 'operation=%s\\n' "$INSTALLER_REPORT_OPERATION"
+'''
+        result=subprocess.run(['bash','-c',script],capture_output=True,text=True,timeout=2)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('staged Fluxo upgrade',result.stdout)
+        self.assertTrue(result.stdout.endswith('operation=upgrade\n'))
+        self.assertEqual(result.stderr,'')
+
     def test_nested_invocation_status_survives_without_output_or_cleanup_context(self):
         context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nINSTALLER_REPORT_ORIGIN=existing\nREINSTALL=false\n'
         context+='''installer_report_open
