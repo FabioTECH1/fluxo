@@ -288,11 +288,9 @@ installer_report_result() {
     installed="$(installer_report_version "${INSTALLER_REPORT_INSTALLED:-}")"
     if [ "$origin" = fresh ]; then previous=""; fi
     if [ "$outcome" = failed ]; then installed=""; fi
-    # These leaf commands run directly; EXIT retains their observed status.
-    case "$step" in
-        node_toolchain|python_toolchain)
-            if [ "$outcome" = failed ] && [ "$original_status" -ne 0 ]; then tool_exit="$original_status"; fi ;;
-    esac
+    # Only leaf tools that directly recorded their result may supply tool_exit.
+    # The shell's EXIT status can also come from surrounding output or a signal.
+    if [ "$error" = interrupted ]; then tool_exit=""; http_status=""; fi
     # No unvalidated context may appear in Python/sudo process arguments.
     case "$step" in
         unknown|release_download|release_checksum|release_provenance|compatibility|host_preflight|php_repository|apt_indexes|package_install|composer_install|wp_cli_install|node_admission|node_snapshot|node_toolchain|python_admission|python_toolchain|binary_install|service_configuration|service_start|service_health|panel_health|scheduler_setup|cleanup) ;;
@@ -558,23 +556,23 @@ curl_fetch() {
     local destination="$1"
     local url="$2"
     local max_time="${3:-300}"
-    local status http_code display_url
-    # Keep credentials and signed query parameters out of installer logs.
-    display_url="$(python3 - "$url" <<'PY_URL'
-import sys
-from urllib.parse import urlsplit
-try:
-    parsed = urlsplit(sys.argv[1])
-    print(f"{parsed.scheme}://{parsed.hostname or 'unknown-host'}{parsed.path}")
-except ValueError:
-    print("configured download URL")
-PY_URL
-)"
-    echo "Downloading $display_url ..." >&2
-    if http_code="$(curl --fail --silent --show-error --location \
+    local status http_code config_url
+    # The configured URL may contain credentials in any component. Never pass it
+    # to another process in argv or echo it (including curl's error text).
+    config_url="${url//\\/\\\\}"
+    config_url="${config_url//\"/\\\"}"
+    config_url="${config_url//$'\r'/\\r}"
+    config_url="${config_url//$'\n'/\\n}"
+    config_url="${config_url//$'\t'/\\t}"
+    config_url="${config_url//$'\v'/\\v}"
+    echo "Downloading installation file..." >&2
+    # --disable must be first: a local curlrc must not enable URL tracing.
+    # Keep TLS verification, redirects, retries, proxy/CA environment and limits.
+    if http_code="$(curl --disable --fail --silent --location \
         --retry 3 --retry-all-errors --retry-delay 2 \
         --connect-timeout 10 --max-time "$max_time" \
-        --write-out '%{http_code}' -o "$destination" "$url")"; then
+        --write-out '%{http_code}' -o "$destination" --config - \
+        <<< "url = \"$config_url\"" 2>/dev/null)"; then
         return 0
     else
         status=$?
@@ -589,7 +587,7 @@ PY_URL
         22) INSTALLER_REPORT_CAUSE=http_error ;;
         *) INSTALLER_REPORT_CAUSE=download_failed ;;
     esac
-    fluxo_message error "ERROR: Download failed after retries: $display_url (curl exit $status, HTTP $http_code)." >&2
+    fluxo_message error "ERROR: Installation file download failed after retries (curl exit $status, HTTP $http_code)." >&2
     echo "Check connectivity from this server and retry. The downloaded file will not be installed without verification." >&2
     return "$status"
 }
@@ -4913,6 +4911,8 @@ elif [ -n "$panel_domain" ]; then
     echo "Panel-domain setting preserved; direct dashboard health remains the upgrade recovery check."
 fi
 
+# This check is separate from the panel health check above.
+INSTALLER_REPORT_STEP=unknown INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
 if [ "$INSTALL_NODE" = true ] && ! restart_and_verify_managed_node_daemons; then
     fluxo_message error "ERROR: A previously active Fluxo-managed Node.js application failed after the toolchain upgrade."
     echo "The previous Fluxo release and Node.js toolchain will be restored automatically."

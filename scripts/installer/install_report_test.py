@@ -277,4 +277,55 @@ fluxo_message() { :; }
                 results.append((result.returncode,result.stdout,result.stderr))
             self.assertEqual(results[0],results[1])
 
+    def test_shell_never_infers_tool_status_from_installer_failure(self):
+        context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nINSTALLER_REPORT_ORIGIN=existing\nREINSTALL=false\n'
+        for step in ('node_toolchain','python_toolchain'):
+            for status in (42,130,143):
+                value=self.shell(context+'INSTALLER_REPORT_STEP='+step+'\n',status).splitlines()
+                self.assertEqual(value[-4:],[step,'unknown','',''])
+                self.assertEqual(value[-5],str(status))
+        # A directly observed curl failure still has its own command status.
+        value=self.shell(context+'INSTALLER_REPORT_STEP=release_download\nINSTALLER_REPORT_TOOL_EXIT=22\nINSTALLER_REPORT_HTTP_STATUS=503\n',22)
+        self.assertTrue(value.endswith('release_download\nunknown\n22\n503\n'))
+        value=self.shell(context+'INSTALLER_REPORT_STEP=node_toolchain\nINSTALLER_REPORT_TOOL_EXIT=22\nINSTALLER_REPORT_HTTP_STATUS=503\n',143)
+        self.assertTrue(value.endswith('node_toolchain\nunknown\n\n\n'))
+
+    def test_managed_node_verification_does_not_reuse_panel_context(self):
+        text=(ROOT/'install.sh').read_text()
+        a=text.index('# This check is separate from the panel health check above.')
+        body=text[a:text.index('# The candidate is now healthy.',a)]
+        result=subprocess.run(['bash','-c','INSTALLER_REPORT_STEP=panel_health\nINSTALL_NODE=true\nrestart_and_verify_managed_node_daemons(){ return 1; }\nfluxo_message(){ :; }\ntrap \'printf "%s" "$INSTALLER_REPORT_STEP"\' EXIT\n'+body],capture_output=True,text=True)
+        self.assertEqual(result.returncode,1);self.assertTrue(result.stdout.endswith('unknown'))
+
+    def test_download_url_is_not_in_child_argv_or_output_and_config_is_one_value(self):
+        text=(ROOT/'install.sh').read_text();body='curl_fetch() {'+text.split('curl_fetch() {',1)[1].split('\n}\n',1)[0]+'\n}\n'
+        fake=self.path/'bin';fake.mkdir();capture=self.path/'curl.json'
+        curl=fake/'curl';curl.write_text('#!'+sys.executable+'\nimport sys,os,json\nopen(os.environ["CAPTURE"],"w").write(json.dumps([sys.argv[1:],sys.stdin.read()]))\nsys.stderr.write("PRIVATE_URL_SHOULD_NOT_APPEAR")\nprint("503",end="")\nsys.exit(22)\n');curl.chmod(0o700)
+        payload='https://user:PRIVATE_PASSWORD@provider.invalid/PRIVATE_PATH?signature=PRIVATE_QUERY"\\\nurl = "https://other.invalid/PRIVATE_INJECTION"\r\t\v'
+        env={**os.environ,'PATH':str(fake)+':'+os.environ['PATH'],'CAPTURE':str(capture),'URL_INPUT':payload,'DEST':str(self.path/'artifact')}
+        script=body+'fluxo_message(){ printf "%s\\n" "$*"; }\ncurl_fetch "$DEST" "$URL_INPUT"\n'
+        result=subprocess.run(['bash','-c',script],env=env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,22)
+        self.assertNotIn('PRIVATE',result.stdout+result.stderr)
+        argv,config=json.loads(capture.read_text());self.assertFalse(any('PRIVATE' in a for a in argv));self.assertEqual(argv[0],'--disable')
+        self.assertEqual(config.count('\n'),1);self.assertTrue(config.startswith('url = "'));self.assertTrue(config.endswith('"\n'))
+        self.assertIn('\\nurl',config);self.assertIn('\\"',config);self.assertIn('\\\\',config)
+
+    def test_download_still_follows_redirects_and_returns_actual_artifact(self):
+        import http.server,threading
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self,*args):pass
+            def do_GET(self):
+                if self.path=='/start':self.send_response(302);self.send_header('Location','/asset?signature=PRIVATE_CONTROL');self.end_headers()
+                else:self.send_response(200);self.end_headers();self.wfile.write(b'verified-by-caller')
+        server=http.server.HTTPServer(('127.0.0.1',0),Handler);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        self.addCleanup(lambda:(server.shutdown(),server.server_close(),thread.join()))
+        text=(ROOT/'install.sh').read_text();body='curl_fetch() {'+text.split('curl_fetch() {',1)[1].split('\n}\n',1)[0]+'\n}\n'
+        destination=self.path/'artifact'
+        # A local curlrc must not re-enable tracing of a signed URL.
+        curl_home=self.path/'curl-home';curl_home.mkdir();trace=self.path/'private-trace'
+        (curl_home/'.curlrc').write_text('verbose\ntrace-ascii = '+str(trace)+'\n')
+        result=subprocess.run(['bash','-c',body+'curl_fetch "$1" "$2" 5','fixture',str(destination),f'http://127.0.0.1:{server.server_port}/start'],env={**os.environ,'CURL_HOME':str(curl_home)},capture_output=True,text=True,timeout=8)
+        self.assertEqual(result.returncode,0,result.stderr);self.assertEqual(destination.read_bytes(),b'verified-by-caller');self.assertNotIn('PRIVATE',result.stdout+result.stderr);self.assertFalse(trace.exists())
+
 if __name__=='__main__':unittest.main()

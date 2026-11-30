@@ -48,11 +48,9 @@ installer_report_result() {
     installed="$(installer_report_version "${INSTALLER_REPORT_INSTALLED:-}")"
     if [ "$origin" = fresh ]; then previous=""; fi
     if [ "$outcome" = failed ]; then installed=""; fi
-    # These leaf commands run directly; EXIT retains their observed status.
-    case "$step" in
-        node_toolchain|python_toolchain)
-            if [ "$outcome" = failed ] && [ "$original_status" -ne 0 ]; then tool_exit="$original_status"; fi ;;
-    esac
+    # Only leaf tools that directly recorded their result may supply tool_exit.
+    # The shell's EXIT status can also come from surrounding output or a signal.
+    if [ "$error" = interrupted ]; then tool_exit=""; http_status=""; fi
     # No unvalidated context may appear in Python/sudo process arguments.
     case "$step" in
         unknown|release_download|release_checksum|release_provenance|compatibility|host_preflight|php_repository|apt_indexes|package_install|composer_install|wp_cli_install|node_admission|node_snapshot|node_toolchain|python_admission|python_toolchain|binary_install|service_configuration|service_start|service_health|panel_health|scheduler_setup|cleanup) ;;
