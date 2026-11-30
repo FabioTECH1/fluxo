@@ -172,6 +172,17 @@ r.detach([],hang)
         self.assertIn('fresh\nfresh\nfailed\n\n',value);self.assertNotIn('0.4.61',value)
         value=self.shell(context+'BASE_INSTALL_MODE=base\nINSTALLER_REPORT_OPERATION=verify\n',1)
         self.assertIn('existing\nverify\nfailed',value)
+    def test_current_version_is_unchanged_unless_required_setup_fails(self):
+        context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nREINSTALL=false\nBASE_INSTALL_MODE=base\nINSTALLER_REPORT_ORIGIN=existing\nINSTALLER_REPORT_OPERATION=verify\nINSTALLER_REPORT_PREVIOUS=v0.4.61\nFLUXO_VERSION=v0.4.61\n'
+        value=self.shell(context+'INSTALLER_REPORT_OUTCOME=unchanged\nINSTALLER_REPORT_INSTALLED=v0.4.61\nINSTALLER_REPORT_STAGE=complete\n',0)
+        unchanged=m.report(value.splitlines()[2:],self.identity())
+        self.assertEqual((unchanged['operation'],unchanged['outcome'],unchanged['exit_code']),('verify','unchanged',0))
+        self.assertIsNone(unchanged['diagnostic'])
+        value=self.shell(context+'INSTALLER_REPORT_STAGE=execution\nINSTALLER_REPORT_STEP=scheduler_setup\nINSTALLER_REPORT_CAUSE=command_failed\nINSTALLER_REPORT_TOOL_EXIT=1\n',1)
+        failed=m.report(value.splitlines()[2:],self.identity())
+        self.assertEqual((failed['operation'],failed['outcome'],failed['stage'],failed['exit_code']),('verify','failed','execution',1))
+        self.assertIsNone(failed['installed_version'])
+        self.assertEqual(failed['diagnostic'],{'step':'scheduler_setup','cause':'command_failed','tool_exit_code':1,'http_status':None})
     def test_signal_reporting_preserves_original_process_and_cleanup_status(self):
         current=(ROOT/'install.sh').read_text()
         baseline=subprocess.check_output(['git','show','5b242621bdc60370b2a449f900f854387fe3e19e:install.sh'],cwd=ROOT,text=True)
