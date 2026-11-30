@@ -23,6 +23,7 @@ func TestInstallerExecutionRecoveryBeforeProvisioning(t *testing.T) {
 	if !initOK || !strings.Contains(initialization, "trap cleanup_installer EXIT") {
 		t.Fatal("missing installer initialization and cleanup")
 	}
+	initialization += installerPresentationFixture(t)
 	_, tail, ok := strings.Cut(script, "resume_installer_execution_setup() {\n")
 	functions, _, end := strings.Cut(tail, "# Base eligibility is checked before runtime recovery, package/repository work,")
 	if !ok || !end || !strings.Contains(script, "\npreflight_base_installation\n") {

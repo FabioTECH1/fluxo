@@ -26,11 +26,14 @@ DIAGNOSTIC_STEPS = frozenset(('unknown', 'release_download', 'release_checksum',
     'apt_indexes', 'package_install', 'composer_install', 'wp_cli_install',
     'node_admission', 'node_snapshot', 'node_toolchain', 'python_admission',
     'python_toolchain', 'binary_install', 'service_configuration', 'service_start',
-    'service_health', 'panel_health', 'scheduler_setup', 'cleanup'))
+    'service_health', 'panel_health', 'scheduler_setup', 'cleanup',
+    'package_guard', 'firewall_setup', 'database_install', 'redis_install',
+    'host_configuration', 'upgrade_snapshot', 'managed_daemons',
+    'installation_state', 'finalize'))
 DIAGNOSTIC_CAUSES = frozenset(('unknown', 'download_failed', 'dns_failed',
     'connection_failed', 'timeout', 'tls_failed', 'http_error', 'checksum_mismatch',
     'provenance_failed', 'compatibility_required', 'repository_setup_failed',
-    'service_unhealthy', 'cleanup_failed'))
+    'service_unhealthy', 'cleanup_failed', 'command_failed'))
 VERSION = re.compile(r'(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})(?:-(?:base-|bridge-)?test\.[1-9][0-9]{0,3})?\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z')
 

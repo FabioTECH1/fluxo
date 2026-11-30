@@ -6,7 +6,30 @@ root=Path(__file__).resolve().parents[2]
 source=(root/'scripts/installer/install_report.py').read_text()
 start='# BEGIN INSTALLER RESULT REPORTING\n'
 end='# END INSTALLER RESULT REPORTING\n'
-wrapper='''installer_report_version() {
+wrapper='''installer_report_sanitize() {
+    INSTALLER_REPORT_STAGE="${INSTALLER_REPORT_STAGE:-preflight}"
+    INSTALLER_REPORT_STEP="${INSTALLER_REPORT_STEP:-unknown}"
+    INSTALLER_REPORT_CAUSE="${INSTALLER_REPORT_CAUSE:-unknown}"
+    INSTALLER_REPORT_TOOL_EXIT="${INSTALLER_REPORT_TOOL_EXIT:-}"
+    INSTALLER_REPORT_HTTP_STATUS="${INSTALLER_REPORT_HTTP_STATUS:-}"
+    case "$INSTALLER_REPORT_STAGE" in
+        preflight|release|compatibility|repositories|packages|security|binary|runtime|service|execution|finalize|complete|cleanup) ;;
+        *) INSTALLER_REPORT_STAGE=preflight ;;
+    esac
+    # No unvalidated context may appear in Python/sudo process arguments.
+    case "$INSTALLER_REPORT_STEP" in
+        unknown|package_guard|firewall_setup|database_install|redis_install|host_configuration|upgrade_snapshot|managed_daemons|installation_state|finalize|release_download|release_checksum|release_provenance|compatibility|host_preflight|php_repository|apt_indexes|package_install|composer_install|wp_cli_install|node_admission|node_snapshot|node_toolchain|python_admission|python_toolchain|binary_install|service_configuration|service_start|service_health|panel_health|scheduler_setup|cleanup) ;;
+        *) INSTALLER_REPORT_STEP=unknown ;;
+    esac
+    case "$INSTALLER_REPORT_CAUSE" in
+        unknown|command_failed|download_failed|dns_failed|connection_failed|timeout|tls_failed|http_error|checksum_mismatch|provenance_failed|compatibility_required|repository_setup_failed|service_unhealthy|cleanup_failed) ;;
+        *) INSTALLER_REPORT_CAUSE=unknown ;;
+    esac
+    case "$INSTALLER_REPORT_TOOL_EXIT" in [1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;; *) INSTALLER_REPORT_TOOL_EXIT="" ;; esac
+    case "$INSTALLER_REPORT_HTTP_STATUS" in 4[0-9][0-9]|5[0-9][0-9]) ;; *) INSTALLER_REPORT_HTTP_STATUS="" ;; esac
+}
+
+installer_report_version() {
     local value="${1#v}"
     if [[ "$value" =~ ^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})(-(base-|bridge-)?test\\.[1-9][0-9]{0,3})?$ ]]; then
         printf '%s' "$value"
@@ -23,6 +46,7 @@ installer_report_result() {
     [ -z "${CI:-}${GITHUB_ACTIONS:-}${FLUXO_BASE_RELEASE_ACCEPTANCE:-}${FLUXO_PHP_UPDATE_VM_TEST:-}${FLUXO_NODE_UPDATE_VM_TEST:-}" ] || return 0
     command -v python3 >/dev/null 2>&1 || return 0
     [ -x /usr/bin/timeout ] || return 0
+    installer_report_sanitize
     local status="$1" original_status="$2" outcome="${INSTALLER_REPORT_OUTCOME:-}" operation error="" stage="${INSTALLER_REPORT_STAGE:-preflight}"
     local origin="${INSTALLER_REPORT_ORIGIN:-unknown}" previous target installed
     local step="${INSTALLER_REPORT_STEP:-unknown}" cause="${INSTALLER_REPORT_CAUSE:-unknown}" tool_exit="${INSTALLER_REPORT_TOOL_EXIT:-}" http_status="${INSTALLER_REPORT_HTTP_STATUS:-}"
@@ -48,20 +72,9 @@ installer_report_result() {
     installed="$(installer_report_version "${INSTALLER_REPORT_INSTALLED:-}")"
     if [ "$origin" = fresh ]; then previous=""; fi
     if [ "$outcome" = failed ]; then installed=""; fi
-    # Only leaf tools that directly recorded their result may supply tool_exit.
+    # Only directly observed command invocations may supply tool_exit.
     # The shell's EXIT status can also come from surrounding output or a signal.
     if [ "$error" = interrupted ]; then tool_exit=""; http_status=""; fi
-    # No unvalidated context may appear in Python/sudo process arguments.
-    case "$step" in
-        unknown|release_download|release_checksum|release_provenance|compatibility|host_preflight|php_repository|apt_indexes|package_install|composer_install|wp_cli_install|node_admission|node_snapshot|node_toolchain|python_admission|python_toolchain|binary_install|service_configuration|service_start|service_health|panel_health|scheduler_setup|cleanup) ;;
-        *) step=unknown ;;
-    esac
-    case "$cause" in
-        unknown|download_failed|dns_failed|connection_failed|timeout|tls_failed|http_error|checksum_mismatch|provenance_failed|compatibility_required|repository_setup_failed|service_unhealthy|cleanup_failed) ;;
-        *) cause=unknown ;;
-    esac
-    case "$tool_exit" in [1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;; *) tool_exit="" ;; esac
-    case "$http_status" in 4[0-9][0-9]|5[0-9][0-9]) ;; *) http_status="" ;; esac
     if [ "$error" = cleanup_failed ]; then
         step=cleanup; cause=cleanup_failed; tool_exit=""; http_status=""
     elif [ "$error" = preparation_required ]; then
@@ -75,7 +88,8 @@ installer_report_result() {
         "$previous" "$target" "$installed" \\
         "$stage" "$error" "$status" "$step" "$cause" "$tool_exit" "$http_status" <<'PY_INSTALLER_REPORT' >/dev/null 2>&1 || true
 '''
-block=start+wrapper+source+"PY_INSTALLER_REPORT\n}\n"+end
+context=(root/'scripts/installer/report_context.sh').read_text()
+block=start+context+'\n'+wrapper+source+"PY_INSTALLER_REPORT\n}\n"+end
 p=root/'install.sh'
 text=p.read_text()
 if start in text:

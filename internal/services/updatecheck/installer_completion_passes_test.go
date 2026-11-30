@@ -23,7 +23,7 @@ func TestInstallerUsesOneOrdinaryPassAndClosesRecoveryBeforeRenewal(t *testing.T
 			t.Run(mode+"/"+failure, func(t *testing.T) {
 				root := t.TempDir()
 				trace := filepath.Join(root, "trace")
-				fixture := `set -euo pipefail
+				fixture := installerPresentationFixture(t) + `set -euo pipefail
 DASHBOARD_USE_HTTP=false
 INSTALLED_FLUXO_VERSION=0.4.46-bridge.15
 installs=0

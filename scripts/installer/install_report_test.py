@@ -20,6 +20,7 @@ from unittest import mock
 ROOT=Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('install_report',ROOT/'scripts/installer/install_report.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+HELPERS=(ROOT/'install.sh').read_text().split('# BEGIN INSTALLER RESULT REPORTING\n',1)[1].split('installer_report_result() {',1)[0]
 BASE=['existing','upgrade','failed','v0.4.61','v0.4.62','','repositories','installer_failed','1']
 
 class Reports(unittest.TestCase):
@@ -149,12 +150,12 @@ r.detach([],hang)
             if not alive:break
             time.sleep(.05)
         self.assertFalse(alive,'one-shot reporting child outlived its deadline')
-    def shell(self,context,status=0):
+    def shell(self,context,status=0,original_status=None):
         text=(ROOT/'install.sh').read_text();block=text.split('# BEGIN INSTALLER RESULT REPORTING\n',1)[1].split('# END INSTALLER RESULT REPORTING',1)[0]
         capture=self.path/'captured';fake=self.path/'bin';fake.mkdir(exist_ok=True)
         p=fake/'python3';p.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURE"\ncat >/dev/null\nexit 99\n');p.chmod(0o700)
         sudo=fake/'sudo';sudo.write_text('#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n');sudo.chmod(0o700)
-        script=block+'\n'+context+f'\ninstaller_report_result {status} {status} || true\nexit {status}\n'
+        script=block+'\n'+context+f'\ninstaller_report_result {status} {status if original_status is None else original_status} || true\nexit {status}\n'
         env={k:v for k,v in os.environ.items() if k not in ('CI','GITHUB_ACTIONS','FLUXO_BASE_RELEASE_ACCEPTANCE')};env.update(PATH=str(fake)+':'+env['PATH'],CAPTURE=str(capture))
         r=subprocess.run(['bash','-c',script],env=env,capture_output=True,timeout=2)
         self.assertEqual(r.returncode,status);self.assertEqual(r.stdout,b'');self.assertEqual(r.stderr,b'')
@@ -173,7 +174,7 @@ r.detach([],hang)
         self.assertIn('existing\nverify\nfailed',value)
     def test_signal_reporting_preserves_original_process_and_cleanup_status(self):
         current=(ROOT/'install.sh').read_text()
-        baseline=subprocess.check_output(['git','show','b8bc04eb684ae983661a28ec8b634c1d47c09cc0:install.sh'],cwd=ROOT,text=True)
+        baseline=subprocess.check_output(['git','show','5b242621bdc60370b2a449f900f854387fe3e19e:install.sh'],cwd=ROOT,text=True)
         marker='trap cleanup_installer EXIT'
         original=baseline.split(marker,1)[0]+marker+'\n'
         prefix=current.split(marker,1)[0]+marker+'\n'
@@ -193,10 +194,12 @@ r.detach([],hang)
                         env['CAPTURE']=str(capture)
                         context='\nINSTALLER_REPORT_ACTIVE=true\nINSTALLER_REPORT_ORIGIN=existing\nFLUXO_REPO=FabioTECH1/fluxo\n'
                         if completed:context+='INSTALLER_REPORT_OUTCOME=success\nINSTALLER_REPORT_INSTALLED=v0.4.61\nINSTALLER_REPORT_STAGE=complete\n'
+                        if enabled:
+                            context+='installer_report_open\ninstaller_report_context '+('complete finalize' if completed else 'service service_start')+'\n'
                         if delivery=='between':context+=f'printf ready > {str(ready)!r}\nkill -{sig} "$BASHPID"\n'
                         else:
                             child=f'printf ready > {shlex.quote(str(ready))}; exec sleep 1.2'
-                            context+='bash -c '+shlex.quote(child)+' >/dev/null 2>&1\n'
+                            context+=('installer_report_run ' if enabled else '')+'bash -c '+shlex.quote(child)+' >/dev/null 2>&1\n'
                         context+=f'printf continued > {str(continued)!r}\n'
                         context+='cleanup_installer true\n' if enabled else 'exit 0\n'
                         p=subprocess.Popen(['bash','-c',(prefix+block if enabled else original)+context],env=env,start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
@@ -253,8 +256,8 @@ r.detach([],hang)
         self.assertTrue(value.endswith('unknown\nunknown\n\n\n'))
     def test_node_and_python_failure_context_does_not_change_commands_or_status(self):
         text=(ROOT/'install.sh').read_text()
-        baseline=subprocess.check_output(['git','show','674ce20249ba90f3ad059bb58dc294525ed9ac6b:install.sh'],cwd=ROOT,text=True)
-        prefix='set -e\n'
+        baseline=subprocess.check_output(['git','show','5b242621bdc60370b2a449f900f854387fe3e19e:install.sh'],cwd=ROOT,text=True)
+        prefix=HELPERS+'set -e\n'
         for runtime in ('node','python'):
             results=[]
             for label,source in [('old',baseline),('new',text)]:
@@ -294,11 +297,167 @@ fluxo_message() { :; }
         text=(ROOT/'install.sh').read_text()
         a=text.index('# This check is separate from the panel health check above.')
         body=text[a:text.index('# The candidate is now healthy.',a)]
-        result=subprocess.run(['bash','-c','INSTALLER_REPORT_STEP=panel_health\nINSTALL_NODE=true\nrestart_and_verify_managed_node_daemons(){ return 1; }\nfluxo_message(){ :; }\ntrap \'printf "%s" "$INSTALLER_REPORT_STEP"\' EXIT\n'+body],capture_output=True,text=True)
-        self.assertEqual(result.returncode,1);self.assertTrue(result.stdout.endswith('unknown'))
+        result=subprocess.run(['bash','-c',HELPERS+'INSTALLER_REPORT_STEP=panel_health\nINSTALL_NODE=true\nrestart_and_verify_managed_node_daemons(){ return 1; }\nfluxo_message(){ :; }\ntrap \'printf "%s" "$INSTALLER_REPORT_STEP"\' EXIT\n'+body],capture_output=True,text=True)
+        self.assertEqual(result.returncode,1);self.assertTrue(result.stdout.endswith('managed_daemons'))
+
+    def test_context_channel_is_private_unlinked_and_filters_before_storage(self):
+        script=HELPERS+'''set -euo pipefail
+installer_report_open
+test -n "$INSTALLER_REPORT_FD"
+test "$(stat -Lc '%a:%h' /proc/self/fd/$INSTALLER_REPORT_FD)" = 600:0
+installer_report_context 'PRIVATE_DOMAIN' 'PRIVATE_ACCOUNT'
+installer_report_failure 'PRIVATE_TOKEN' 'PRIVATE_PASSWORD' 'PRIVATE_IP'
+cat /proc/self/fd/$INSTALLER_REPORT_FD
+installer_report_freeze
+test -z "$INSTALLER_REPORT_FD"
+'''
+        result=subprocess.run(['bash','-c',script],capture_output=True,text=True,timeout=2)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout,'preflight|unknown|unknown||\n')
+
+    def test_nested_invocation_status_survives_without_output_or_cleanup_context(self):
+        context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nINSTALLER_REPORT_ORIGIN=existing\nREINSTALL=false\n'
+        context+='''installer_report_open
+installer_report_context packages composer_install
+captured="$(installer_report_run /bin/sh -c 'echo PRIVATE_TOKEN; echo PRIVATE_HOST >&2; exit 42' 2>/dev/null)"
+installer_report_freeze
+# Later rollback must not replace the original result.
+installer_report_context service service_start
+installer_report_failure command_failed 17
+'''
+        value=self.shell(context,1)
+        self.assertNotIn('PRIVATE',value)
+        self.assertTrue(value.endswith('composer_install\ncommand_failed\n42\n\n'))
+        self.assertIn('\npackages\ninstaller_failed\n1\n',value)
+
+    def test_unavailable_context_channel_is_optional_and_does_not_change_status(self):
+        script=HELPERS+'''set -euo pipefail
+mktemp() { return 12; }
+installer_report_open
+installer_report_context runtime python_toolchain
+installer_report_run /bin/sh -c 'exit 47'
+echo MUST_NOT_CONTINUE
+'''
+        result=subprocess.run(['bash','-c',script],capture_output=True,text=True,timeout=2)
+        self.assertEqual(result.returncode,47);self.assertEqual(result.stdout,'');self.assertEqual(result.stderr,'')
+
+    def test_new_context_clears_prior_status_and_cleanup_failure_overrides_it(self):
+        context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nINSTALLER_REPORT_ORIGIN=existing\nREINSTALL=false\n'
+        context+='''installer_report_open
+installer_report_context release release_download
+installer_report_failure http_error 22 503
+installer_report_context service service_configuration
+installer_report_freeze
+'''
+        value=self.shell(context,1)
+        self.assertTrue(value.endswith('service_configuration\nunknown\n\n\n'))
+        value=self.shell(context,1,original_status=0)
+        self.assertIn('\ncleanup\ncleanup_failed\n1\ncleanup\ncleanup_failed\n\n\n',value)
+        value=self.shell(context+'INSTALLER_REPORT_ERROR=preparation_required\n',1)
+        self.assertTrue(value.endswith('compatibility\ncompatibility_required\n\n\n'))
+
+    def test_actual_tool_subshells_preserve_download_failure_and_temp_cleanup(self):
+        current=(ROOT/'install.sh').read_text()
+        baseline=subprocess.check_output(['git','show','5b242621bdc60370b2a449f900f854387fe3e19e:install.sh'],cwd=ROOT,text=True)
+        fake=self.path/'tool-bin';fake.mkdir()
+        curl=fake/'curl';curl.write_text('#!/bin/sh\necho PRIVATE_DOWNLOAD_HOST >&2\nprintf 503\nexit 22\n');curl.chmod(0o700)
+        for name in ('install_composer','install_wp_cli'):
+            results=[]
+            for label,source in [('old',baseline),('new',current)]:
+                temporary=self.path/(name+'-'+label);temporary.mkdir()
+                fn=name+'() ('+source.split(name+'() (',1)[1].split('\n)\n',1)[0]+'\n)\n'
+                curlfn='curl_fetch() {'+source.split('curl_fetch() {',1)[1].split('\n}\n',1)[0]+'\n}\n'
+                setup=HELPERS+'set -Eeuo pipefail\n'+curlfn+fn+'''fluxo_message() { printf '%s\\n' "$*"; }
+COMPOSER_VERSION=2.10.2
+WP_CLI_VERSION=2.12.0
+installer_report_open
+installer_report_context packages '''+('composer_install' if name=='install_composer' else 'wp_cli_install')+'\n'
+                diagnostic=self.path/(name+'-diagnostic')
+                if label=='new':
+                    setup+="trap 'status=$?; installer_report_freeze; printf \"%s|%s|%s|%s\" \"$INSTALLER_REPORT_STEP\" \"$INSTALLER_REPORT_CAUSE\" \"$INSTALLER_REPORT_TOOL_EXIT\" \"$INSTALLER_REPORT_HTTP_STATUS\" > "+shlex.quote(str(diagnostic))+"; exit \"$status\"' EXIT\n"
+                result=subprocess.run(['bash','-c',setup+name],env={**os.environ,'PATH':str(fake)+':'+os.environ['PATH'],'TMPDIR':str(temporary)},capture_output=True,text=True,timeout=2)
+                results.append((result.returncode,result.stdout,result.stderr))
+                self.assertEqual(result.returncode,22);self.assertEqual(list(temporary.iterdir()),[])
+            self.assertEqual(results[0],results[1])
+            self.assertEqual(diagnostic.read_text(),('composer_install' if name=='install_composer' else 'wp_cli_install')+'|http_error|22|503')
+            self.assertNotIn('PRIVATE',diagnostic.read_text())
+
+    def test_latest_release_resolution_keeps_direct_http_status_from_substitution(self):
+        source=(ROOT/'install.sh').read_text()
+        entry=source.split('# Resolve the release before making system changes',1)[1].split('\nskip_current_fluxo_release() {',1)[0]
+        entry='# Resolve the release before making system changes'+entry
+        for code,http,cause in [(22,503,'http_error'),(6,0,'dns_failed'),(28,0,'timeout')]:
+            setup=HELPERS+'''set -euo pipefail
+LOCAL_BINARY=""
+FLUXO_VERSION=latest
+installer_report_open
+curl() { printf '%s\\n%s' '''+str(http)+''' 'https://github.com/FabioTECH1/fluxo/releases/latest'; return '''+str(code)+'''; }
+fluxo_message() { :; }
+trap 'installer_report_freeze; printf "DIAGNOSTIC=%s|%s|%s|%s\\n" "$INSTALLER_REPORT_STEP" "$INSTALLER_REPORT_CAUSE" "$INSTALLER_REPORT_TOOL_EXIT" "$INSTALLER_REPORT_HTTP_STATUS"' EXIT
+'''
+            result=subprocess.run(['bash','-c',setup+entry],capture_output=True,text=True,timeout=2)
+            self.assertEqual(result.returncode,1)
+            self.assertIn(f'DIAGNOSTIC=release_download|{cause}|{code}|'+('503' if http else '')+'\n',result.stdout)
+
+    def test_binary_runtime_success_and_failure_match_parent_baseline(self):
+        current=(ROOT/'install.sh').read_text()
+        baseline=subprocess.check_output(['git','show','5b242621bdc60370b2a449f900f854387fe3e19e:install.sh'],cwd=ROOT,text=True)
+        for failure in ('none','copy','node','python','publish'):
+            results=[]
+            for label,source in [('old',baseline),('new',current)]:
+                body='install_fluxo_binary() {'+source.split('install_fluxo_binary() {',1)[1].split('\n}\n',1)[0]+'\n}\n'
+                trace=self.path/(failure+'-'+label+'-calls')
+                script=HELPERS+'''set -Eeuo pipefail
+INSTALL_NODE=true
+INSTALL_PYTHON=true
+NODE_EXPLICIT=true
+EXISTING_INSTALL=false
+SCHEDULER_LEASE_ID=""
+PREPARED_BINARY=/fixture/prepared
+INSTALLER_APT_ENV=()
+COMPOSER_VERSION=2.10.2
+WP_CLI_VERSION=2.12.0
+sudo() {
+    printf '<%s>' "$@" >> "$TRACE"
+    printf '\\n' >> "$TRACE"
+    case "$*" in
+        mktemp*) printf /fixture/candidate ;;
+        'install -m '*) [ "$FAIL_AT" != copy ] || return 37 ;;
+        *' node-toolchain install') [ "$FAIL_AT" != node ] || return 41 ;;
+        *' python-toolchain install') [ "$FAIL_AT" != python ] || return 43 ;;
+        'mv -f '*) [ "$FAIL_AT" != publish ] || return 47 ;;
+    esac
+    return 0
+}
+prepare_upgrade_snapshot() { :; }
+install_composer() { :; }
+install_wp_cli() { :; }
+verify_scheduler_installer_admission() { :; }
+prepare_node_toolchain_snapshot() { :; }
+fluxo_message() { :; }
+'''+body+'install_fluxo_binary\nprintf CONTINUED\n'
+                result=subprocess.run(['bash','-c',script],env={**os.environ,'TRACE':str(trace),'FAIL_AT':failure},capture_output=True,text=True,timeout=2)
+                results.append((result.returncode,result.stdout,result.stderr,trace.read_text()))
+            self.assertEqual(results[0],results[1],failure)
+            self.assertEqual(results[1][0],dict(none=0,copy=37,node=41,python=43,publish=47)[failure])
+            self.assertEqual('CONTINUED' in results[1][1],failure=='none')
+
+    def test_enum_contract_matches_shell_and_python_and_body_stays_bounded(self):
+        context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nINSTALLER_REPORT_ORIGIN=existing\nREINSTALL=false\n'
+        for step in m.DIAGNOSTIC_STEPS:
+            value=self.shell(context+'INSTALLER_REPORT_STEP='+step+'\n',1)
+            self.assertEqual(value.splitlines()[-4],step)
+        for cause in m.DIAGNOSTIC_CAUSES:
+            value=self.shell(context+'INSTALLER_REPORT_CAUSE='+cause+'\n',1)
+            self.assertEqual(value.splitlines()[-3],cause)
+        for step in m.DIAGNOSTIC_STEPS:
+            for cause in m.DIAGNOSTIC_CAUSES:
+                value=m.report(BASE+[step,cause,'255','599'],self.identity())
+                self.assertEqual(set(value['diagnostic']),{'step','cause','tool_exit_code','http_status'})
+                self.assertLessEqual(len(json.dumps(value).encode('ascii')),2048)
 
     def test_download_url_is_not_in_child_argv_or_output_and_config_is_one_value(self):
-        text=(ROOT/'install.sh').read_text();body='curl_fetch() {'+text.split('curl_fetch() {',1)[1].split('\n}\n',1)[0]+'\n}\n'
+        text=(ROOT/'install.sh').read_text();body=HELPERS+'curl_fetch() {'+text.split('curl_fetch() {',1)[1].split('\n}\n',1)[0]+'\n}\n'
         fake=self.path/'bin';fake.mkdir();capture=self.path/'curl.json'
         curl=fake/'curl';curl.write_text('#!'+sys.executable+'\nimport sys,os,json\nopen(os.environ["CAPTURE"],"w").write(json.dumps([sys.argv[1:],sys.stdin.read()]))\nsys.stderr.write("PRIVATE_URL_SHOULD_NOT_APPEAR")\nprint("503",end="")\nsys.exit(22)\n');curl.chmod(0o700)
         payload='https://user:PRIVATE_PASSWORD@provider.invalid/PRIVATE_PATH?signature=PRIVATE_QUERY"\\\nurl = "https://other.invalid/PRIVATE_INJECTION"\r\t\v'
@@ -320,7 +479,7 @@ fluxo_message() { :; }
                 else:self.send_response(200);self.end_headers();self.wfile.write(b'verified-by-caller')
         server=http.server.HTTPServer(('127.0.0.1',0),Handler);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         self.addCleanup(lambda:(server.shutdown(),server.server_close(),thread.join()))
-        text=(ROOT/'install.sh').read_text();body='curl_fetch() {'+text.split('curl_fetch() {',1)[1].split('\n}\n',1)[0]+'\n}\n'
+        text=(ROOT/'install.sh').read_text();body=HELPERS+'curl_fetch() {'+text.split('curl_fetch() {',1)[1].split('\n}\n',1)[0]+'\n}\n'
         destination=self.path/'artifact'
         # A local curlrc must not re-enable tracing of a signed URL.
         curl_home=self.path/'curl-home';curl_home.mkdir();trace=self.path/'private-trace'

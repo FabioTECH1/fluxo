@@ -17,5 +17,10 @@ func installerPresentationFixture(t *testing.T) string {
 	if !ok || !end {
 		t.Fatal("missing installer presentation helpers")
 	}
-	return functions
+	_, reportTail, reportOK := strings.Cut(string(raw), "# BEGIN INSTALLER RESULT REPORTING\n")
+	report, _, reportEnd := strings.Cut(reportTail, "installer_report_result() {")
+	if !reportOK || !reportEnd {
+		t.Fatal("missing installer reporting helpers")
+	}
+	return functions + report
 }

@@ -11,7 +11,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SOURCE = (ROOT / 'install.sh').read_text()
 PRESENTATION = SOURCE.split('# BEGIN TERMINAL PRESENTATION\n',1)[1].split('# END TERMINAL PRESENTATION',1)[0]
-WRAPPER = PRESENTATION + SOURCE[SOURCE.index('installer_apt() ('):SOURCE.index('prepare_installer_php_guard() {')]
+WRAPPER = PRESENTATION + SOURCE.split("# BEGIN INSTALLER RESULT REPORTING\n",1)[1].split("installer_report_result() {",1)[0] + SOURCE[SOURCE.index('installer_apt() ('):SOURCE.index('prepare_installer_php_guard() {')]
 FAKE_APT = '''#!{python}
 import json, os, sys
 from pathlib import Path
@@ -59,12 +59,17 @@ class InstallerAPTDownload(unittest.TestCase):
             env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
                        TEST_CALLS=str(root / 'calls.jsonl'), TEST_CASE=scenario, TMPDIR=directory)
             script = '''set -Eeuo pipefail
-trap 'printf "parent cleanup\\n" >> "$TMPDIR/parent-exit"' EXIT
+trap 'printf "parent cleanup\\n" >> "$TMPDIR/parent-exit"; installer_report_freeze; printf "%s|%s|%s|%s|%s" "$INSTALLER_REPORT_STAGE" "$INSTALLER_REPORT_STEP" "$INSTALLER_REPORT_CAUSE" "$INSTALLER_REPORT_TOOL_EXIT" "$INSTALLER_REPORT_HTTP_STATUS" > "$TMPDIR/diagnostic"' EXIT
 sudo() { [ "$1" = env ] || exit 99; shift; env "$@"; }
 INSTALLER_APT_ENV=("APT_CONFIG=$TMPDIR/protected-apt.conf")
-''' + WRAPPER + '\ninstaller_apt "$@"\n'
+''' + WRAPPER + '\ninstaller_report_open\ninstaller_report_context packages package_install\ninstaller_apt "$@"\n'
             result = subprocess.run(['bash', '-c', script, 'fixture', *command],
                                     env=env, capture_output=True, text=True, timeout=5)
+            diagnostic = (root / 'diagnostic').read_text()
+            step = 'apt_indexes' if scenario == 'refresh-failed' or command[-1] == 'update' else 'package_install'
+            cause, code = ('command_failed', '100') if expected == 100 else ('unknown', '')
+            self.assertEqual(diagnostic, '|'.join(['packages', step, cause, code, '']))
+            self.assertNotIn('mirror.example', diagnostic)
             calls = [json.loads(line) for line in (root / 'calls.jsonl').read_text().splitlines()]
             self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
             self.assertEqual((root / 'parent-exit').read_text(), 'parent cleanup\n')

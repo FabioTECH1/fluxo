@@ -23,7 +23,9 @@ import uuid
 def presentation(source):
     # The bridge stays plain; base fixtures also load its actual formatter.
     marker = '# BEGIN TERMINAL PRESENTATION\n'
-    return source.split(marker, 1)[1].split('# END TERMINAL PRESENTATION', 1)[0] if marker in source else ''
+    formatter = source.split(marker, 1)[1].split('# END TERMINAL PRESENTATION', 1)[0] if marker in source else ''
+    reporting = '# BEGIN INSTALLER RESULT REPORTING\n'
+    return formatter + (source.split(reporting,1)[1].split('installer_report_result() {',1)[0] if reporting in source else '')
 
 
 class InstallerCleanup(unittest.TestCase):

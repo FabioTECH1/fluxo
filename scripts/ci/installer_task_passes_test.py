@@ -61,6 +61,7 @@ read_active_panel_domain() { printf ''; }
             script += "\ntask_floors=(" + sequence + ")\n"
             script += f"TASK_BAD={int(malformed)}\nTASK_FAIL_INSTALL={int(fail_install)}\nTASK_FAIL_HEALTH={int(fail_health)}\n"
             script += "TASK_COMPATIBLE=" + ("true" if compatible else "false") + "\n"
+            script += SOURCE.split("# BEGIN INSTALLER RESULT REPORTING\n",1)[1].split("installer_report_result() {",1)[0]
             script += function("read_installer_execution_floor_id") + "\n"
             script += function("finish_installer_execution_setup") + "\n"
             script += "finish_installer_execution_setup" + (" recover" if recovery else "")

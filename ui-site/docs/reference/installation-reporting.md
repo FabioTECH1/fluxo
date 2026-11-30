@@ -18,9 +18,17 @@ already-current checks. There are no periodic check-ins after installation.
 - A fixed failure substep and cause category, when known, plus directly observed
   command exit/HTTP status numbers. Unknown causes stay unknown.
 
-The receiver records when each report arrives. Diagnostics are predefined categories, not terminal excerpts. The installer does
-not scrape or upload command output. Older reports may contain only a broad stage
-and exit code; context from nested tools may also be unavailable.
+The receiver records when each report arrives. Diagnostics use predefined
+categories across release checks, compatibility checks, packages, security,
+runtimes, services, scheduled jobs and final cleanup. Temporary reporting state
+contains only these categories and numbers and is discarded before sending.
+
+The installer does not scrape or upload command output. `command_failed` means
+an installer-launched command failed; it does not identify the cause inside that
+command. For example, an APT exit code does not prove a repository, network or
+package problem. Health-check failures do not supply a nested command's exit
+code. Older reports may contain only a broad stage and exit code; some nested
+failures still have an unknown cause.
 
 Reports exclude raw logs, commands,
 application data, domains, hostnames, credentials, machine IDs and IP address
