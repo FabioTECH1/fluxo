@@ -5,6 +5,16 @@ description: Install Fluxo and select the runtimes, databases and network settin
 
 # Installation
 
+On a fresh Ubuntu server, refresh the package list and install available updates:
+
+```bash
+sudo apt update && sudo apt upgrade
+```
+
+Review the proposed changes before proceeding. If Ubuntu requests a restart,
+reboot and reconnect before installing Fluxo. Fluxo still checks package
+compatibility during installation.
+
 Install the latest stable Fluxo release on a fresh server using root or a
 sudo-capable SSH account:
 
