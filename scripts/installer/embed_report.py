@@ -6,15 +6,7 @@ root=Path(__file__).resolve().parents[2]
 source=(root/'scripts/installer/install_report.py').read_text()
 start='# BEGIN INSTALLER RESULT REPORTING\n'
 end='# END INSTALLER RESULT REPORTING\n'
-wrapper='''installer_report_step() {
-    # Static call sites only. Values are revalidated before any external exec.
-    INSTALLER_REPORT_STEP="$1"
-    INSTALLER_REPORT_CAUSE=unknown
-    INSTALLER_REPORT_TOOL_EXIT=""
-    INSTALLER_REPORT_HTTP_STATUS=""
-}
-
-installer_report_version() {
+wrapper='''installer_report_version() {
     local value="${1#v}"
     if [[ "$value" =~ ^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})(-(base-|bridge-)?test\\.[1-9][0-9]{0,3})?$ ]]; then
         printf '%s' "$value"

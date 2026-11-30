@@ -254,8 +254,7 @@ r.detach([],hang)
     def test_node_and_python_failure_context_does_not_change_commands_or_status(self):
         text=(ROOT/'install.sh').read_text()
         baseline=subprocess.check_output(['git','show','674ce20249ba90f3ad059bb58dc294525ed9ac6b:install.sh'],cwd=ROOT,text=True)
-        helper=text.split('installer_report_step() {',1)[1].split('\n}\n',1)[0]
-        prefix='set -e\ninstaller_report_step() {'+helper+'\n}\n'
+        prefix='set -e\n'
         for runtime in ('node','python'):
             results=[]
             for label,source in [('old',baseline),('new',text)]:

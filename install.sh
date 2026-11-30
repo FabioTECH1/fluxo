@@ -246,14 +246,6 @@ cleanup_installer() {
 trap cleanup_installer EXIT
 
 # BEGIN INSTALLER RESULT REPORTING
-installer_report_step() {
-    # Static call sites only. Values are revalidated before any external exec.
-    INSTALLER_REPORT_STEP="$1"
-    INSTALLER_REPORT_CAUSE=unknown
-    INSTALLER_REPORT_TOOL_EXIT=""
-    INSTALLER_REPORT_HTTP_STATUS=""
-}
-
 installer_report_version() {
     local value="${1#v}"
     if [[ "$value" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(-(base-|bridge-)?test\.[1-9][0-9]{0,3})?$ ]]; then
@@ -793,7 +785,7 @@ atomic_install_root_locked() {
 }
 
 verify_checksum() {
-    installer_report_step release_checksum
+    INSTALLER_REPORT_STEP=release_checksum INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
     local binary="$1"
     local sums_file="$2"
     local filename="${3:-}"
@@ -1299,6 +1291,7 @@ PY
 }
 
 preflight_host() {
+    INSTALLER_REPORT_STEP=host_preflight INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
     local required command_name os_id os_version needs_tty=false account_service ssh_effective
     local ufw_status ufw_config_enabled=false
     local current_version_output current_version current_panel_domain running_panel_pid
@@ -1871,7 +1864,7 @@ FLUXO_VERSION="${FLUXO_VERSION:-latest}"
 REQUESTED_FLUXO_VERSION="$FLUXO_VERSION"
 INSTALL_VERSION_LABEL="$FLUXO_VERSION"
 INSTALLER_REPORT_STAGE=release
-installer_report_step release_download
+INSTALLER_REPORT_STEP=release_download INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
 
 if [ -n "$LOCAL_BINARY" ]; then
     if [ "$FLUXO_VERSION" = "latest" ]; then
@@ -2049,7 +2042,7 @@ PY_STAGED_PANEL
 }
 
 verify_release_attestation() {
-    installer_report_step release_provenance
+    INSTALLER_REPORT_STEP=release_provenance INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
     local release_version release_core gh_arch gh_sha gh_asset gh_url bundle_url actual gh_binary
 
     if [ -n "$LOCAL_BINARY" ]; then
@@ -2150,7 +2143,7 @@ PY_ATTESTATION_ANCESTRY
 }
 
 prepare_fluxo_binary() {
-    installer_report_step release_download
+    INSTALLER_REPORT_STEP=release_download INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
     local arch download_url checksum_url actual expected
     PREPARED_BINARY="$(mktemp)"
 
@@ -3013,7 +3006,7 @@ finish_installer_execution_setup() {
     # backend, then refresh an incapable helper. Unchanged ordinary updates
     # stop after one pass; exact recovery always gets one follow-up review.
     for execution_pass in 1 2 3; do
-        installer_report_step scheduler_setup
+        INSTALLER_REPORT_STEP=scheduler_setup INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
         before_floor="$(read_installer_execution_floor_id)" || return 1
         if ! sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo FLUXO_USE_HTTP="$use_http" \
             /usr/local/bin/fluxo execution-compatibility install >/dev/null; then
@@ -3021,7 +3014,7 @@ finish_installer_execution_setup() {
             echo "Review the error above before rerunning this same release's normal installer."
             return 1
         fi
-        installer_report_step service_health
+        INSTALLER_REPORT_STEP=service_health INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
         if ! wait_for_fluxo_dashboard "$INSTALLED_FLUXO_VERSION" 60; then
             INSTALLER_REPORT_CAUSE=service_unhealthy
             fluxo_message error "ERROR: The compatible panel did not become healthy after reader setup; rerun this release's installer."
@@ -3032,7 +3025,7 @@ finish_installer_execution_setup() {
             fluxo_message error "ERROR: The preserved panel domain did not become healthy after reader setup."
             return 1
         fi
-        installer_report_step scheduler_setup
+        INSTALLER_REPORT_STEP=scheduler_setup INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
         sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo FLUXO_USE_HTTP="$use_http" \
             /usr/local/bin/fluxo execution-compatibility install-complete >/dev/null || return 1
         after_floor="$(read_installer_execution_floor_id)" || return 1
@@ -3056,7 +3049,7 @@ preflight_base_installation() {
     if [ "$PREPARED_BINARY" != "$MAINTENANCE_AUTH_BINARY" ] || [ -z "$MAINTENANCE_AUTH_BINARY" ]; then
         authenticate_maintenance_candidate
     fi
-    installer_report_step compatibility
+    INSTALLER_REPORT_STEP=compatibility INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
     if [ "$(sudo timeout 5 "$PREPARED_BINARY" --base-support 2>/dev/null || true)" != fluxo.base.v1 ]; then
         fluxo_message error "ERROR: This installer requires a base release candidate. The selected binary is not a base release."
         echo "Select the intended base release or candidate and rerun this installer; no installation changes were made."
@@ -3123,7 +3116,7 @@ preflight_base_installation() {
 }
 
 INSTALLER_REPORT_STAGE=compatibility
-installer_report_step compatibility
+INSTALLER_REPORT_STEP=compatibility INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
 preflight_base_installation
 # Bridge interruptions remain owned by the published bridge installer. Base
 # updates preserve their own exact recovery path after the early admission gate.
@@ -3134,7 +3127,6 @@ fi
 preflight_execution_reader_formats
 skip_current_fluxo_release
 INSTALLER_REPORT_STAGE=preflight
-installer_report_step host_preflight
 preflight_host
 select_optional_components
 warn_external_node_process_managers
@@ -3352,7 +3344,7 @@ EOF
 prepare_installer_php_guard
 
 INSTALLER_REPORT_STAGE=repositories
-installer_report_step php_repository
+INSTALLER_REPORT_STEP=php_repository INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
 # 0. Install Dependencies
 echo "Preparing the official PHP package repository..."
 if [ "$("$PREPARED_BINARY" --php-repository-support 2>/dev/null || true)" = 1 ]; then
@@ -3376,11 +3368,11 @@ else
     installer_apt install -y software-properties-common python3-apt
     ensure_php_ppa
 fi
-installer_report_step apt_indexes
+INSTALLER_REPORT_STEP=apt_indexes INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
 installer_apt -o APT::Update::Error-Mode=any update
 
 INSTALLER_REPORT_STAGE=packages
-installer_report_step package_install
+INSTALLER_REPORT_STEP=package_install INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
 if [ "$EXISTING_INSTALL" = true ]; then
     echo "Preparing Fluxo dependencies..."
     echo "Preserving installed PHP packages and CLI selection. PHP updates remain available through Runtime > PHP."
@@ -3444,7 +3436,7 @@ install_wp_cli() (
 
 # 0.5. Initialize Firewall Safely
 INSTALLER_REPORT_STAGE=security
-installer_report_step unknown
+INSTALLER_REPORT_STEP=unknown INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
 echo "Initializing UFW Firewall safely..."
 current_ufw_status="$(sudo ufw status 2>&1)" || {
     fluxo_message error "ERROR: UFW state could not be revalidated immediately before firewall setup."
@@ -4694,17 +4686,17 @@ install_fluxo_binary() {
     fi
     prepare_upgrade_snapshot
     echo "Installing release-authenticated Composer ${COMPOSER_VERSION} globally..."
-    installer_report_step composer_install
+    INSTALLER_REPORT_STEP=composer_install INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
     install_composer
     echo "Installing release-authenticated WP-CLI ${WP_CLI_VERSION} globally..."
-    installer_report_step wp_cli_install
+    INSTALLER_REPORT_STEP=wp_cli_install INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
     install_wp_cli
     INSTALLER_REPORT_STAGE=runtime
-    installer_report_step unknown
+    INSTALLER_REPORT_STEP=unknown INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
     if [ "$INSTALL_NODE" = "true" ]; then
-        installer_report_step node_admission
+        INSTALLER_REPORT_STEP=node_admission INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
         verify_scheduler_installer_admission
-        installer_report_step node_snapshot
+        INSTALLER_REPORT_STEP=node_snapshot INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
         prepare_node_toolchain_snapshot
         local node_args=(node-toolchain install)
         # A remembered component choice, or --node on an existing toolchain,
@@ -4724,15 +4716,15 @@ install_fluxo_binary() {
         if [ -n "$SCHEDULER_LEASE_ID" ] && [ "$(sudo "$CANDIDATE_BINARY" --node-update-support 2>/dev/null || true)" = 1 ]; then
             node_args+=(--installer-lease "$SCHEDULER_LEASE_ID")
         fi
-        installer_report_step node_toolchain
+        INSTALLER_REPORT_STEP=node_toolchain INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
         sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "${INSTALLER_APT_ENV[@]}" "$CANDIDATE_BINARY" "${node_args[@]}"
         fluxo_message success "Node.js toolchain ready."
         echo ""
     fi
     if [ "$INSTALL_PYTHON" = "true" ]; then
-        installer_report_step python_admission
+        INSTALLER_REPORT_STEP=python_admission INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
         verify_scheduler_installer_admission
-        installer_report_step python_toolchain
+        INSTALLER_REPORT_STEP=python_toolchain INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
         echo "Installing and verifying Python application support..."
         sudo env "${INSTALLER_APT_ENV[@]}" "$CANDIDATE_BINARY" python-toolchain install
         fluxo_message success "Python application support installed successfully."
@@ -4740,13 +4732,13 @@ install_fluxo_binary() {
     fi
 
     INSTALLER_REPORT_STAGE=binary
-    installer_report_step binary_install
+    INSTALLER_REPORT_STEP=binary_install INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
     sudo mv -f "$CANDIDATE_BINARY" /usr/local/bin/fluxo
     CANDIDATE_BINARY=""
 }
 
 INSTALLER_REPORT_STAGE=binary
-installer_report_step binary_install
+INSTALLER_REPORT_STEP=binary_install INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
 install_fluxo_binary
 
 installed_version_output="$(sudo /usr/local/bin/fluxo --version 2>/dev/null || true)"
@@ -4757,7 +4749,7 @@ esac
 
 # 4. Setup Systemd Service
 INSTALLER_REPORT_STAGE=service
-installer_report_step service_configuration
+INSTALLER_REPORT_STEP=service_configuration INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
 echo "Configuring systemd service..."
 SYSTEMD_CANDIDATE_DIR="$(mktemp -d)"
 SYSTEMD_CANDIDATE="$SYSTEMD_CANDIDATE_DIR/fluxo.service"
@@ -4879,7 +4871,7 @@ fi
 sudo mkdir -p /etc/nginx/ssl
 sudo systemctl daemon-reload
 sudo systemctl enable fluxo
-installer_report_step service_start
+INSTALLER_REPORT_STEP=service_start INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
 sudo systemctl restart fluxo
 if [ "$EXISTING_INSTALL" = true ]; then
     detect_existing_dashboard_runtime false
@@ -4887,7 +4879,7 @@ fi
 
 echo ""
 echo "Waiting for Fluxo daemon to become ready..."
-installer_report_step service_health
+INSTALLER_REPORT_STEP=service_health INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
 if ! wait_for_fluxo_dashboard "$INSTALLED_FLUXO_VERSION" 60; then
     INSTALLER_REPORT_CAUSE=service_unhealthy
     fluxo_message error "ERROR: Daemon did not become ready within the 60-second health-check window."
@@ -4908,7 +4900,7 @@ if [ "$panel_domain" != "$PANEL_DOMAIN_EXPECTED" ]; then
 fi
 if [ "$PANEL_DOMAIN_HEALTH_REQUIRED" = true ]; then
     echo "Verifying panel domain https://${panel_domain} through Nginx..."
-    installer_report_step panel_health
+    INSTALLER_REPORT_STEP=panel_health INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
     if [ -z "$panel_domain" ] || ! wait_for_fluxo_panel_domain "$panel_domain" "$INSTALLED_FLUXO_VERSION" 30; then
         INSTALLER_REPORT_CAUSE=service_unhealthy
         fluxo_message error "ERROR: The panel domain did not become healthy within 30 seconds."
@@ -4935,7 +4927,7 @@ commit_node_toolchain_snapshot || echo "WARNING: Could not finish Node.js snapsh
 commit_upgrade_config_snapshot || echo "WARNING: Could not finish configuration snapshot cleanup."
 end_scheduler_installer_lease
 INSTALLER_REPORT_STAGE=execution
-installer_report_step scheduler_setup
+INSTALLER_REPORT_STEP=scheduler_setup INSTALLER_REPORT_CAUSE=unknown INSTALLER_REPORT_TOOL_EXIT="" INSTALLER_REPORT_HTTP_STATUS=""
 if [ "$(sudo /usr/local/bin/fluxo --installer-execution-support 2>/dev/null || true)" = 1 ]; then
     finish_installer_execution_setup
 fi
