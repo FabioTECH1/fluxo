@@ -21,6 +21,16 @@ STAGES = frozenset(('preflight', 'release', 'compatibility', 'repositories',
     'packages', 'security', 'binary', 'runtime', 'service', 'execution',
     'finalize', 'complete', 'cleanup'))
 ERRORS = frozenset(('installer_failed', 'preparation_required', 'interrupted', 'cleanup_failed'))
+DIAGNOSTIC_STEPS = frozenset(('unknown', 'release_download', 'release_checksum',
+    'release_provenance', 'compatibility', 'host_preflight', 'php_repository',
+    'apt_indexes', 'package_install', 'composer_install', 'wp_cli_install',
+    'node_admission', 'node_snapshot', 'node_toolchain', 'python_admission',
+    'python_toolchain', 'binary_install', 'service_configuration', 'service_start',
+    'service_health', 'panel_health', 'scheduler_setup', 'cleanup'))
+DIAGNOSTIC_CAUSES = frozenset(('unknown', 'download_failed', 'dns_failed',
+    'connection_failed', 'timeout', 'tls_failed', 'http_error', 'checksum_mismatch',
+    'provenance_failed', 'compatibility_required', 'repository_setup_failed',
+    'service_unhealthy', 'cleanup_failed'))
 VERSION = re.compile(r'(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})(?:-(?:base-|bridge-)?test\.[1-9][0-9]{0,3})?\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z')
 
@@ -116,9 +126,9 @@ def installation_id(directory=ID_DIRECTORY, owner=0):
 
 
 def report(args, identity):
-    if len(args) != 9 or not UUID.fullmatch(identity):
+    if len(args) not in (9, 13) or not UUID.fullmatch(identity):
         raise ValueError('invalid reporting arguments')
-    origin, operation, outcome, previous, target, installed, stage, error, status = args
+    origin, operation, outcome, previous, target, installed, stage, error, status = args[:9]
     if origin not in ('fresh', 'existing') or operation not in ('fresh', 'upgrade', 'reinstall', 'verify') or outcome not in ('success', 'failed', 'unchanged'):
         raise ValueError('invalid result')
     if stage not in STAGES or error and error not in ERRORS or not status.isdecimal() or not 0 <= int(status) <= 255:
@@ -132,10 +142,26 @@ def report(args, identity):
         raise ValueError('unverified completion')
     if origin == 'fresh' and previous is not None or operation == 'fresh' and origin != 'fresh' or outcome == 'unchanged' and origin != 'existing':
         raise ValueError('invalid installation state')
-    return dict(schema=1, event_id=str(uuid.uuid4()), installation_id=identity,
+    result = dict(schema=1, event_id=str(uuid.uuid4()), installation_id=identity,
         origin=origin, operation=operation, outcome=outcome, previous_version=previous,
         target_version=target, installed_version=installed, stage=stage,
         error_code=error or None, exit_code=int(status))
+    if len(args) == 13:
+        step, cause, tool_status, http_status = args[9:]
+        # Do not redact arbitrary output: accept no free text in the first place.
+        if step not in DIAGNOSTIC_STEPS or cause not in DIAGNOSTIC_CAUSES:
+            raise ValueError('invalid diagnostic category')
+        def numeric(value, low, high):
+            if value == '':
+                return None
+            if not re.fullmatch(r'[1-9][0-9]{0,2}', value) or not low <= int(value) <= high:
+                raise ValueError('invalid diagnostic status')
+            return int(value)
+        diagnostic = dict(step=step, cause=cause,
+            tool_exit_code=numeric(tool_status, 1, 255),
+            http_status=numeric(http_status, 400, 599))
+        result.update(schema=2, diagnostic=diagnostic if outcome == 'failed' else None)
+    return result
 
 
 def send(value):

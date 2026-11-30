@@ -232,4 +232,50 @@ r.detach([],hang)
         self.assertGreater(cleanup.index('installer_report_result "$status"'),cleanup.index('sudo rm -f -- "$SCHEDULER_LEASE_BINARY"'))
         self.assertNotIn('BASH_COMMAND',s.split('# BEGIN INSTALLER RESULT REPORTING',1)[1].split('# END INSTALLER RESULT REPORTING',1)[0])
 
+    def test_schema_two_diagnostics_have_no_free_text(self):
+        args=BASE+['node_toolchain','unknown','','']
+        value=m.report(args,self.identity());self.assertEqual(value['schema'],2)
+        self.assertEqual(value['diagnostic'],dict(step='node_toolchain',cause='unknown',tool_exit_code=None,http_status=None))
+        for i in range(9,13):
+            bad=args.copy();bad[i]='CONFIDENTIAL user:password@host /private/path token=secret'
+            with self.subTest(i=i),self.assertRaises(ValueError):m.report(bad,self.identity())
+        args[9:]=['release_download','http_error','22','503'];self.assertEqual(m.report(args,self.identity())['diagnostic']['http_status'],503)
+        for bad in ('000','399','600','503secret'):
+            args[12]=bad
+            with self.assertRaises(ValueError):m.report(args,self.identity())
+    def test_schema_two_success_never_sends_stale_error_context(self):
+        args=BASE.copy();args[2]='success';args[5]='0.4.62';args[6]='complete';args[7]='';args[8]='0'
+        self.assertIsNone(m.report(args+['release_download','http_error','22','503'],self.identity())['diagnostic'])
+    def test_shell_filters_diagnostics_before_external_process_arguments(self):
+        context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nINSTALLER_REPORT_ORIGIN=existing\nREINSTALL=false\n'
+        context+='INSTALLER_REPORT_STEP="private-step"\nINSTALLER_REPORT_CAUSE="token-secret"\nINSTALLER_REPORT_TOOL_EXIT="secret123"\nINSTALLER_REPORT_HTTP_STATUS="private-domain"\n'
+        value=self.shell(context,1);self.assertNotIn('private',value);self.assertNotIn('secret',value)
+        self.assertTrue(value.endswith('unknown\nunknown\n\n\n'))
+    def test_node_and_python_failure_context_does_not_change_commands_or_status(self):
+        text=(ROOT/'install.sh').read_text()
+        baseline=subprocess.check_output(['git','show','674ce20249ba90f3ad059bb58dc294525ed9ac6b:install.sh'],cwd=ROOT,text=True)
+        helper=text.split('installer_report_step() {',1)[1].split('\n}\n',1)[0]
+        prefix='set -e\ninstaller_report_step() {'+helper+'\n}\n'
+        for runtime in ('node','python'):
+            results=[]
+            for label,source in [('old',baseline),('new',text)]:
+                body=source.split('install_fluxo_binary() {',1)[1].split('\n}\n',1)[0]
+                capture=self.path/(runtime+'-'+label)
+                # Test-only functions: no native commands, sudo, packages or files.
+                stubs="""sudo() { case "$*" in mktemp*) printf /fixture/candidate ;; *" node-toolchain install"*|*" python-toolchain install"*) printf 'CONFIDENTIAL simulated tool error\\n' >&2; return 42 ;; esac; return 0; }
+prepare_upgrade_snapshot() { :; }
+install_composer() { :; }
+install_wp_cli() { :; }
+verify_scheduler_installer_admission() { :; }
+prepare_node_toolchain_snapshot() { :; }
+fluxo_message() { :; }
+"""
+                context='INSTALL_NODE='+('true' if runtime=='node' else 'false')+'\nINSTALL_PYTHON='+('true' if runtime=='python' else 'false')+'\nEXISTING_INSTALL=false\nSCHEDULER_LEASE_ID=\nINSTALLER_REPORT_STEP=unknown\n'
+                trap="trap 'printf %s \"$INSTALLER_REPORT_STEP\" > "+shlex.quote(str(capture))+"' EXIT\n"
+                result=subprocess.run(['bash','-c',prefix+stubs+context+trap+'install_fluxo_binary() {'+body+'\n}\ninstall_fluxo_binary\n'],capture_output=True,text=True)
+                self.assertEqual(result.returncode,42);self.assertIn('CONFIDENTIAL',result.stderr)
+                if label=='new':self.assertEqual(capture.read_text(),runtime+'_toolchain')
+                results.append((result.returncode,result.stdout,result.stderr))
+            self.assertEqual(results[0],results[1])
+
 if __name__=='__main__':unittest.main()

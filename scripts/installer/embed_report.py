@@ -6,7 +6,15 @@ root=Path(__file__).resolve().parents[2]
 source=(root/'scripts/installer/install_report.py').read_text()
 start='# BEGIN INSTALLER RESULT REPORTING\n'
 end='# END INSTALLER RESULT REPORTING\n'
-wrapper='''installer_report_version() {
+wrapper='''installer_report_step() {
+    # Static call sites only. Values are revalidated before any external exec.
+    INSTALLER_REPORT_STEP="$1"
+    INSTALLER_REPORT_CAUSE=unknown
+    INSTALLER_REPORT_TOOL_EXIT=""
+    INSTALLER_REPORT_HTTP_STATUS=""
+}
+
+installer_report_version() {
     local value="${1#v}"
     if [[ "$value" =~ ^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})(-(base-|bridge-)?test\\.[1-9][0-9]{0,3})?$ ]]; then
         printf '%s' "$value"
@@ -25,6 +33,7 @@ installer_report_result() {
     [ -x /usr/bin/timeout ] || return 0
     local status="$1" original_status="$2" outcome="${INSTALLER_REPORT_OUTCOME:-}" operation error="" stage="${INSTALLER_REPORT_STAGE:-preflight}"
     local origin="${INSTALLER_REPORT_ORIGIN:-unknown}" previous target installed
+    local step="${INSTALLER_REPORT_STEP:-unknown}" cause="${INSTALLER_REPORT_CAUSE:-unknown}" tool_exit="${INSTALLER_REPORT_TOOL_EXIT:-}" http_status="${INSTALLER_REPORT_HTTP_STATUS:-}"
     # Reconcile the initial informational observation with authenticated base
     # admission. Unknown observations are never counted as existing installs.
     case "${BASE_INSTALL_MODE:-}" in
@@ -47,13 +56,34 @@ installer_report_result() {
     installed="$(installer_report_version "${INSTALLER_REPORT_INSTALLED:-}")"
     if [ "$origin" = fresh ]; then previous=""; fi
     if [ "$outcome" = failed ]; then installed=""; fi
+    # These leaf commands run directly; EXIT retains their observed status.
+    case "$step" in
+        node_toolchain|python_toolchain)
+            if [ "$outcome" = failed ] && [ "$original_status" -ne 0 ]; then tool_exit="$original_status"; fi ;;
+    esac
+    # No unvalidated context may appear in Python/sudo process arguments.
+    case "$step" in
+        unknown|release_download|release_checksum|release_provenance|compatibility|host_preflight|php_repository|apt_indexes|package_install|composer_install|wp_cli_install|node_admission|node_snapshot|node_toolchain|python_admission|python_toolchain|binary_install|service_configuration|service_start|service_health|panel_health|scheduler_setup|cleanup) ;;
+        *) step=unknown ;;
+    esac
+    case "$cause" in
+        unknown|download_failed|dns_failed|connection_failed|timeout|tls_failed|http_error|checksum_mismatch|provenance_failed|compatibility_required|repository_setup_failed|service_unhealthy|cleanup_failed) ;;
+        *) cause=unknown ;;
+    esac
+    case "$tool_exit" in [1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;; *) tool_exit="" ;; esac
+    case "$http_status" in 4[0-9][0-9]|5[0-9][0-9]) ;; *) http_status="" ;; esac
+    if [ "$error" = cleanup_failed ]; then
+        step=cleanup; cause=cleanup_failed; tool_exit=""; http_status=""
+    elif [ "$error" = preparation_required ]; then
+        step=compatibility; cause=compatibility_required; tool_exit=""; http_status=""
+    fi
     local -a reporter=(python3 -I -)
     if [ "$EUID" -ne 0 ]; then reporter=(sudo -n "${reporter[@]}"); fi
     # Bound foreground interpreter/sudo startup too; the detached sender has
     # its own deadline and has already released all inherited descriptors.
     /usr/bin/timeout --signal=KILL 2 "${reporter[@]}" "$origin" "$operation" "$outcome" \\
         "$previous" "$target" "$installed" \\
-        "$stage" "$error" "$status" <<'PY_INSTALLER_REPORT' >/dev/null 2>&1 || true
+        "$stage" "$error" "$status" "$step" "$cause" "$tool_exit" "$http_status" <<'PY_INSTALLER_REPORT' >/dev/null 2>&1 || true
 '''
 block=start+wrapper+source+"PY_INSTALLER_REPORT\n}\n"+end
 p=root/'install.sh'

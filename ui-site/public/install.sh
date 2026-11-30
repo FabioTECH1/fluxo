@@ -12,6 +12,10 @@ INSTALLER_REPORT_PREVIOUS=""
 INSTALLER_REPORT_ORIGIN=unknown
 INSTALLER_REPORT_OPERATION=upgrade
 INSTALLER_REPORT_INSTALLED=""
+INSTALLER_REPORT_STEP=unknown
+INSTALLER_REPORT_CAUSE=unknown
+INSTALLER_REPORT_TOOL_EXIT=""
+INSTALLER_REPORT_HTTP_STATUS=""
 
 # Human presentation only. No terminfo utilities, terminal probing commands or
 # global output filters: metadata, captured values and child logs stay untouched.
@@ -242,6 +246,14 @@ cleanup_installer() {
 trap cleanup_installer EXIT
 
 # BEGIN INSTALLER RESULT REPORTING
+installer_report_step() {
+    # Static call sites only. Values are revalidated before any external exec.
+    INSTALLER_REPORT_STEP="$1"
+    INSTALLER_REPORT_CAUSE=unknown
+    INSTALLER_REPORT_TOOL_EXIT=""
+    INSTALLER_REPORT_HTTP_STATUS=""
+}
+
 installer_report_version() {
     local value="${1#v}"
     if [[ "$value" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(-(base-|bridge-)?test\.[1-9][0-9]{0,3})?$ ]]; then
@@ -261,6 +273,7 @@ installer_report_result() {
     [ -x /usr/bin/timeout ] || return 0
     local status="$1" original_status="$2" outcome="${INSTALLER_REPORT_OUTCOME:-}" operation error="" stage="${INSTALLER_REPORT_STAGE:-preflight}"
     local origin="${INSTALLER_REPORT_ORIGIN:-unknown}" previous target installed
+    local step="${INSTALLER_REPORT_STEP:-unknown}" cause="${INSTALLER_REPORT_CAUSE:-unknown}" tool_exit="${INSTALLER_REPORT_TOOL_EXIT:-}" http_status="${INSTALLER_REPORT_HTTP_STATUS:-}"
     # Reconcile the initial informational observation with authenticated base
     # admission. Unknown observations are never counted as existing installs.
     case "${BASE_INSTALL_MODE:-}" in
@@ -283,13 +296,34 @@ installer_report_result() {
     installed="$(installer_report_version "${INSTALLER_REPORT_INSTALLED:-}")"
     if [ "$origin" = fresh ]; then previous=""; fi
     if [ "$outcome" = failed ]; then installed=""; fi
+    # These leaf commands run directly; EXIT retains their observed status.
+    case "$step" in
+        node_toolchain|python_toolchain)
+            if [ "$outcome" = failed ] && [ "$original_status" -ne 0 ]; then tool_exit="$original_status"; fi ;;
+    esac
+    # No unvalidated context may appear in Python/sudo process arguments.
+    case "$step" in
+        unknown|release_download|release_checksum|release_provenance|compatibility|host_preflight|php_repository|apt_indexes|package_install|composer_install|wp_cli_install|node_admission|node_snapshot|node_toolchain|python_admission|python_toolchain|binary_install|service_configuration|service_start|service_health|panel_health|scheduler_setup|cleanup) ;;
+        *) step=unknown ;;
+    esac
+    case "$cause" in
+        unknown|download_failed|dns_failed|connection_failed|timeout|tls_failed|http_error|checksum_mismatch|provenance_failed|compatibility_required|repository_setup_failed|service_unhealthy|cleanup_failed) ;;
+        *) cause=unknown ;;
+    esac
+    case "$tool_exit" in [1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;; *) tool_exit="" ;; esac
+    case "$http_status" in 4[0-9][0-9]|5[0-9][0-9]) ;; *) http_status="" ;; esac
+    if [ "$error" = cleanup_failed ]; then
+        step=cleanup; cause=cleanup_failed; tool_exit=""; http_status=""
+    elif [ "$error" = preparation_required ]; then
+        step=compatibility; cause=compatibility_required; tool_exit=""; http_status=""
+    fi
     local -a reporter=(python3 -I -)
     if [ "$EUID" -ne 0 ]; then reporter=(sudo -n "${reporter[@]}"); fi
     # Bound foreground interpreter/sudo startup too; the detached sender has
     # its own deadline and has already released all inherited descriptors.
     /usr/bin/timeout --signal=KILL 2 "${reporter[@]}" "$origin" "$operation" "$outcome" \
         "$previous" "$target" "$installed" \
-        "$stage" "$error" "$status" <<'PY_INSTALLER_REPORT' >/dev/null 2>&1 || true
+        "$stage" "$error" "$status" "$step" "$cause" "$tool_exit" "$http_status" <<'PY_INSTALLER_REPORT' >/dev/null 2>&1 || true
 """One bounded installer result. No daemon, retries, logs, or host identity.
 
 This source is embedded verbatim in the standalone installer by embed_report.py.
@@ -313,6 +347,16 @@ STAGES = frozenset(('preflight', 'release', 'compatibility', 'repositories',
     'packages', 'security', 'binary', 'runtime', 'service', 'execution',
     'finalize', 'complete', 'cleanup'))
 ERRORS = frozenset(('installer_failed', 'preparation_required', 'interrupted', 'cleanup_failed'))
+DIAGNOSTIC_STEPS = frozenset(('unknown', 'release_download', 'release_checksum',
+    'release_provenance', 'compatibility', 'host_preflight', 'php_repository',
+    'apt_indexes', 'package_install', 'composer_install', 'wp_cli_install',
+    'node_admission', 'node_snapshot', 'node_toolchain', 'python_admission',
+    'python_toolchain', 'binary_install', 'service_configuration', 'service_start',
+    'service_health', 'panel_health', 'scheduler_setup', 'cleanup'))
+DIAGNOSTIC_CAUSES = frozenset(('unknown', 'download_failed', 'dns_failed',
+    'connection_failed', 'timeout', 'tls_failed', 'http_error', 'checksum_mismatch',
+    'provenance_failed', 'compatibility_required', 'repository_setup_failed',
+    'service_unhealthy', 'cleanup_failed'))
 VERSION = re.compile(r'(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})(?:-(?:base-|bridge-)?test\.[1-9][0-9]{0,3})?\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z')
 
@@ -408,9 +452,9 @@ def installation_id(directory=ID_DIRECTORY, owner=0):
 
 
 def report(args, identity):
-    if len(args) != 9 or not UUID.fullmatch(identity):
+    if len(args) not in (9, 13) or not UUID.fullmatch(identity):
         raise ValueError('invalid reporting arguments')
-    origin, operation, outcome, previous, target, installed, stage, error, status = args
+    origin, operation, outcome, previous, target, installed, stage, error, status = args[:9]
     if origin not in ('fresh', 'existing') or operation not in ('fresh', 'upgrade', 'reinstall', 'verify') or outcome not in ('success', 'failed', 'unchanged'):
         raise ValueError('invalid result')
     if stage not in STAGES or error and error not in ERRORS or not status.isdecimal() or not 0 <= int(status) <= 255:
@@ -424,10 +468,26 @@ def report(args, identity):
         raise ValueError('unverified completion')
     if origin == 'fresh' and previous is not None or operation == 'fresh' and origin != 'fresh' or outcome == 'unchanged' and origin != 'existing':
         raise ValueError('invalid installation state')
-    return dict(schema=1, event_id=str(uuid.uuid4()), installation_id=identity,
+    result = dict(schema=1, event_id=str(uuid.uuid4()), installation_id=identity,
         origin=origin, operation=operation, outcome=outcome, previous_version=previous,
         target_version=target, installed_version=installed, stage=stage,
         error_code=error or None, exit_code=int(status))
+    if len(args) == 13:
+        step, cause, tool_status, http_status = args[9:]
+        # Do not redact arbitrary output: accept no free text in the first place.
+        if step not in DIAGNOSTIC_STEPS or cause not in DIAGNOSTIC_CAUSES:
+            raise ValueError('invalid diagnostic category')
+        def numeric(value, low, high):
+            if value == '':
+                return None
+            if not re.fullmatch(r'[1-9][0-9]{0,2}', value) or not low <= int(value) <= high:
+                raise ValueError('invalid diagnostic status')
+            return int(value)
+        diagnostic = dict(step=step, cause=cause,
+            tool_exit_code=numeric(tool_status, 1, 255),
+            http_status=numeric(http_status, 400, 599))
+        result.update(schema=2, diagnostic=diagnostic if outcome == 'failed' else None)
+    return result
 
 
 def send(value):
@@ -527,6 +587,16 @@ PY_URL
     else
         status=$?
     fi
+    INSTALLER_REPORT_TOOL_EXIT="$status"
+    INSTALLER_REPORT_HTTP_STATUS="$http_code"
+    case "$status" in
+        6) INSTALLER_REPORT_CAUSE=dns_failed ;;
+        7) INSTALLER_REPORT_CAUSE=connection_failed ;;
+        28) INSTALLER_REPORT_CAUSE=timeout ;;
+        35|51|58|60|77|83|90|91) INSTALLER_REPORT_CAUSE=tls_failed ;;
+        22) INSTALLER_REPORT_CAUSE=http_error ;;
+        *) INSTALLER_REPORT_CAUSE=download_failed ;;
+    esac
     fluxo_message error "ERROR: Download failed after retries: $display_url (curl exit $status, HTTP $http_code)." >&2
     echo "Check connectivity from this server and retry. The downloaded file will not be installed without verification." >&2
     return "$status"
@@ -723,6 +793,7 @@ atomic_install_root_locked() {
 }
 
 verify_checksum() {
+    installer_report_step release_checksum
     local binary="$1"
     local sums_file="$2"
     local filename="${3:-}"
@@ -736,6 +807,7 @@ verify_checksum() {
     actual="$(sha256sum "$binary" | awk '{print $1}')"
     expected="$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')"
     if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || [ "$expected" != "$actual" ]; then
+        INSTALLER_REPORT_CAUSE=checksum_mismatch
         fluxo_message error "ERROR: Checksum verification FAILED!"
         echo "  Expected: $expected"
         echo "  Got:      $actual"
@@ -1799,6 +1871,7 @@ FLUXO_VERSION="${FLUXO_VERSION:-latest}"
 REQUESTED_FLUXO_VERSION="$FLUXO_VERSION"
 INSTALL_VERSION_LABEL="$FLUXO_VERSION"
 INSTALLER_REPORT_STAGE=release
+installer_report_step release_download
 
 if [ -n "$LOCAL_BINARY" ]; then
     if [ "$FLUXO_VERSION" = "latest" ]; then
@@ -1976,6 +2049,7 @@ PY_STAGED_PANEL
 }
 
 verify_release_attestation() {
+    installer_report_step release_provenance
     local release_version release_core gh_arch gh_sha gh_asset gh_url bundle_url actual gh_binary
 
     if [ -n "$LOCAL_BINARY" ]; then
@@ -2065,6 +2139,7 @@ PY_ATTESTATION_ANCESTRY
         --signer-workflow "$FLUXO_REPO/.github/workflows/release.yml" \
         --source-ref "refs/tags/$FLUXO_VERSION" \
         --deny-self-hosted-runners >/dev/null; then
+        INSTALLER_REPORT_CAUSE=provenance_failed
         fluxo_message error "ERROR: Fluxo release provenance verification failed. The candidate was not executed."
         exit 1
     fi
@@ -2075,6 +2150,7 @@ PY_ATTESTATION_ANCESTRY
 }
 
 prepare_fluxo_binary() {
+    installer_report_step release_download
     local arch download_url checksum_url actual expected
     PREPARED_BINARY="$(mktemp)"
 
@@ -2937,6 +3013,7 @@ finish_installer_execution_setup() {
     # backend, then refresh an incapable helper. Unchanged ordinary updates
     # stop after one pass; exact recovery always gets one follow-up review.
     for execution_pass in 1 2 3; do
+        installer_report_step scheduler_setup
         before_floor="$(read_installer_execution_floor_id)" || return 1
         if ! sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo FLUXO_USE_HTTP="$use_http" \
             /usr/local/bin/fluxo execution-compatibility install >/dev/null; then
@@ -2944,7 +3021,9 @@ finish_installer_execution_setup() {
             echo "Review the error above before rerunning this same release's normal installer."
             return 1
         fi
+        installer_report_step service_health
         if ! wait_for_fluxo_dashboard "$INSTALLED_FLUXO_VERSION" 60; then
+            INSTALLER_REPORT_CAUSE=service_unhealthy
             fluxo_message error "ERROR: The compatible panel did not become healthy after reader setup; rerun this release's installer."
             return 1
         fi
@@ -2953,6 +3032,7 @@ finish_installer_execution_setup() {
             fluxo_message error "ERROR: The preserved panel domain did not become healthy after reader setup."
             return 1
         fi
+        installer_report_step scheduler_setup
         sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo FLUXO_USE_HTTP="$use_http" \
             /usr/local/bin/fluxo execution-compatibility install-complete >/dev/null || return 1
         after_floor="$(read_installer_execution_floor_id)" || return 1
@@ -2976,6 +3056,7 @@ preflight_base_installation() {
     if [ "$PREPARED_BINARY" != "$MAINTENANCE_AUTH_BINARY" ] || [ -z "$MAINTENANCE_AUTH_BINARY" ]; then
         authenticate_maintenance_candidate
     fi
+    installer_report_step compatibility
     if [ "$(sudo timeout 5 "$PREPARED_BINARY" --base-support 2>/dev/null || true)" != fluxo.base.v1 ]; then
         fluxo_message error "ERROR: This installer requires a base release candidate. The selected binary is not a base release."
         echo "Select the intended base release or candidate and rerun this installer; no installation changes were made."
@@ -3042,6 +3123,7 @@ preflight_base_installation() {
 }
 
 INSTALLER_REPORT_STAGE=compatibility
+installer_report_step compatibility
 preflight_base_installation
 # Bridge interruptions remain owned by the published bridge installer. Base
 # updates preserve their own exact recovery path after the early admission gate.
@@ -3052,6 +3134,7 @@ fi
 preflight_execution_reader_formats
 skip_current_fluxo_release
 INSTALLER_REPORT_STAGE=preflight
+installer_report_step host_preflight
 preflight_host
 select_optional_components
 warn_external_node_process_managers
@@ -3269,6 +3352,7 @@ EOF
 prepare_installer_php_guard
 
 INSTALLER_REPORT_STAGE=repositories
+installer_report_step php_repository
 # 0. Install Dependencies
 echo "Preparing the official PHP package repository..."
 if [ "$("$PREPARED_BINARY" --php-repository-support 2>/dev/null || true)" = 1 ]; then
@@ -3281,6 +3365,7 @@ if [ "$("$PREPARED_BINARY" --php-repository-support 2>/dev/null || true)" = 1 ];
     sudo install -d -m 0700 -o root -g root /var/lib/fluxo/repository-setup
     atomic_install_root "$PREPARED_BINARY" /var/lib/fluxo/repository-setup/fluxo 0700
     if ! sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo /var/lib/fluxo/repository-setup/fluxo php-repository-setup; then
+        INSTALLER_REPORT_CAUSE=repository_setup_failed
         fluxo_message error "ERROR: PHP repository setup did not finish safely. No PHP update was installed by repository setup."
         echo "Resolve the reported repository issue and retry this installer. Custom or conflicting configuration is never overwritten."
         exit 1
@@ -3291,9 +3376,11 @@ else
     installer_apt install -y software-properties-common python3-apt
     ensure_php_ppa
 fi
+installer_report_step apt_indexes
 installer_apt -o APT::Update::Error-Mode=any update
 
 INSTALLER_REPORT_STAGE=packages
+installer_report_step package_install
 if [ "$EXISTING_INSTALL" = true ]; then
     echo "Preparing Fluxo dependencies..."
     echo "Preserving installed PHP packages and CLI selection. PHP updates remain available through Runtime > PHP."
@@ -3357,6 +3444,7 @@ install_wp_cli() (
 
 # 0.5. Initialize Firewall Safely
 INSTALLER_REPORT_STAGE=security
+installer_report_step unknown
 echo "Initializing UFW Firewall safely..."
 current_ufw_status="$(sudo ufw status 2>&1)" || {
     fluxo_message error "ERROR: UFW state could not be revalidated immediately before firewall setup."
@@ -4606,12 +4694,17 @@ install_fluxo_binary() {
     fi
     prepare_upgrade_snapshot
     echo "Installing release-authenticated Composer ${COMPOSER_VERSION} globally..."
+    installer_report_step composer_install
     install_composer
     echo "Installing release-authenticated WP-CLI ${WP_CLI_VERSION} globally..."
+    installer_report_step wp_cli_install
     install_wp_cli
     INSTALLER_REPORT_STAGE=runtime
+    installer_report_step unknown
     if [ "$INSTALL_NODE" = "true" ]; then
+        installer_report_step node_admission
         verify_scheduler_installer_admission
+        installer_report_step node_snapshot
         prepare_node_toolchain_snapshot
         local node_args=(node-toolchain install)
         # A remembered component choice, or --node on an existing toolchain,
@@ -4631,12 +4724,15 @@ install_fluxo_binary() {
         if [ -n "$SCHEDULER_LEASE_ID" ] && [ "$(sudo "$CANDIDATE_BINARY" --node-update-support 2>/dev/null || true)" = 1 ]; then
             node_args+=(--installer-lease "$SCHEDULER_LEASE_ID")
         fi
+        installer_report_step node_toolchain
         sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "${INSTALLER_APT_ENV[@]}" "$CANDIDATE_BINARY" "${node_args[@]}"
         fluxo_message success "Node.js toolchain ready."
         echo ""
     fi
     if [ "$INSTALL_PYTHON" = "true" ]; then
+        installer_report_step python_admission
         verify_scheduler_installer_admission
+        installer_report_step python_toolchain
         echo "Installing and verifying Python application support..."
         sudo env "${INSTALLER_APT_ENV[@]}" "$CANDIDATE_BINARY" python-toolchain install
         fluxo_message success "Python application support installed successfully."
@@ -4644,11 +4740,13 @@ install_fluxo_binary() {
     fi
 
     INSTALLER_REPORT_STAGE=binary
+    installer_report_step binary_install
     sudo mv -f "$CANDIDATE_BINARY" /usr/local/bin/fluxo
     CANDIDATE_BINARY=""
 }
 
 INSTALLER_REPORT_STAGE=binary
+installer_report_step binary_install
 install_fluxo_binary
 
 installed_version_output="$(sudo /usr/local/bin/fluxo --version 2>/dev/null || true)"
@@ -4659,6 +4757,7 @@ esac
 
 # 4. Setup Systemd Service
 INSTALLER_REPORT_STAGE=service
+installer_report_step service_configuration
 echo "Configuring systemd service..."
 SYSTEMD_CANDIDATE_DIR="$(mktemp -d)"
 SYSTEMD_CANDIDATE="$SYSTEMD_CANDIDATE_DIR/fluxo.service"
@@ -4780,6 +4879,7 @@ fi
 sudo mkdir -p /etc/nginx/ssl
 sudo systemctl daemon-reload
 sudo systemctl enable fluxo
+installer_report_step service_start
 sudo systemctl restart fluxo
 if [ "$EXISTING_INSTALL" = true ]; then
     detect_existing_dashboard_runtime false
@@ -4787,7 +4887,9 @@ fi
 
 echo ""
 echo "Waiting for Fluxo daemon to become ready..."
+installer_report_step service_health
 if ! wait_for_fluxo_dashboard "$INSTALLED_FLUXO_VERSION" 60; then
+    INSTALLER_REPORT_CAUSE=service_unhealthy
     fluxo_message error "ERROR: Daemon did not become ready within the 60-second health-check window."
     echo "Check status with: sudo systemctl status fluxo"
     echo "Check logs with: sudo journalctl -u fluxo -n 50"
@@ -4806,7 +4908,9 @@ if [ "$panel_domain" != "$PANEL_DOMAIN_EXPECTED" ]; then
 fi
 if [ "$PANEL_DOMAIN_HEALTH_REQUIRED" = true ]; then
     echo "Verifying panel domain https://${panel_domain} through Nginx..."
+    installer_report_step panel_health
     if [ -z "$panel_domain" ] || ! wait_for_fluxo_panel_domain "$panel_domain" "$INSTALLED_FLUXO_VERSION" 30; then
+        INSTALLER_REPORT_CAUSE=service_unhealthy
         fluxo_message error "ERROR: The panel domain did not become healthy within 30 seconds."
         echo "The previous Fluxo release will be restored automatically."
         echo "Check Nginx with: sudo nginx -t"
@@ -4831,6 +4935,7 @@ commit_node_toolchain_snapshot || echo "WARNING: Could not finish Node.js snapsh
 commit_upgrade_config_snapshot || echo "WARNING: Could not finish configuration snapshot cleanup."
 end_scheduler_installer_lease
 INSTALLER_REPORT_STAGE=execution
+installer_report_step scheduler_setup
 if [ "$(sudo /usr/local/bin/fluxo --installer-execution-support 2>/dev/null || true)" = 1 ]; then
     finish_installer_execution_setup
 fi

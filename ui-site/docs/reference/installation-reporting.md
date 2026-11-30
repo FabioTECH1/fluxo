@@ -15,8 +15,14 @@ already-current checks. There are no periodic check-ins after installation.
 - Whether the installation is new or existing, and the attempted operation.
 - Previous, requested and successfully installed versions, when known.
 - Outcome, fixed stage/error code and installer exit code.
+- A fixed failure substep and cause category, when known, plus directly observed
+  command exit/HTTP status numbers. Unknown causes stay unknown.
 
-The receiver records when each report arrives. Reports exclude raw logs, commands,
+The receiver records when each report arrives. Diagnostics are predefined categories, not terminal excerpts. The installer does
+not scrape or upload command output. Older reports may contain only a broad stage
+and exit code; context from nested tools may also be unavailable.
+
+Reports exclude raw logs, commands,
 application data, domains, hostnames, credentials, machine IDs and IP address
 fields. Private/custom version suffixes are excluded.
 
@@ -40,7 +46,8 @@ One report is attempted over HTTPS after installer cleanup, with a short timeout
 and no retries. Reporting failures never change the installer result. Delivery is
 best effort, so counts may be incomplete.
 
-Individual attempt records are removed by daily cleanup after 30 days.
+Individual attempt records, including their diagnostic context, are removed by
+daily cleanup after 30 days.
 Installation IDs, first/last report times, last reported versions and daily totals
 are retained. The dashboard is private; reported versions are not live server
 status. A failed upgrade does not mark its target version as installed.
