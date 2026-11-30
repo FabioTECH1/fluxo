@@ -35,6 +35,7 @@ const mobileMenuOpen = ref(false)
 const themeControlsReady = ref(false)
 const activeTab = ref<'install' | 'login' | 'upgrade' | 'recovery'>('install')
 const sshCommand = 'ssh root@YOUR_SERVER_IP'
+const prepareServerCommand = 'sudo apt update && sudo apt upgrade'
 const taggedInstaller = `https://fluxo.fabiotech.dev/releases/v${appVersion}/install.sh`
 const installCommand = 'curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash'
 const automatedInstallCommand = `${installCommand} -s -- --db-engine=mysql --redis --no-node --no-python`
@@ -620,7 +621,10 @@ function scrollTo(id: string) {
                 class="space-y-3 font-mono text-xs leading-relaxed text-gray-300">
                 <p class="text-gray-500"># 1. Connect to your VPS as root:</p>
                 <CopyCommand :command="sshCommand" />
-                <p class="text-gray-500"># 2. Run the installer in the SSH session:</p>
+                <p class="text-gray-500"># 2. Update packages on the fresh server:</p>
+                <CopyCommand :command="prepareServerCommand" />
+                <p class="text-gray-500"># If Ubuntu requests a restart, reboot and reconnect before continuing.</p>
+                <p class="text-gray-500"># 3. Run the installer in the SSH session:</p>
                 <CopyCommand :command="installCommand" />
                 <p class="text-gray-500"># Fluxo version in this release: v{{ appVersion }}</p>
                 <div class="space-y-1 text-gray-500">
