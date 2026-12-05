@@ -1,5 +1,15 @@
 # Release notes
 
+## v0.4.62-go-test.6 — 2026-12-06 (opt-in test)
+
+- Match Laravel Go feature rows, confirmations and notifications to the existing PHP interface. Put the Go application log first and remove duplicate Runtime feedback.
+- Preserve the project's `.env.example`, custom settings and existing keys when creating new Go sites. Apply managed production and database settings without regenerating existing site environments.
+- Explain when saved Go environment changes need a restart or deployment, with a link to the existing process controls.
+- Make frontend tools conditional for Go projects, allow backend-only builds without npm or public assets, and preserve frontend build failures.
+- Space new Go deployment defaults and show concise build stages without listing compiler packages. Keep the compiler selector visible during refresh and use the deployed Go console for route-list commands.
+- Add compact, read-only PHP version details. Clarify runtime setup warnings and installer background-task wording.
+- Existing environments and saved deployment commands remain unchanged. This prerelease is for VPS testing and remains off the stable installer channel.
+
 ## v0.4.62-go-test.5 — 2026-12-05 (opt-in test)
 
 - Make the Laravel Go database connection optional. Selected MySQL/MariaDB and PostgreSQL databases configure the matching environment URL; database-free sites no longer require PostgreSQL or automatic migrations.
