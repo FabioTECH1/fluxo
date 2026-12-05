@@ -283,7 +283,7 @@ verify_scheduler_installer_admission() { :; }
 prepare_node_toolchain_snapshot() { :; }
 fluxo_message() { :; }
 """
-                context='INSTALL_NODE='+('true' if runtime=='node' else 'false')+'\nINSTALL_PYTHON='+('true' if runtime=='python' else 'false')+'\nEXISTING_INSTALL=false\nSCHEDULER_LEASE_ID=\nINSTALLER_REPORT_STEP=unknown\n'
+                context='INSTALL_NODE='+('true' if runtime=='node' else 'false')+'\nINSTALL_PYTHON='+('true' if runtime=='python' else 'false')+'\nINSTALL_GO=false\nEXISTING_INSTALL=false\nSCHEDULER_LEASE_ID=\nINSTALLER_REPORT_STEP=unknown\n'
                 trap="trap 'printf %s \"$INSTALLER_REPORT_STEP\" > "+shlex.quote(str(capture))+"' EXIT\n"
                 result=subprocess.run(['bash','-c',prefix+stubs+context+trap+'install_fluxo_binary() {'+body+'\n}\ninstall_fluxo_binary\n'],capture_output=True,text=True)
                 self.assertEqual(result.returncode,42);self.assertIn('CONFIDENTIAL',result.stderr)
@@ -484,6 +484,7 @@ trap 'installer_report_freeze; printf "DIAGNOSTIC=%s|%s|%s|%s\\n" "$INSTALLER_RE
                 script=HELPERS+'''set -Eeuo pipefail
 INSTALL_NODE=true
 INSTALL_PYTHON=true
+INSTALL_GO=false
 NODE_EXPLICIT=true
 EXISTING_INSTALL=false
 SCHEDULER_LEASE_ID=""
