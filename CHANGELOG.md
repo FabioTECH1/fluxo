@@ -4,7 +4,7 @@
 
 - Make the Laravel Go database connection optional. Selected MySQL/MariaDB and PostgreSQL databases configure the matching environment URL; database-free sites no longer require PostgreSQL or automatic migrations.
 - Connect Go compiler actions to shared progress, success and error notifications, with persistent failure details and status tracking after navigation.
-- Simplify Node.js and Python setup prompts to Runtime and Check again links. Remove redundant database selection messages.
+- Simplify Node.js and Python setup prompts to Runtime and Check again links; disable presets until their build tools are ready. Remove redundant database selection messages.
 - Existing site environments and deployment scripts stay as saved. This prerelease remains off the stable installer channel.
 
 ## v0.4.62-go-test.3 — 2026-12-05 (opt-in test)

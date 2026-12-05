@@ -433,11 +433,19 @@ test('Python and Node setup use plain Runtime and Check again links and retain r
     assert.ok(link);assert.equal(link.text,`Open ${label} Runtime`);
     assert.equal(link.parent.type,'p');assert.doesNotMatch(link.props.class,/bg-amber|rounded/);
     assert.equal(h.find(n=>n.type==='section').props['data-blocked'],true);
+    const presets=h.all().filter(n=>n.type==='input' && n.props.type==='radio' && n.parent?.parent?.props['aria-label']===label+' preset');
+    assert.equal(presets.length,kind==='python'?4:3);
+    for(const preset of presets) assert.equal(preset.props.disabled,true);
+    assert.match(presets[0].parent.parent.props.class,/opacity-50/);
+
     const before=reads.filter(path=>path.endsWith('/'+kind+'/info')).length;
     readiness[kind]=true;
     h.button('Check again').props.onClick();await settle();
     assert.equal(reads.filter(path=>path.endsWith('/'+kind+'/info')).length,before+1);
     assert.equal(h.find(n=>n.type==='a'&&n.props.href==='/runtime/'+kind),undefined);
     assert.equal(h.find(n=>n.type==='section').props['data-blocked'],false);
+    for(const preset of presets) assert.equal(preset.props.disabled,false);
+    assert.doesNotMatch(presets[0].parent.parent.props.class,/opacity-50/);
+
   }
 });

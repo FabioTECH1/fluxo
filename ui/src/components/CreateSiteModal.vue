@@ -84,17 +84,17 @@
 
       <div v-if="form.app_type === 'node'" class="mb-5 space-y-4">
         <FormGroup label="Preset">
-          <div class="grid grid-cols-1 sm:grid-cols-3 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+          <div role="radiogroup" aria-label="Node.js preset" :class="{ 'opacity-50 [&_label]:cursor-not-allowed': nodeCreationBlocked }" class="grid grid-cols-1 sm:grid-cols-3 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
             <label class="flex items-center gap-2 px-4 py-3 cursor-pointer border-b sm:border-b-0 sm:border-r border-gray-200 dark:border-gray-700" :class="form.node_preset === 'next' ? 'bg-blue-50 dark:bg-blue-900/30' : 'bg-white dark:bg-gray-900'">
-              <input v-model="form.node_preset" type="radio" value="next" class="text-blue-600 focus:ring-blue-500">
+              <input v-model="form.node_preset" :disabled="nodeCreationBlocked" type="radio" value="next" class="text-blue-600 focus:ring-blue-500">
               <span class="text-sm font-semibold text-gray-800 dark:text-gray-100">Next.js</span>
             </label>
             <label class="flex items-center gap-2 px-4 py-3 cursor-pointer border-b sm:border-b-0 sm:border-r border-gray-200 dark:border-gray-700" :class="form.node_preset === 'nuxt' ? 'bg-blue-50 dark:bg-blue-900/30' : 'bg-white dark:bg-gray-900'">
-              <input v-model="form.node_preset" type="radio" value="nuxt" class="text-blue-600 focus:ring-blue-500">
+              <input v-model="form.node_preset" :disabled="nodeCreationBlocked" type="radio" value="nuxt" class="text-blue-600 focus:ring-blue-500">
               <span class="text-sm font-semibold text-gray-800 dark:text-gray-100">Nuxt</span>
             </label>
             <label class="flex items-center gap-2 px-4 py-3 cursor-pointer" :class="form.node_preset === 'generic' ? 'bg-blue-50 dark:bg-blue-900/30' : 'bg-white dark:bg-gray-900'">
-              <input v-model="form.node_preset" type="radio" value="generic" class="text-blue-600 focus:ring-blue-500">
+              <input v-model="form.node_preset" :disabled="nodeCreationBlocked" type="radio" value="generic" class="text-blue-600 focus:ring-blue-500">
               <span class="text-sm font-semibold text-gray-800 dark:text-gray-100">Generic</span>
             </label>
           </div>
@@ -142,11 +142,11 @@
 
       <div v-if="form.app_type === 'python'" class="mb-5 space-y-4">
         <FormGroup label="Preset">
-          <div class="grid grid-cols-2 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 sm:grid-cols-4">
+          <div role="radiogroup" aria-label="Python preset" :class="{ 'opacity-50 [&_label]:cursor-not-allowed': pythonCreationBlocked }" class="grid grid-cols-2 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 sm:grid-cols-4">
             <label v-for="preset in pythonPresets" :key="preset.value"
               class="flex cursor-pointer items-center gap-2 border-gray-200 px-3 py-3 dark:border-gray-700"
               :class="[preset.border, form.python_preset === preset.value ? 'bg-blue-50 dark:bg-blue-900/30' : 'bg-white dark:bg-gray-900']">
-              <input v-model="form.python_preset" type="radio" :value="preset.value" class="text-blue-600 focus:ring-blue-500">
+              <input v-model="form.python_preset" :disabled="pythonCreationBlocked" type="radio" :value="preset.value" class="text-blue-600 focus:ring-blue-500">
               <span class="text-sm font-semibold text-gray-800 dark:text-gray-100">{{ preset.label }}</span>
             </label>
           </div>
