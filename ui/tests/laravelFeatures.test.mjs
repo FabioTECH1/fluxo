@@ -417,9 +417,9 @@ test('Python and Node setup use plain Runtime and Check again links and retain r
   const oldWindow=globalThis.window,oldDocument=globalThis.document;
   globalThis.window={addEventListener(){},removeEventListener(){}};globalThis.document={addEventListener(){},removeEventListener(){}};
   let app;t.after(()=>{app?.unmount();globalThis.window=oldWindow;globalThis.document=oldDocument;});
-  const readiness={python:false,node:false};const reads=[];
+  const readiness={python:false,node:false,go:false};const reads=[];let failing='go';
   const Modal=await component('components/CreateSiteModal.vue',{
-    '../api/client':{apiClient:{get:async path=>{reads.push(path);const kind=path.includes('/python/')?'python':'node';return {toolchain_ready:readiness[kind],missing:['tool']};},invalidate(){},
+    '../api/client':{apiClient:{get:async path=>{reads.push(path);const kind=path.includes('/python/')?'python':path.includes('/go/')?'go':'node';if(failing===kind)throw Error('Temporary setup check failure');return {toolchain_ready:readiness[kind],missing:[kind==='python'?'uv':'npm']};},invalidate(){},
       getSites:async()=>[],getDatabases:async()=>[],getDatabaseEngines:async()=>['mysql'],getPhpVersions:async()=>['8.4'],getSettings:async()=>({}),getGithubAccounts:async()=>[]}},
     '../types/domain':{classifyWWWDomain:async()=>({isSubdomain:false}),wwwRedirectSummary:()=>''},
     '../composables/useToast':{useToast:()=>({addToast(){}})},
@@ -428,18 +428,34 @@ test('Python and Node setup use plain Runtime and Check again links and retain r
   });
   const router=createRouter({history:createMemoryHistory(),routes:['/','/runtime/python','/runtime/node','/settings/source-control'].map(path=>({path,component:box}))});
   await router.push('/');const h=host();app=h.renderer.createApp(Modal,{modelValue:true});app.use(router);app.mount(h.root);await settle();
+  assert.match(h.text(),/Couldn’t check Go setup/);
+  assert.match(h.find(n=>n.props.role==='alert').props.class,/text-red-600 dark:text-red-400/);
+  failing='';h.button('Check again').props.onClick();await settle();
+  const goWarning=h.find(n=>n.type==='span'&&n.text==='Go build tools are required.');
+  assert.ok(goWarning);assert.match(goWarning.props.class,/text-amber-700 dark:text-amber-400/);
+  readiness.go=true;h.button('Check again').props.onClick();await settle();
+  assert.doesNotMatch(h.text(),/Go build tools are required/);
   for(const [kind,label] of [['python','Python'],['node','Node.js']]){
     const select=h.find(n=>n.props.id==='create-site-app-type');
     select[Object.getOwnPropertySymbols(select).find(key=>key.description==='_assign')](kind);await settle();
     const link=h.find(n=>n.type==='a'&&n.props.href==='/runtime/'+kind);
     assert.ok(link);assert.equal(link.text,`Open ${label} Runtime`);
     assert.equal(link.parent.type,'p');assert.doesNotMatch(link.props.class,/bg-amber|rounded/);
+    const warning=h.find(n=>n.type==='span'&&n.props.class?.includes('text-amber-700'));
+    assert.ok(warning);assert.match(warning.props.class,/dark:text-amber-400/);
+    assert.match(h.text(),new RegExp(label.replace('.','\\.')+' setup is incomplete\\. Required: '+(kind==='python'?'uv':'npm')));
+    assert.doesNotMatch(h.text(),/Install or repair Python, venv, pip|before creating this site \(uv\)/);
+
     assert.equal(h.find(n=>n.type==='section').props['data-blocked'],true);
     const presets=h.all().filter(n=>n.type==='input' && n.props.type==='radio' && n.parent?.parent?.props['aria-label']===label+' preset');
     assert.equal(presets.length,kind==='python'?4:3);
     for(const preset of presets) assert.equal(preset.props.disabled,true);
     assert.match(presets[0].parent.parent.props.class,/opacity-50/);
 
+    failing=kind;h.button('Check again').props.onClick();await settle();
+    assert.equal(h.find(n=>n.type==='section').props['data-blocked'],true);
+    assert.match(h.find(n=>n.props.role==='alert').props.class,/text-red-600 dark:text-red-400/);
+    failing='';
     const before=reads.filter(path=>path.endsWith('/'+kind+'/info')).length;
     readiness[kind]=true;
     h.button('Check again').props.onClick();await settle();

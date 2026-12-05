@@ -57,7 +57,9 @@
             </label>
           </div>
           <p v-if="!goReady" class="mt-2 text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
-            {{ goRuntimeLoading ? 'Checking Go build tools…' : 'Go requires compatible build tools.' }}
+            <template v-if="goRuntimeLoading">Checking Go build tools…</template>
+            <span v-else-if="goRuntimeError" role="alert" class="font-medium text-red-600 dark:text-red-400">{{ goRuntimeError }}</span>
+            <span v-else class="font-medium text-amber-700 dark:text-amber-400">Go build tools are required.</span>
             <template v-if="!goRuntimeLoading">
               <RouterLink to="/runtime/go" class="text-blue-600 hover:underline dark:text-blue-400">Check Go setup</RouterLink>
               <button type="button" class="ml-2 text-blue-600 hover:underline dark:text-blue-400" @click="refreshGoRuntime">Check again</button>
@@ -67,7 +69,9 @@
       </div>
 
       <p v-if="form.app_type === 'node' && (nodeRuntimeLoading || !nodeRuntime?.toolchain_ready)" class="mb-5 text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
-        {{ nodeRuntimeLoading ? 'Checking Node.js build tools…' : nodeRuntimeRequirementMessage }}
+        <template v-if="nodeRuntimeLoading">Checking Node.js build tools…</template>
+        <span v-else-if="nodeRuntimeError" role="alert" class="font-medium text-red-600 dark:text-red-400">{{ nodeRuntimeError }}</span>
+        <span v-else class="font-medium text-amber-700 dark:text-amber-400">Node.js setup is incomplete.<template v-if="nodeRuntime?.missing?.length"> Required: {{ nodeRuntime.missing.join(', ') }}.</template></span>
         <template v-if="!nodeRuntimeLoading">
           <a :href="nodeRuntimeHref" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline dark:text-blue-400">Open Node.js Runtime</a>
           <button type="button" class="ml-2 text-blue-600 hover:underline dark:text-blue-400" @click="refreshNodeRuntime">Check again</button>
@@ -75,7 +79,9 @@
       </p>
 
       <p v-if="form.app_type === 'python' && (pythonRuntimeLoading || !pythonRuntime?.toolchain_ready)" class="mb-5 text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
-        {{ pythonRuntimeLoading ? 'Checking Python build tools…' : pythonRuntimeRequirementMessage }}
+        <template v-if="pythonRuntimeLoading">Checking Python build tools…</template>
+        <span v-else-if="pythonRuntimeError" role="alert" class="font-medium text-red-600 dark:text-red-400">{{ pythonRuntimeError }}</span>
+        <span v-else class="font-medium text-amber-700 dark:text-amber-400">Python setup is incomplete.<template v-if="pythonRuntime?.missing?.length"> Required: {{ pythonRuntime.missing.join(', ') }}.</template></span>
         <template v-if="!pythonRuntimeLoading">
           <a :href="pythonRuntimeHref" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline dark:text-blue-400">Open Python Runtime</a>
           <button type="button" class="ml-2 text-blue-600 hover:underline dark:text-blue-400" @click="refreshPythonRuntime">Check again</button>
@@ -159,7 +165,7 @@
               <option value="uv">uv</option>
             </select>
           </FormGroup>
-          <FormGroup label="Application Port" for-attr="create-site-app-port" :error="applicationPortError" hint="The internal port Nginx will proxy traffic to.">
+          <FormGroup label="Application Port" for-attr="create-site-app-port" :error="applicationPortError" hint="App listening port.">
             <input id="create-site-app-port" v-model.number="form.app_port" type="number" min="1" max="65535" :aria-invalid="!!applicationPortError" :aria-describedby="applicationPortError ? 'create-site-app-port-error' : 'create-site-app-port-hint'" class="w-full rounded-lg border border-gray-200 px-3 py-2 transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800" placeholder="8000">
           </FormGroup>
         </div>
@@ -183,7 +189,7 @@
       </div>
 
       <div class="mb-5" v-if="(form.app_type === 'node' && form.node_mode === 'server') || form.app_type === 'laravel-go'">
-        <FormGroup label="Application Port" for-attr="create-site-app-port" :error="applicationPortError" hint="The internal port Nginx will proxy traffic to.">
+        <FormGroup label="Application Port" for-attr="create-site-app-port" :error="applicationPortError" hint="App listening port.">
           <input id="create-site-app-port" v-model.number="form.app_port" type="number" min="1" max="65535" :aria-invalid="!!applicationPortError" :aria-describedby="applicationPortError ? 'create-site-app-port-error' : 'create-site-app-port-hint'" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow" placeholder="3000">
         </FormGroup>
       </div>
@@ -542,6 +548,7 @@ let pythonRuntimeRefreshQueued = false;
 
 const goRuntime = ref<GoRuntimeStatus | null>(null);
 const goRuntimeLoading = ref(false);
+const goRuntimeError = ref('');
 let goRuntimeRequest = 0;
 const goReady = computed(() => goRuntime.value?.toolchain_ready === true);
 const laravelLanguages = computed(() => [
@@ -553,11 +560,15 @@ const laravelLanguages = computed(() => [
 async function refreshGoRuntime() {
   const request = ++goRuntimeRequest;
   goRuntimeLoading.value = true;
+  goRuntimeError.value = '';
   try {
     const result = await apiClient.get('/api/v1/server/go/info', { useCache: false, bypassCache: true });
     if (request === goRuntimeRequest) goRuntime.value = result;
   } catch {
-    if (request === goRuntimeRequest) goRuntime.value = null;
+    if (request === goRuntimeRequest) {
+      goRuntime.value = null;
+      goRuntimeError.value = 'Couldn’t check Go setup. Try again.';
+    }
   } finally {
     if (request === goRuntimeRequest) goRuntimeLoading.value = false;
   }
@@ -636,18 +647,6 @@ const saveDomainConfiguration = (behavior: WWWRedirectBehavior) => {
   showDomainConfiguration.value = false;
 };
 
-const nodeRuntimeRequirementMessage = computed(() => {
-  if (nodeRuntimeError.value) return nodeRuntimeError.value;
-  const missing = nodeRuntime.value?.missing?.length ? ` (${nodeRuntime.value.missing.join(', ')})` : '';
-  return `Install or repair Node.js, npm, pnpm, Yarn, Corepack, and Bun before creating this site${missing}.`;
-});
-
-const pythonRuntimeRequirementMessage = computed(() => {
-  if (pythonRuntimeError.value) return pythonRuntimeError.value;
-  const missing = pythonRuntime.value?.missing?.length ? ` (${pythonRuntime.value.missing.join(', ')})` : '';
-  return `Install or repair Python, venv, pip, and uv before creating this site${missing}.`;
-});
-
 const refreshNodeRuntime = async () => {
   if (!visible.value || form.value.app_type !== 'node') return;
   if (nodeRuntimeLoading.value) {
@@ -664,7 +663,7 @@ const refreshNodeRuntime = async () => {
   } catch (e: any) {
     if (requestID === nodeRuntimeRequest) {
       nodeRuntime.value = null;
-      nodeRuntimeError.value = apiErrorMessage(e, 'Unable to check the Node.js runtime. Check the runtime page and try again.');
+      nodeRuntimeError.value = apiErrorMessage(e, 'Couldn’t check Node.js setup. Try again.');
     }
   } finally {
     if (requestID === nodeRuntimeRequest) {
@@ -693,7 +692,7 @@ const refreshPythonRuntime = async () => {
   } catch (e: any) {
     if (requestID === pythonRuntimeRequest) {
       pythonRuntime.value = null;
-      pythonRuntimeError.value = apiErrorMessage(e, 'Unable to check Python application support. Check the runtime page and try again.');
+      pythonRuntimeError.value = apiErrorMessage(e, 'Couldn’t check Python setup. Try again.');
     }
   } finally {
     if (requestID === pythonRuntimeRequest) {
@@ -944,6 +943,7 @@ const resetSiteCreationForm = () => {
   goRuntimeRequest++;
   goRuntimeLoading.value = false;
   goRuntime.value = null;
+  goRuntimeError.value = '';
   form.value = {
     ...initialSiteForm(),
     php_version: preferredPHPVersion.value,

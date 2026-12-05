@@ -3132,7 +3132,7 @@ finish_installer_execution_setup() {
     installer_report_context execution scheduler_setup
     local use_http=0 panel_domain execution_pass before_floor after_floor
     if [ "$DASHBOARD_USE_HTTP" = true ]; then use_http=1; fi
-    echo "Checking scheduled jobs..."
+    echo "Preparing background task support..."
     # A bounded sequence may finish Scheduler recovery, renew a changed task
     # backend, then refresh an incapable helper. Unchanged ordinary updates
     # stop after one pass; exact recovery always gets one follow-up review.
