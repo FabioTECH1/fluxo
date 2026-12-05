@@ -60,7 +60,7 @@ func ValidateBuildTools(ctx context.Context, db *sql.DB) error {
 	if !status.Enabled {
 		return errors.New("Laravel Go is disabled. Check Runtime > Go.")
 	}
-	return status.problem()
+	return status.compilerProblem()
 }
 
 // ConfiguresCompiler also checks the operator configuration when the database
@@ -222,7 +222,7 @@ func (s Selection) BuildPath(ctx context.Context) (string, error) {
 	}
 	tools := buildTools()
 	tools.Enabled, tools.Compiler, tools.Source = true, s.Compiler, s.Source
-	if err := inspectTools(ctx, tools).problem(); err != nil {
+	if err := inspectTools(ctx, tools).compilerProblem(); err != nil {
 		return "", err
 	}
 	return tools.Path, nil

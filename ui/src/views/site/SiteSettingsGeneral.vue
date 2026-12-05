@@ -140,7 +140,7 @@
       <div class="p-6 space-y-5">
         <div>
           <label class="block text-gray-700 text-sm font-bold mb-1 dark:text-gray-300">Root directory</label>
-          <p class="text-xs text-gray-500 mb-1 dark:text-gray-400">The active directory where your application code lives.</p>
+          <p class="text-xs text-gray-500 mb-1 dark:text-gray-400">{{ form.app_type === 'laravel-go' ? 'The repository directory used for builds.' : 'The active directory where your application code lives.' }}</p>
           <div class="flex items-center gap-2 min-w-0">
             <span class="text-sm font-mono text-gray-500 dark:text-gray-400 break-all">{{ activeRootPath }}</span>
             <span class="text-sm text-gray-400 dark:text-gray-500">/</span>
@@ -150,7 +150,11 @@
           </p>
         </div>
 
-        <div v-if="form.app_type !== 'node' && form.app_type !== 'python'">
+        <div v-if="form.app_type === 'laravel-go'">
+          <label class="block text-gray-700 text-sm font-bold mb-1 dark:text-gray-300">Web directory</label>
+          <code class="text-sm text-gray-500 dark:text-gray-400 break-all">{{ activeRootPath }}/.fluxo-go/current/public</code>
+        </div>
+        <div v-else-if="form.app_type !== 'node' && form.app_type !== 'python'">
           <label class="block text-gray-700 text-sm font-bold mb-1 dark:text-gray-300">Web directory</label>
           <p class="text-xs text-gray-500 mb-1 dark:text-gray-400">The publicly accessible directory that Nginx will serve the site from.</p>
           <div class="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
@@ -547,6 +551,7 @@ const saveSettings = async () => {
     if (!repoChanged) delete payload.repository;
     if (!branchChanged) delete payload.branch;
     if (!['laravel', 'php', 'wordpress'].includes(appType)) delete payload.php_version;
+    if (appType === 'laravel-go') delete payload.web_root;
     if (appType === 'wordpress') {
       delete payload.repository;
       delete payload.branch;

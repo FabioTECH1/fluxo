@@ -1,21 +1,20 @@
 <template>
   <LaravelFeaturesCard v-if="controls.length" :features="controls" @toggle="toggle" />
-  <ErrorAlert v-if="error" :message="error" />
-  <p v-else-if="loaded && !controls.length" class="text-sm text-gray-500 dark:text-gray-400">
-    Deploy the app to make its Laravel features available.
-  </p>
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, ref, watch } from 'vue';
+import { computed, onActivated, onScopeDispose, ref, watch } from 'vue';
 import { apiClient } from '../api/client';
 import { apiErrorMessage } from '../utils/apiError';
+import { useConfirm } from '../composables/useConfirm';
+import { useToast } from '../composables/useToast';
 import type { LaravelFeatureControl, LaravelFeatureId } from '../utils/laravelFeatures';
-import ErrorAlert from './ErrorAlert.vue';
 import LaravelFeaturesCard from './LaravelFeaturesCard.vue';
 
 const props = defineProps<{ siteId: string; deploymentStatus?: string }>();
 const emit = defineEmits<{ changed: [] }>();
+const { confirm } = useConfirm();
+const { addToast } = useToast();
 const state = ref<{
   scheduler_available?: boolean;
   scheduler_enabled?: boolean;
@@ -24,56 +23,87 @@ const state = ref<{
   maintenance_available?: boolean;
   in_maintenance?: boolean;
 }>({});
-const loaded = ref(false);
 const busy = ref(false);
-const error = ref('');
 let request = 0;
+let active = true;
+let generation = 0;
+onScopeDispose(() => { active = false; request++; generation++; });
 
 const controls = computed<LaravelFeatureControl[]>(() => {
   const features = state.value;
   const list: LaravelFeatureControl[] = [];
-  const add = (id: LaravelFeatureId, label: string, description: string, available?: boolean, enabled?: boolean) => {
+  const add = (id: LaravelFeatureId, label: string, available?: boolean, enabled?: boolean) => {
     if (!available && !enabled) return;
-    list.push({ id, label, description, enabled: !!enabled, disabled: busy.value });
+    list.push({ id, label, description: '', enabled: !!enabled, disabled: busy.value });
   };
-  add('scheduler', 'Scheduler', 'Run scheduled tasks every minute.', features.scheduler_available, features.scheduler_enabled);
-  add('queueWorker', 'Queue Worker', 'Run one worker for the database queue.', features.queue_worker_available, features.queue_worker_enabled);
-  add('maintenance', 'Maintenance Mode', 'Show a maintenance page to visitors.', features.maintenance_available, features.in_maintenance);
+  add('scheduler', 'Scheduler', features.scheduler_available, features.scheduler_enabled);
+  add('queueWorker', 'Queue Worker', features.queue_worker_available, features.queue_worker_enabled);
+  add('maintenance', 'Maintenance mode', features.maintenance_available, features.in_maintenance);
   return list;
 });
 
-async function refresh(clearError = true) {
-  if (clearError) error.value = '';
+async function refresh() {
+  if (!active) return;
   const current = ++request;
+  const siteId = props.siteId;
   try {
-    const result = await apiClient.getSiteFeatures(props.siteId, true);
-    if (current !== request) return;
+    const result = await apiClient.getSiteFeatures(siteId, true);
+    if (!active || current !== request || siteId !== props.siteId) return;
     state.value = result;
-    loaded.value = true;
   } catch {
-    if (current !== request) return;
-    error.value = 'Could not check Laravel features. Reload the site overview to try again.';
+    if (!active || current !== request || siteId !== props.siteId) return;
+    addToast('Could not check Laravel features. Reload the site overview to try again.', 'error');
     state.value = {};
   }
 }
 
 async function toggle(feature: LaravelFeatureId, enabled: boolean) {
-  if (!controls.value.some(control => control.id === feature && !control.disabled)) return;
+  const control = controls.value.find(control => control.id === feature && !control.disabled);
+  if (!active || !control || control.enabled === enabled) return;
+  const siteId = props.siteId;
+  const siteGeneration = generation;
+  const current = () => active && siteId === props.siteId && siteGeneration === generation;
   busy.value = true;
-  error.value = '';
+  let attempted = false;
   try {
-    if (feature === 'scheduler') await apiClient.toggleSiteScheduler(props.siteId, enabled);
-    if (feature === 'queueWorker') await apiClient.toggleSiteQueueWorker(props.siteId, enabled, {});
-    if (feature === 'maintenance') await apiClient.toggleSiteMaintenance(props.siteId, enabled);
+    const accepted = await confirm({
+      title: `${enabled ? 'Enable' : 'Disable'} ${feature === 'maintenance' ? 'Maintenance Mode' : control.label}`,
+      message: feature === 'maintenance'
+        ? enabled ? 'Enable maintenance mode? The site will display a 503 page to visitors.' : 'Disable maintenance mode? The site will return to normal operation.'
+        : feature === 'scheduler'
+          ? enabled ? 'Enable the Laravel Scheduler? Cron jobs will run on the defined schedule.' : 'Disable the Laravel Scheduler? Cron jobs will stop running.'
+          : enabled ? 'Enable the database queue worker?' : 'Disable the database queue worker? Queued jobs will wait until a worker starts.',
+      confirmText: enabled ? 'Enable' : 'Disable',
+      variant: feature === 'maintenance' ? enabled ? 'danger' : 'info' : enabled ? 'info' : 'danger',
+    });
+    if (!accepted || !current()) return;
+    request++;
+    attempted = true;
+    if (feature === 'scheduler') await apiClient.toggleSiteScheduler(siteId, enabled);
+    if (feature === 'queueWorker') await apiClient.toggleSiteQueueWorker(siteId, enabled, {});
+    if (feature === 'maintenance') await apiClient.toggleSiteMaintenance(siteId, enabled);
+    if (!current()) return;
+    addToast(feature === 'maintenance'
+      ? `Site ${enabled ? 'put into maintenance mode' : 'brought back online'}`
+      : `${control.label} ${enabled ? 'enabled' : 'disabled'}`, 'success');
     emit('changed');
   } catch (failure) {
-    error.value = apiErrorMessage(failure, 'Could not change this Laravel feature. Try again.');
+    if (current()) addToast(apiErrorMessage(failure, 'Could not change this Laravel feature. Try again.'), 'error');
   } finally {
-    await refresh(false);
-    busy.value = false;
+    if (current()) {
+      if (attempted) await refresh();
+      if (current()) busy.value = false;
+    }
   }
 }
 
-watch(() => props.deploymentStatus, () => void refresh(), { immediate: true });
+watch(() => props.siteId, () => {
+  generation++;
+  request++;
+  busy.value = false;
+  state.value = {};
+  void refresh();
+}, { immediate: true });
+watch(() => props.deploymentStatus, () => void refresh());
 onActivated(() => void refresh());
 </script>

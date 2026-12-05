@@ -15,9 +15,6 @@
     <AppButton v-if="site?.previous" class="mt-3" variant="secondary" size="sm" :disabled="disabled"
       @click="review({ action: 'restore', site_id: siteId })">Review previous compiler</AppButton>
     <AppButton v-else-if="site && !choices.length" class="mt-3" variant="secondary" size="sm" to="/runtime/go">Manage installed compilers</AppButton>
-    <p v-if="operation?.status === 'succeeded'" role="status" class="mt-3 text-sm text-green-700 dark:text-green-400">Compiler selection saved for the next deployment.</p>
-    <p v-if="operation?.status === 'running'" role="status" class="mt-3 text-sm text-gray-600 dark:text-gray-400">Saving compiler selection…</p>
-    <ErrorAlert v-if="operation?.error" class="mt-3" :message="operation.error" />
     <GoCompilerReviewModal :plan="plan" :loading="applying" :error="applyError" @close="close" @confirm="apply" />
   </section>
 </template>
@@ -31,7 +28,7 @@ import GoCompilerReviewModal from './GoCompilerReviewModal.vue';
 import { useGoCompilerUpdates } from '../composables/useGoCompilerUpdates';
 
 const props = defineProps<{ siteId: number; blocked?: boolean }>();
-const { status, reviewing, applying, error, applyError, operation, disabled: pending, plan, review, close, apply } = useGoCompilerUpdates();
+const { status, reviewing, applying, error, applyError, disabled: pending, plan, review, close, apply } = useGoCompilerUpdates();
 const selected = ref('');
 const site = computed(() => status.value?.sites.find(s => s.id === props.siteId));
 const choices = computed(() => {

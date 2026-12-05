@@ -1,6 +1,5 @@
 <template>
   <div class="space-y-5">
-    <PageHeader title="Go toolchain" subtitle="Manage Go compilers installed on this server." />
     <SkeletonLoader v-if="loading" type="card" />
     <Card v-else>
       <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -52,17 +51,10 @@
         </DataTable>
       </div>
 
-      <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
-        <p v-if="latest">Latest verified patch <code>{{ latest.version }}</code></p>
-        <p v-if="status?.snapshot.checked_at">Checked {{ new Date(status.snapshot.checked_at * 1000).toLocaleString() }}</p>
-      </div>
-      <p v-if="readiness?.go_version && !readiness.toolchain_ready" class="mt-3 text-sm text-gray-600 dark:text-gray-400">
-        Laravel Go builds also need compatible frontend tools.
+      <p v-if="readiness?.go_version && !(readiness.frontend_ready ?? readiness.toolchain_ready)" class="mt-3 text-sm font-medium text-amber-700 dark:text-amber-400">
+        Apps with frontend assets also need compatible Node.js tools.
         <RouterLink to="/runtime/node" class="font-medium text-blue-600 underline dark:text-blue-400">Set up Node.js</RouterLink>
       </p>
-      <p v-if="operation?.status === 'running'" role="status" class="mt-4 text-sm text-gray-600 dark:text-gray-400">Applying the reviewed Go toolchain change…</p>
-      <p v-if="operation?.status === 'succeeded'" role="status" class="mt-4 text-sm text-green-700 dark:text-green-400">Go toolchain change saved.</p>
-      <ErrorAlert v-if="operation?.error" class="mt-4" :message="operation.error" />
     </Card>
     <GoCompilerReviewModal :plan="plan" :details="details" :loading="applying" :error="applyError" @close="closeReview" @confirm="apply" />
   </div>
@@ -75,14 +67,13 @@ import Card from '../components/Card.vue';
 import DataTable from '../components/DataTable.vue';
 import ErrorAlert from '../components/ErrorAlert.vue';
 import GoCompilerReviewModal from '../components/GoCompilerReviewModal.vue';
-import PageHeader from '../components/PageHeader.vue';
 import SkeletonLoader from '../components/SkeletonLoader.vue';
 import StatusBadge from '../components/StatusBadge.vue';
 import TableActionMenu from '../components/TableActionMenu.vue';
 import { useGoCompilerUpdates } from '../composables/useGoCompilerUpdates';
 import type { GoRelease } from '../types/goRuntime';
 
-const { status, readiness, loading, checking, reviewing, applying, error, applyError, operation, disabled, plan, check, review, close, apply, reload } = useGoCompilerUpdates(true);
+const { status, readiness, loading, checking, reviewing, applying, error, applyError, disabled, plan, check, review, close, apply, reload } = useGoCompilerUpdates(true);
 const columnSpacing = { class: '!px-2 sm:!px-6', cellClass: '!px-2 sm:!px-6' };
 const versionColumns = [
   { key: 'version', label: 'Version', ...columnSpacing },
@@ -92,7 +83,6 @@ const versionColumns = [
 const installVersion = ref('');
 const checkingVersion = ref('');
 const details = ref<GoRelease | null>(null);
-const latest = computed(() => status.value?.snapshot.releases[0]);
 const catalog = computed(() => {
   const releases = [...(status.value?.snapshot.releases || [])];
   for (const installed of status.value?.installed || []) {

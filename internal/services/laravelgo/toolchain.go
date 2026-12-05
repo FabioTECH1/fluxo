@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -102,6 +103,8 @@ func buildTools() toolsSettings {
 type ToolchainStatus struct {
 	Enabled        bool   `json:"enabled"`
 	ToolchainReady bool   `json:"toolchain_ready"`
+	CompilerReady  bool   `json:"compiler_ready"`
+	FrontendReady  bool   `json:"frontend_ready"`
 	GoVersion      string `json:"go_version"`
 	NodeVersion    string `json:"node_version"`
 	NPMVersion     string `json:"npm_version"`
@@ -122,6 +125,8 @@ func inspectTools(ctx context.Context, tools toolsSettings) ToolchainStatus {
 	}
 	status.NodeVersion = run("node", "--version")
 	status.NPMVersion = run("npm", "--version")
+	status.CompilerReady = status.Enabled && status.compilerProblem() == nil
+	status.FrontendReady = status.frontendProblem() == nil
 	status.ToolchainReady = status.Enabled && status.problem() == nil
 	return status
 }
@@ -136,10 +141,21 @@ func probeTool(ctx context.Context, searchPath, name string, args ...string) str
 }
 
 func (s ToolchainStatus) problem() error {
+	if err := s.compilerProblem(); err != nil {
+		return err
+	}
+	return s.frontendProblem()
+}
+
+func (s ToolchainStatus) compilerProblem() error {
 	goVersion := strings.TrimPrefix(s.GoVersion, "go1.27.")
 	if _, err := strconv.ParseUint(goVersion, 10, 32); err != nil || !strings.HasPrefix(s.GoVersion, "go1.27.") {
 		return errors.New("Laravel Go requires Go 1.27.x")
 	}
+	return nil
+}
+
+func (s ToolchainStatus) frontendProblem() error {
 	if !compatibleNode(s.NodeVersion) {
 		return errors.New("Laravel Go requires Node.js 22.18+, 24.11+, or 26+")
 	}
@@ -147,6 +163,23 @@ func (s ToolchainStatus) problem() error {
 		return errors.New("Laravel Go requires npm 9 or newer")
 	}
 	return nil
+}
+
+// Frontend tools are required only when the checked-out project declares a
+// package.json. The compiler gate remains independent for backend-only apps.
+func ValidateFrontendTools(ctx context.Context, sitePath, searchPath string) error {
+	info, err := os.Stat(filepath.Join(sitePath, "package.json"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("could not read the project's package.json")
+	}
+	status := ToolchainStatus{
+		NodeVersion: probeTool(ctx, searchPath, "node", "--version"),
+		NPMVersion:  probeTool(ctx, searchPath, "npm", "--version"),
+	}
+	return status.frontendProblem()
 }
 
 func compatibleNode(version string) bool {

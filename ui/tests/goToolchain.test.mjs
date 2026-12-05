@@ -36,13 +36,13 @@ const rowMenu = {
     }, item.label))),
 };
 
-async function harness(t, scoped, initialStatus) {
+async function harness(t, scoped, initialStatus, site = fixture.site, info = fixture.info) {
   const requests = [];
   let status = structuredClone(initialStatus || (scoped ? fixture.siteStatus : fixture.status));
   let removal = '';
   const api = {
-    get: async url => url.endsWith('/go/info') ? fixture.info : status,
-    getSite: async () => fixture.site,
+    get: async url => url.endsWith('/go/info') ? info : status,
+    getSite: async () => site,
     getPhpVersions: async () => ['8.4'],
     getGithubBranches: async () => ['main'],
     updateSite: async (...args) => requests.push(['general-save', ...args]),
@@ -114,7 +114,7 @@ async function harness(t, scoped, initialStatus) {
 
 test('server Go page limits edits to installing compilers and discloses sites and checksum in review', async t => {
   const {h, requests} = await harness(t, false);
-  assert.match(h.text(), /Manage Go compilers installed on this server/);
+  assert.doesNotMatch(h.text(), /Manage Go compilers installed on this server|Go toolchain change saved|Latest verified patch/);
   assert.match(h.text(), /The default version applies to new Laravel Go sites/);
   assert.doesNotMatch(h.text(), /Compiler for this site|go-integration\.example|Node\.js|npm/);
   assert.doesNotMatch(h.text(), /Review update|Review installation/);
@@ -137,7 +137,7 @@ test('server Go page limits edits to installing compilers and discloses sites an
   await settle();
   assert.equal(requests.at(-1)[0], endpoint + '/apply');
   assert.equal(requests.at(-1)[1].plan_id, fixture.plan.id);
-  assert.match(h.text(), /Go toolchain change saved/);
+  assert.doesNotMatch(h.text(), /Go toolchain change saved/);
 });
 
 test('installed Go row checks metadata and reviews only a newer patch in its own family', async t => {
@@ -156,6 +156,17 @@ test('installed Go row checks metadata and reviews only a newer patch in its own
   assert.deepEqual(requests[1], [endpoint + '/review', {action:'install', version:'go1.27.4'}]);
   assert.match(h.text(), /Existing site selections/);
   assert.equal(requests.some(([url]) => url.endsWith('/apply')), false, 'opening Update must not install or alter a site');
+});
+
+test('Runtime distinguishes missing frontend tools from compiler readiness with a simple amber link',async t=>{
+  const f=await harness(t,false,undefined,fixture.site,{...fixture.info,compiler_ready:true,frontend_ready:false,toolchain_ready:false});
+  const warning=f.h.find(n=>n.type==='p'&&n.props.class?.includes('text-amber-700'));
+  assert.ok(warning);
+  assert.match(f.h.text(),/Apps with frontend assets/);
+  assert.match(warning.props.class,/dark:text-amber-400/);
+  assert.equal(f.h.button('Install version').props.disabled,false);
+  const compilerOnly=await harness(t,false,undefined,fixture.site,{...fixture.info,compiler_ready:false,frontend_ready:true,toolchain_ready:false});
+  assert.doesNotMatch(compilerOnly.h.text(),/Apps with frontend assets/);
 });
 
 test('installed-only and unhealthy Go states cannot start another installation or update', async t => {
@@ -237,7 +248,21 @@ test('site General selects a patch for the isolated site without saving general 
   await settle();
   assert.deepEqual(requests.map(([path]) => path), [endpoint + '/review', endpoint + '/apply']);
   assert.equal(requests.at(-1)[1].plan_id, fixture.sitePlan.id);
-  assert.match(h.text(), /Compiler selection saved for the next deployment/);
+  assert.doesNotMatch(h.text(), /Compiler selection saved for the next deployment/);
+});
+
+test('General keeps PHP directory editing and makes the managed Go public path read-only',async t=>{
+  const go=await harness(t,true);
+  assert.match(go.h.text(),/\.fluxo-go\/current\/public/);
+  assert.equal(go.h.find(n=>n.type==='input'&&n.value==='/public'),undefined);
+  go.h.button('Save settings').props.onClick();await settle();
+  const saved=go.requests.find(([kind])=>kind==='general-save');
+  assert.ok(saved);
+  assert.equal('web_root' in saved[2],false);
+  assert.equal('php_version' in saved[2],false);
+  const php=await harness(t,true,undefined,{...fixture.site,app_type:'laravel',php_version:'8.4',web_root:'/public'});
+  assert.doesNotMatch(php.h.text(),/\.fluxo-go\/current\/public|Go version/);
+  assert.ok(php.h.find(n=>n.type==='input'&&n.value==='/public'));
 });
 
 test('Versions table reviews a new-site default without installing or redeploying', async t => {

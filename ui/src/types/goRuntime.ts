@@ -1,6 +1,8 @@
 export interface GoRuntimeStatus {
   enabled: boolean;
   toolchain_ready: boolean;
+  compiler_ready?: boolean;
+  frontend_ready?: boolean;
   go_version: string;
   node_version: string;
   npm_version: string;

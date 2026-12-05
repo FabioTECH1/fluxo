@@ -10,17 +10,33 @@ import (
 )
 
 func TestDefaultBuildShowsStagesWithoutVerbosePackages(t *testing.T) {
-	for _, failed := range []bool{false, true} {
-		t.Run(map[bool]string{false: "success", true: "compiler failure"}[failed], func(t *testing.T) {
+	for _, scenario := range []string{"success", "compiler failure", "backend only", "frontend failure"} {
+		t.Run(scenario, func(t *testing.T) {
+			failed := scenario == "compiler failure"
+			frontend := scenario != "backend only"
 			root := t.TempDir()
 			artifact := filepath.Join(root, "release")
-			for _, dir := range []string{artifact, filepath.Join(root, "public")} {
+			directories := []string{artifact}
+			if frontend {
+				directories = append(directories, filepath.Join(root, "public"))
+			}
+			for _, dir := range directories {
 				if err := os.MkdirAll(dir, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if frontend {
+				if err := os.WriteFile(filepath.Join(root, "public", "app.js"), []byte("fixture asset"), 0644); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("fixture"), 0644); err != nil {
 				t.Fatal(err)
+			}
+			if frontend {
+				if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"scripts":{"build":"fixture"}}`), 0644); err != nil {
+					t.Fatal(err)
+				}
 			}
 			compiler := `#!/bin/bash
 case "$1" in
@@ -37,7 +53,7 @@ case "$1" in
   *) exit 91 ;;
 esac
 `
-			for name, script := range map[string]string{"compiler": compiler, "npm": "#!/bin/sh\nexit 0\n"} {
+			for name, script := range map[string]string{"compiler": compiler, "npm": "#!/bin/sh\nif [ \"$FAIL_FRONTEND\" = 1 ]; then echo 'fixture frontend error' >&2; exit 17; fi\n"} {
 				if err := os.WriteFile(filepath.Join(root, name), []byte(script), 0755); err != nil {
 					t.Fatal(err)
 				}
@@ -46,12 +62,22 @@ esac
 			if failed {
 				fail = "1"
 			}
+			frontendFail := "0"
+			if !frontend || scenario == "frontend failure" {
+				frontendFail = "1"
+			}
 			cmd := exec.Command("bash", "-euo", "pipefail", "-c", ApplicationCommands)
 			cmd.Dir = root
 			cmd.Env = []string{"PATH=" + root + ":/usr/bin:/bin", "FLUXO_SITE_PATH=" + root,
-				"FLUXO_ARTIFACT_PATH=" + artifact, "FLUXO_GO_COMPILER=" + filepath.Join(root, "compiler"), "FAIL_COMPILE=" + fail}
+				"FLUXO_ARTIFACT_PATH=" + artifact, "FLUXO_GO_COMPILER=" + filepath.Join(root, "compiler"), "FAIL_COMPILE=" + fail, "FAIL_FRONTEND=" + frontendFail}
 			output, err := cmd.CombinedOutput()
 			log := string(output)
+			if scenario == "frontend failure" {
+				if err == nil || !strings.Contains(log, "fixture frontend error") || strings.Contains(log, "Compiling Go application") {
+					t.Fatalf("frontend failure was hidden: %v\n%s", err, log)
+				}
+				return
+			}
 			if failed {
 				if err == nil || !strings.Contains(log, "fixture compilation error") || strings.Contains(log, "Go compilation completed") || strings.Contains(log, "Copying release files") {
 					t.Fatalf("compiler failure was hidden or continued: %v\n%s", err, log)
@@ -63,6 +89,12 @@ esac
 			}
 			previous := -1
 			for _, stage := range []string{"Downloading Go dependencies...", "Building frontend assets...", "Compiling Go application...", "Go compilation completed.", "Copying release files...", "Running database migrations..."} {
+				if !frontend && stage == "Building frontend assets..." {
+					if strings.Contains(log, stage) {
+						t.Fatal("backend-only build tried frontend tools")
+					}
+					continue
+				}
 				position := strings.Index(log, stage)
 				if position <= previous {
 					t.Fatalf("stage missing or out of order: %q\n%s", stage, log)
@@ -71,6 +103,15 @@ esac
 			}
 			if _, err := os.Stat(filepath.Join(artifact, "go.mod")); err != nil {
 				t.Fatal(err)
+			}
+			if info, err := os.Stat(filepath.Join(artifact, "public")); err != nil || !info.IsDir() {
+				t.Fatal("artifact has no public directory for activation")
+			}
+			if frontend {
+				asset, err := os.ReadFile(filepath.Join(artifact, "public", "app.js"))
+				if err != nil || string(asset) != "fixture asset" {
+					t.Fatal("frontend asset was not copied into the release")
+				}
 			}
 		})
 	}

@@ -228,47 +228,104 @@ test('actual overview uses the extracted PHP controller and resets it when switc
   assert.doesNotMatch(h.text(), /Laravel Features|Laravel v12.2.0/);
 });
 
-test('Go uses the shared switches and sends native feature requests', async t => {
-  const features = {
+async function goFixture(t, initial = core()) {
+  let features = {...initial}, approval = true;
+  const calls = [], confirmations = [], toasts = [], changed = [];
+  const props = vue.reactive({siteId:'7',deploymentStatus:'success'});
+  const visible = vue.ref(true);
+  const api = {getSiteFeatures:async id=>{calls.push(['read',id]);return {...features};}};
+  for (const [method,field] of [['Scheduler','scheduler_enabled'],['QueueWorker','queue_worker_enabled'],['Maintenance','in_maintenance']]) {
+    api['toggleSite'+method]=async(...args)=>{calls.push([method,...args]);features[field]=args[1];};
+  }
+  const Toggle = (await import(await loadVue(new URL('../src/components/ToggleSwitch.vue', import.meta.url)))).default;
+  const Card = await component('components/LaravelFeaturesCard.vue', { './ToggleSwitch.vue': Toggle });
+  const Go = await component('components/LaravelGoFeatures.vue', {
+    '../api/client':{apiClient:api},'./LaravelFeaturesCard.vue':Card,
+    '../composables/useConfirm':{useConfirm:()=>({confirm:async options=>{confirmations.push(options);return approval;}})},
+    '../composables/useToast':{useToast:()=>({addToast:(...args)=>toasts.push(args)})},
+  });
+  const h=host(),app=h.renderer.createApp({render:()=>visible.value?vue.h(Go,{...props,onChanged:()=>changed.push(props.siteId)}):null});
+  app.mount(h.root);t.after(()=>app.unmount());await settle();
+  const switches=()=>h.all().filter(n=>n.props.role==='switch');
+  return {h,api,props,visible,Card,switches,calls,confirmations,toasts,changed,
+    approve:value=>{approval=value;},state:value=>{features=value;}};
+}
+
+test('Go uses the shared switches and sends native feature requests after confirmation', async t => {
+  const f = await goFixture(t, {
     maintenance_available: true, in_maintenance: false,
     queue_worker_available: true, queue_worker_enabled: false,
     scheduler_available: false, scheduler_enabled: false,
     horizon_available: true, nightwatch_available: true, octane_available: true,
-  };
-  const calls = [];
-  const api = {
-    getSiteFeatures: async () => ({ ...features }),
-    toggleSiteQueueWorker: async (...args) => {
-      calls.push(['queue', ...args]);
-      features.queue_worker_enabled = args[1];
-    },
-    toggleSiteMaintenance: async (...args) => {
-      calls.push(['maintenance', ...args]);
-      features.in_maintenance = args[1];
-    },
-  };
-  const Toggle = (await import(await loadVue(new URL('../src/components/ToggleSwitch.vue', import.meta.url)))).default;
-  const Card = await component('components/LaravelFeaturesCard.vue', { './ToggleSwitch.vue': Toggle });
-  const Go = await component('components/LaravelGoFeatures.vue', {
-    '../api/client': { apiClient: api },
-    './LaravelFeaturesCard.vue': Card,
-    './ErrorAlert.vue': box,
   });
-  const h = host();
-  const app = h.renderer.createApp(Go, { siteId: '7' });
-  app.mount(h.root);
-  t.after(() => app.unmount());
+  assert.equal(f.switches().length, 2);
+  assert.doesNotMatch(f.h.text(), /Scheduler|Horizon|Nightwatch|Octane/);
+  f.switches()[0].props.onClick();
   await settle();
-  const switches = () => h.all().filter(node => node.props.role === 'switch');
-  assert.equal(switches().length, 2);
-  assert.doesNotMatch(h.text(), /Scheduler|Horizon|Nightwatch|Octane/);
-  switches()[0].props.onClick();
+  f.switches()[1].props.onClick();
   await settle();
-  switches()[1].props.onClick();
-  await settle();
-  assert.deepEqual(calls, [['queue', '7', true, {}], ['maintenance', '7', true]]);
-  assert.equal(switches()[0].props['aria-checked'], true);
-  assert.equal(switches()[1].props['aria-checked'], true);
+  assert.deepEqual(f.calls.filter(([kind])=>kind!=='read'), [['QueueWorker', '7', true, {}], ['Maintenance', '7', true]]);
+  assert.equal(f.switches()[0].props['aria-checked'], true);
+  assert.equal(f.switches()[1].props['aria-checked'], true);
+  assert.equal(f.confirmations.length,2);
+  assert.equal(f.confirmations[1].variant,'danger');
+  assert.ok(f.toasts.every(([,type])=>type==='success'));
+});
+
+test('Go and PHP render identical core feature rows without routine helper text',async t=>{
+  const php=await fixture(t);await php.flow.fetchFeatures();
+  const go=await goFixture(t);
+  const PHP=await component('components/LaravelPHPFeatures.vue',{'./LaravelFeaturesCard.vue':go.Card,'./QueueWorkerModal.vue':box});
+  const h=host(),app=h.renderer.createApp(PHP,{controller:php.flow});app.mount(h.root);t.after(()=>app.unmount());await settle();
+  assert.equal(go.h.text(),h.text());
+  assert.doesNotMatch(go.h.text(),/Run scheduled tasks|Run one worker|Show a maintenance page|Deploy the app/);
+  const rows=render=>render.all().filter(n=>n.props.role==='switch').map(n=>({
+    label:n.props['aria-label'],value:n.props['aria-checked'],disabled:n.props.disabled,
+    classes:n.props.class,rowClasses:n.parent.props.class,
+  }));
+  assert.deepEqual(rows(go.h),rows(h));
+  assert.deepEqual(rows(go.h).map(row=>row.label),['Scheduler','Queue Worker','Maintenance mode']);
+});
+
+test('Go cancellation keeps state unchanged and blocks duplicate actions during confirmation',async t=>{
+  const f=await goFixture(t);const pending=deferred();f.approve(pending.promise);
+  f.switches()[0].props.onClick();await settle();
+  assert.ok(f.switches().every(n=>n.props.disabled));
+  f.switches()[0].props.onClick();await settle();assert.equal(f.confirmations.length,1);
+  pending.resolve(false);await settle();
+  assert.deepEqual(f.calls.filter(([kind])=>kind!=='read'),[]);
+  assert.ok(f.switches().every(n=>!n.props['aria-checked']&&!n.props.disabled));
+  f.approve(false);f.switches()[2].props.onClick();await settle();
+  assert.deepEqual(f.calls.filter(([kind])=>kind!=='read'),[]);
+  assert.equal(f.changed.length,0);assert.equal(f.toasts.length,0);
+});
+
+test('Go reports read and mutation failures through shared notifications without false success',async t=>{
+  const f=await goFixture(t);
+  f.api.toggleSiteScheduler=async()=>{throw Error('Scheduler publication pending');};
+  f.switches()[0].props.onClick();await settle();
+  assert.equal(f.switches()[0].props['aria-checked'],false);
+  assert.deepEqual(f.toasts,[['Scheduler publication pending','error']]);
+  assert.equal(f.changed.length,0);
+  f.api.getSiteFeatures=async()=>{throw Error('Unavailable');};f.props.deploymentStatus='failed';await settle();
+  assert.equal(f.switches().length,0);
+  assert.match(f.toasts.at(-1)[0],/Could not check Laravel features/);
+  assert.doesNotMatch(f.h.text(),/Deploy the app/);
+});
+
+test('Go confirmations, reads and completions cannot affect a changed or unmounted site',async t=>{
+  const f=await goFixture(t);const pending=deferred();f.approve(pending.promise);
+  f.switches()[0].props.onClick();await settle();
+  f.props.siteId='8';await settle();f.props.siteId='7';await settle();
+  pending.resolve(true);await settle();
+  assert.deepEqual(f.calls.filter(([kind])=>kind!=='read'),[]);
+  const read=deferred();f.api.getSiteFeatures=()=>read.promise;f.props.deploymentStatus='running';await settle();
+  f.api.getSiteFeatures=async()=>({});f.props.siteId='9';await settle();
+  read.resolve(core());await settle();assert.equal(f.switches().length,0);
+  f.api.getSiteFeatures=async()=>core();f.props.deploymentStatus='success';await settle();
+  const completion=deferred();f.approve(true);f.api.toggleSiteMaintenance=()=>completion.promise;
+  f.switches()[2].props.onClick();await settle();f.visible.value=false;await settle();
+  completion.resolve();await settle();assert.equal(f.toasts.length,0);assert.equal(f.changed.length,0);
 });
 
 test('site creation keeps PHP defaults, enables Go after readiness, and clears Go-only settings on return', async t => {
@@ -358,7 +415,7 @@ for (const [engines, attach] of [[[],false], [['mysql'],false], [['postgres'],fa
     })};
     const Modal=await component('components/CreateSiteModal.vue',{
       '../api/client':{apiClient:{
-        get:async()=>({enabled:true,toolchain_ready:true}),
+        get:async()=>({enabled:true,compiler_ready:true,frontend_ready:false,toolchain_ready:false}),
         getSites:async()=>[],
         getDatabases:async()=>engines.flatMap(engine=>[{engine,name:'app_db',site_id:0,username:'app_user'},{engine,name:'taken',site_id:99}]),
         getDatabaseEngines:async()=>engines,getPhpVersions:async()=>['8.4'],getSettings:async()=>({default_php:'8.4'}),

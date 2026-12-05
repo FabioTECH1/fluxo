@@ -550,7 +550,7 @@ const goRuntime = ref<GoRuntimeStatus | null>(null);
 const goRuntimeLoading = ref(false);
 const goRuntimeError = ref('');
 let goRuntimeRequest = 0;
-const goReady = computed(() => goRuntime.value?.toolchain_ready === true);
+const goReady = computed(() => (goRuntime.value?.compiler_ready ?? goRuntime.value?.toolchain_ready) === true);
 const laravelLanguages = computed(() => [
   { label: 'PHP', value: 'laravel', disabled: false, hint: '' },
   { label: 'Rust', value: 'laravel-rust', disabled: true, hint: 'Coming soon' },

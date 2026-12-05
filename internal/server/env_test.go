@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +15,37 @@ import (
 
 	"fluxo/internal/database"
 )
+
+func TestGoEnvironmentSaveReportsRestartWithoutRunningPHP(t *testing.T) {
+	s, id := setupCommandsTest(t)
+	root := t.TempDir()
+	if _, err := database.DB.Exec("UPDATE sites SET path=?,app_type='laravel-go' WHERE id=?", root, id); err != nil {
+		t.Fatal(err)
+	}
+	content := "APP_KEY=keep-existing-key\nCUSTOM=new-value\n"
+	body, _ := json.Marshal(EnvRequest{Content: content})
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(body)))
+	request.SetPathValue("id", fmt.Sprint(id))
+	response := httptest.NewRecorder()
+	s.handleUpdateEnvWithCacheRunner(func(context.Context, time.Duration, string, string, string, ...string) (string, error) {
+		t.Fatal("Go environment save tried to run a PHP command")
+		return "", nil
+	}).ServeHTTP(response, request)
+	var result map[string]string
+	if response.Code != 200 {
+		t.Fatalf("save failed: %d", response.Code)
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["apply_status"] != "pending_restart" || result["cache_status"] != "skipped" {
+		t.Fatalf("misleading save response: %+v", result)
+	}
+	got, err := os.ReadFile(filepath.Join(root, ".env"))
+	if err != nil || string(got) != content {
+		t.Fatal("environment content changed")
+	}
+}
 
 func TestEnvironmentCachePreferencePersistsPerSite(t *testing.T) {
 	previous := database.DB

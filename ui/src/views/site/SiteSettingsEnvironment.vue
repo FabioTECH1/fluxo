@@ -46,6 +46,12 @@
         <ToggleSwitch v-if="site?.app_type === 'laravel'" v-model="cacheConfig" label="Rebuild configuration cache after saving" label-position="left" :disabled="saving || !loaded"
           description="Run php artisan config:cache after saving. This preference is saved per site with Save environment." />
 
+        <NoticeBanner v-if="site?.app_type === 'laravel-go'" message="After saving, restart the app and its queue worker, or deploy, to apply the changes.">
+          <template #actions>
+            <AppButton variant="secondary" size="sm" :to="`/sites/${siteId}/processes/daemons`">Open processes</AppButton>
+          </template>
+        </NoticeBanner>
+
         <div class="flex justify-end pt-2 border-t border-gray-100 dark:border-gray-800">
           <button @click="saveEnv" :disabled="saving || loading || !loaded"
             class="px-4 py-2 text-white bg-blue-600 rounded-lg shadow-sm hover:bg-blue-700 font-semibold text-sm transition-all disabled:opacity-50"
@@ -68,6 +74,8 @@ import { apiClient } from '../../api/client';
 import { useConfirm } from '../../composables/useConfirm';
 import ScriptEditor from '../../components/ScriptEditor.vue';
 import ToggleSwitch from '../../components/ToggleSwitch.vue';
+import NoticeBanner from '../../components/NoticeBanner.vue';
+import AppButton from '../../components/AppButton.vue';
 
 const route = useRoute();
 let siteId = route.params.id as string;
@@ -138,7 +146,7 @@ const saveEnv = async () => {
   saving.value = true;
   const requestedSiteId = siteId;
   const contentToSave = envContent.value;
-  const cacheAfterSave = cacheConfig.value;
+  const cacheAfterSave = site.value?.app_type === 'laravel-go' ? false : cacheConfig.value;
   const toastId = showToast({
     title: 'Saving environment',
     description: cacheAfterSave ? 'Saving the file and rebuilding the configuration cache. This may take a moment.' : 'This may take a moment.',
@@ -151,7 +159,14 @@ const saveEnv = async () => {
       initialCacheConfig.value = cacheAfterSave;
     }
 
-    if (cacheAfterSave) {
+    if (result?.apply_status === 'pending_restart') {
+      updateToast(toastId, {
+        title: 'Environment saved',
+        description: 'Restart the app and its queue worker, or deploy, to apply the changes.',
+        type: 'warning',
+        action: { label: 'Open processes', to: `/sites/${requestedSiteId}/processes/daemons` },
+      });
+    } else if (cacheAfterSave) {
       if (result?.cache_status === 'success') {
         updateToast(toastId, {
           title: 'Environment saved',

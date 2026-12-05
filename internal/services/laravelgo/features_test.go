@@ -1,11 +1,37 @@
 package laravelgo
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestCompilerReadinessIsIndependentOfFrontendTools(t *testing.T) {
+	status := ToolchainStatus{Enabled: true, GoVersion: "go1.27.4"}
+	if err := status.compilerProblem(); err != nil {
+		t.Fatal(err)
+	}
+	if status.problem() == nil {
+		t.Fatal("full starter readiness lost its frontend check")
+	}
+	if err := ValidateFrontendTools(context.Background(), t.TempDir(), "/nonexistent"); err != nil {
+		t.Fatalf("backend-only project needs frontend tools: %v", err)
+	}
+	status.GoVersion = "go1.26.3"
+	if status.compilerProblem() == nil {
+		t.Fatal("accepted an unsupported compiler")
+	}
+	status = ToolchainStatus{NodeVersion: "v24.11.0", NPMVersion: "11.6.1"}
+	if err := status.frontendProblem(); err != nil {
+		t.Fatal(err)
+	}
+	status.NPMVersion = "8.0.0"
+	if status.frontendProblem() == nil {
+		t.Fatal("accepted incompatible frontend tools")
+	}
+}
 
 func TestParseConsoleInventoryUsesExactListedCommands(t *testing.T) {
 	output := "Laravel for Go\n\nUsage: app [OPTIONS] <COMMAND>\n\nOptions:\n  --test  queue:work\n\nCommands:\n  down      Put the application into maintenance mode\n  up        Bring the application out of maintenance mode\n\n queue\n  queue:work-alike  queue:work\n\n schedule\n  schedule:run  Run the scheduled tasks\n"

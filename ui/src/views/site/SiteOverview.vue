@@ -157,7 +157,7 @@
             <p class="text-xs text-gray-400 dark:text-gray-500">PHP</p>
             <p class="text-sm font-mono text-gray-700 dark:text-gray-300">{{ site.php_version || 'Not set' }}</p>
           </div>
-          <div v-if="(site.app_type === 'node' && site.node_mode === 'server') || site.app_type === 'python'">
+          <div v-if="(site.app_type === 'node' && site.node_mode === 'server') || site.app_type === 'python' || site.app_type === 'laravel-go'">
             <p class="text-xs text-gray-400 dark:text-gray-500">Application port</p>
             <p class="text-sm font-mono text-gray-700 dark:text-gray-300">{{ site.app_port }}</p>
           </div>

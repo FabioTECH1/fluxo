@@ -757,9 +757,11 @@ Octane enablement cleanup remains pending; routing was not changed: Octane servi
 
 ## Environment save preference
 
-`GET /sites/{id}/env` returns `content` and the boolean `cache_config_after_save` preference. `POST /sites/{id}/env` accepts JSON such as `{"content":"APP_ENV=production\n","cache_config_after_save":true}`. The optional boolean defaults to false for new and existing sites; omitting it preserves and uses the saved preference. Enabling it on a non-Laravel site returns `400`. Missing sites return `404`; file or preference persistence failures return `500`.
+`GET /sites/{id}/env` returns `content` and the boolean `cache_config_after_save` preference. `POST /sites/{id}/env` accepts JSON such as `{"content":"APP_ENV=production\n","cache_config_after_save":true}`. The optional boolean defaults to false for new and existing sites; omitting it preserves and uses the saved preference. Enabling it on a site other than PHP Laravel returns `400`. Missing sites return `404`; file or preference persistence failures return `500`.
 
 After saving the file and preference, the endpoint automatically rebuilds Laravel's configuration cache when enabled, using the site's PHP version and active application directory with a two-minute timeout. It returns HTTP `200` with `status: "saved"` and `cache_status: "success"`, `"failed"`, or `"skipped"`. Failure also includes `cache_error` and does not roll back the environment save. No separate command request is needed, and automatic rebuilding does not create command-history entries. Explicit commands submitted through `/commands` retain their normal history behavior.
+
+For Laravel Go, saving returns `200` with `{"status":"saved","cache_status":"skipped","apply_status":"pending_restart"}`. The file is saved without restarting processes or running PHP commands. Restart the app and its queue worker through the existing Processes controls, or deploy, to apply the new environment.
 
 ## Managed Laravel Queue Worker
 
@@ -832,8 +834,8 @@ Panel-domain endpoints are grouped under `/settings/panel-domain`: `GET` returns
 ### Laravel Go sites
 
 Use `app_type: "laravel-go"` for the Laravel Go provisioner. It uses Go 1.27.x,
-Node.js compatible with the starter lockfile, npm 9 or newer, and managed
-`standard` deployment. Database attachment is optional; it does not affect compiler readiness. `install.sh --go` selects the pinned compiler for a fresh
+managed `standard` deployment. Projects with `package.json` also need compatible
+Node.js and npm 9 or newer. Backend-only projects do not require frontend tools. Database attachment is optional; it does not affect compiler readiness. `install.sh --go` selects the pinned compiler for a fresh
 Fluxo installation without putting it on the global PATH. Runtime > Go installs
 reviewed compatible patches side by side on existing panels. To use an
 operator-installed compiler, create the root-owned file
@@ -853,10 +855,10 @@ are disabled.
 query parameters, or body. It returns `200 OK` with `Cache-Control: no-store`
 and the observed build tools. `go_source` is `managed`, `configured`, or
 `path`. Missing tools are represented by empty version strings and
-`toolchain_ready: false`. An unauthenticated request returns `401`.
+`toolchain_ready: false`. `compiler_ready` checks only the enabled compatible Go compiler and is the site-creation gate. `frontend_ready` checks Node.js and npm independently; `toolchain_ready` retains the combined result. An unauthenticated request returns `401`.
 
 ```json
-{"enabled":true,"toolchain_ready":true,"go_version":"go1.27.4","node_version":"v24.11.0","npm_version":"11.6.1","go_source":"managed"}
+{"enabled":true,"toolchain_ready":true,"compiler_ready":true,"frontend_ready":true,"go_version":"go1.27.4","node_version":"v24.11.0","npm_version":"11.6.1","go_source":"managed"}
 ```
 
 ### Go toolchain updates
@@ -943,9 +945,17 @@ the provisioner uses native Go defaults. Existing editable managed application-c
 Success returns `200` with the ordinary site object (including `id`,
 `app_type: "laravel-go"`, `app_port`, `db_engine: "postgres"`,
 `deploy_script_mode: "managed"`, and empty `php_version`; no database password).
-Creation provisions source, environment and routing. The first ordinary
+Creation provisions source, environment and routing. For a new site, Fluxo starts
+with the repository’s `.env.example` when present, preserving custom settings,
+comments, a nonempty `APP_NAME` and any supplied `APP_KEY`. A missing or empty key
+receives a new random value. A missing example uses the built-in defaults. The
+example must be a regular, non-symlink file no larger than 1 MiB. Managed production,
+loopback host/port and database settings override their example values. Existing
+site environments are never merged or regenerated on upgrades or deployments.
+`APP_URL` initially uses HTTP, as PHP provisioning does; set the public HTTPS URL
+in Environment once SSL is active. The first ordinary
 `POST /sites/{id}/deploy` builds and starts the app (`202`, e.g.
-`{"deployment_id":42,"status":"pending"}`). It builds frontend assets and a
+`{"deployment_id":42,"status":"pending"}`). It builds frontend assets when `package.json` exists and a
 native binary, runs migrations when a local database was attached at creation,
 then performs a controlled restart and checks
 HTTP `/up`. With no attached database, the generated environment uses an empty
@@ -968,7 +978,10 @@ single-quoted in `.env`. Updating Fluxo does not rewrite existing sites' `.env`
 or deployment scripts.
 
 New Go sites receive spaced deployment commands with short build-stage messages.
-Compiler package names are not listed. Saved deployment scripts are not rewritten.
+Compiler package names are not listed. The new defaults skip npm for projects
+without `package.json`, skip a missing npm build script, and allow an absent
+`public` directory. A declared frontend build that fails still stops deployment.
+Saved deployment scripts are not rewritten.
 
 For Go sites, `POST /sites/{id}/commands` runs from `.fluxo-go/current`, with
 `APP_BASE_PATH` set to that deployed directory, as the `fluxo` user. It uses the
@@ -983,6 +996,13 @@ no command is started or recorded. The existing `400` invalid-command, `401`
 authentication, `404` missing-site and `500` command-start/history errors still apply.
 A completed command that exits unsuccessfully returns its history object with
 `status: "failed"`, rather than an HTTP error.
+
+`GET /sites/{id}/logs/list` uses the same Bearer header and a numeric site `id`,
+with no body or required query parameters. It returns `200` with readable sources
+such as `[{"id":"daemon-12","label":"Laravel Go Log","path":"/var/log/fluxo/fluxo-daemon-12.log","exists":true}]`.
+The managed Go application's log comes first when readable, followed by the
+site's Nginx logs and other sources. Source IDs, paths and saved selections are
+unchanged. Invalid IDs return `400`, a missing site `404`, and missing authentication `401`.
 
 A database-free creation request can omit all database fields:
 

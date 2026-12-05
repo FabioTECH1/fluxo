@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fluxo/internal/database"
+	"fluxo/internal/services/laravelgo"
 	sitepkg "fluxo/internal/services/site"
 	"fluxo/internal/syscmd"
 )
@@ -74,7 +75,7 @@ func (s *Server) handleUpdateEnvWithCacheRunner(run func(context.Context, time.D
 		}
 
 		if req.CacheConfigAfterSave != nil && *req.CacheConfigAfterSave && appType != "laravel" {
-			http.Error(w, "Configuration caching is only supported for Laravel sites", http.StatusBadRequest)
+			http.Error(w, "Configuration caching is only supported for PHP Laravel sites", http.StatusBadRequest)
 			return
 		}
 		if req.CacheConfigAfterSave != nil {
@@ -127,6 +128,9 @@ func (s *Server) handleUpdateEnvWithCacheRunner(run func(context.Context, time.D
 			}
 		}
 		response := map[string]string{"status": "saved", "cache_status": "skipped"}
+		if appType == laravelgo.AppType {
+			response["apply_status"] = "pending_restart"
+		}
 		if cacheAfterSave && appType == "laravel" {
 			if phpVersion == "" {
 				phpVersion = "8.4"

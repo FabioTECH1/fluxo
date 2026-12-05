@@ -398,6 +398,9 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 				if requirements.Workspace {
 					envMap["GOWORK"] = filepath.Join(sitePath, "go.work")
 				}
+				err = laravelgo.ValidateFrontendTools(deployCtx, sitePath, goBuildPath)
+			}
+			if err == nil {
 				envMap["GOENV"], envMap["GOTOOLCHAIN"], envMap["GOROOT"], envMap["GOFLAGS"] = "off", "local", "", ""
 				err = laravelgo.RecordCompiler(database.DB, deployID, goSelection.Version)
 			}

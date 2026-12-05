@@ -85,9 +85,15 @@ if [ "$("$FLUXO_GO_COMPILER" list -m -mod=readonly -f '{{if .Replace}}replaced{{
 fi
 
 # Build frontend assets.
-printf '\nBuilding frontend assets...\n'
-npm ci --no-audit --no-fund
-npm run build
+if [ -f package.json ]; then
+  printf '\nBuilding frontend assets...\n'
+  if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+    npm ci --no-audit --no-fund
+  else
+    npm install --no-audit --no-fund
+  fi
+  npm run --if-present build
+fi
 
 # Build the Go application.
 printf '\nCompiling Go application...\n'
@@ -96,7 +102,10 @@ printf 'Go compilation completed.\n'
 
 # Copy release files.
 printf '\nCopying release files...\n'
-cp -a public "$FLUXO_ARTIFACT_PATH/public"
+mkdir -p "$FLUXO_ARTIFACT_PATH/public"
+if [ -d public ]; then
+  cp -a public/. "$FLUXO_ARTIFACT_PATH/public/"
+fi
 cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"`
 
 // Sites without an attached database can configure SQLite or another connection

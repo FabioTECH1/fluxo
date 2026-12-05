@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fluxo/internal/database"
+	"fluxo/internal/services/laravelgo"
 	"fluxo/internal/services/site"
 	"fluxo/internal/syscmd"
 )
@@ -194,6 +195,17 @@ func (s *Server) handleDownloadLog() http.HandlerFunc {
 
 // handleSiteLogSources returns available log files for a specific site.
 func (s *Server) handleSiteLogSources() http.HandlerFunc {
+	return s.handleSiteLogSourcesWithReader(func(path string) bool {
+		file, err := os.Open(path)
+		if err != nil {
+			return false
+		}
+		file.Close()
+		return true
+	})
+}
+
+func (s *Server) handleSiteLogSourcesWithReader(readable func(string) bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		siteIDStr := r.PathValue("id")
 		siteID, err := strconv.Atoi(siteIDStr)
@@ -203,7 +215,7 @@ func (s *Server) handleSiteLogSources() http.HandlerFunc {
 		}
 
 		var domain, sitePath, appType, phpVer string
-		err = database.DB.QueryRow("SELECT domain, path, app_type, php_version FROM sites WHERE id = ?", siteID).Scan(&domain, &sitePath, &appType, &phpVer)
+		err = database.DB.QueryRow("SELECT domain, path, app_type, COALESCE(php_version, '') FROM sites WHERE id = ?", siteID).Scan(&domain, &sitePath, &appType, &phpVer)
 		if err != nil {
 			http.Error(w, "Site not found", http.StatusNotFound)
 			return
@@ -212,21 +224,26 @@ func (s *Server) handleSiteLogSources() http.HandlerFunc {
 		prov := site.Resolve(appType)
 		candidates := prov.LogSources(domain, sitePath, phpVer)
 		if appType == "node" || appType == "python" || appType == "laravel-go" {
-			rows, err := database.DB.Query("SELECT id, COALESCE(name, '') FROM daemons WHERE site_id = ? ORDER BY id ASC", siteID)
+			rows, err := database.DB.Query("SELECT id, COALESCE(name, ''), COALESCE(managed_kind, '') FROM daemons WHERE site_id = ? ORDER BY id ASC", siteID)
 			if err == nil {
 				for rows.Next() {
 					var daemonID int
-					var name string
-					if rows.Scan(&daemonID, &name) == nil {
+					var name, kind string
+					if rows.Scan(&daemonID, &name, &kind) == nil {
 						label := name
 						if label == "" {
 							label = "Daemon"
 						}
-						candidates = append(candidates, site.LogSource{
+						source := site.LogSource{
 							ID:    fmt.Sprintf("daemon-%d", daemonID),
 							Label: label + " Log",
 							Path:  fmt.Sprintf("/var/log/fluxo/fluxo-daemon-%d.log", daemonID),
-						})
+						}
+						if appType == laravelgo.AppType && kind == laravelgo.AppKind {
+							candidates = append([]site.LogSource{source}, candidates...)
+						} else {
+							candidates = append(candidates, source)
+						}
 					}
 				}
 				rows.Close()
@@ -249,9 +266,7 @@ func (s *Server) handleSiteLogSources() http.HandlerFunc {
 
 		result := make([]site.LogSource, 0, len(candidates))
 		for _, c := range candidates {
-			f, err := os.Open(c.Path)
-			if err == nil {
-				f.Close()
+			if readable(c.Path) {
 				c.Exists = true
 				result = append(result, c)
 			}
