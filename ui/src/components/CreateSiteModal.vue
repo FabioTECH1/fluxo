@@ -57,7 +57,7 @@
             </label>
           </div>
           <p v-if="!goReady" class="mt-2 text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
-            {{ goRuntimeLoading ? 'Checking Go build tools…' : 'Go requires compatible build tools and PostgreSQL.' }}
+            {{ goRuntimeLoading ? 'Checking Go build tools…' : 'Go requires compatible build tools.' }}
             <template v-if="!goRuntimeLoading">
               <RouterLink to="/runtime/go" class="text-blue-600 hover:underline dark:text-blue-400">Check Go setup</RouterLink>
               <button type="button" class="ml-2 text-blue-600 hover:underline dark:text-blue-400" @click="refreshGoRuntime">Check again</button>
@@ -66,35 +66,21 @@
         </FormGroup>
       </div>
 
-      <div v-if="form.app_type === 'node' && !nodeRuntimeLoading && !nodeRuntime?.toolchain_ready" class="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-900 dark:bg-amber-950/30" aria-live="polite">
-        <p class="text-sm font-semibold text-amber-900 dark:text-amber-200">Node.js toolchain required</p>
-        <p class="mt-1 text-xs text-amber-800 dark:text-amber-300">{{ nodeRuntimeRequirementMessage }}</p>
-        <div class="mt-3 flex flex-wrap items-center gap-3">
-          <a :href="nodeRuntimeHref" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 rounded-lg bg-amber-900 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-amber-800 focus:outline-none focus:ring-2 focus:ring-amber-600 focus:ring-offset-2 dark:bg-amber-300 dark:text-amber-950 dark:hover:bg-amber-200">
-            Open Node.js Runtime
-            <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14 5h5v5M10 14L19 5M19 14v5H5V5h5" /></svg>
-          </a>
-          <button type="button" :disabled="nodeRuntimeLoading" class="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900 hover:text-amber-700 disabled:cursor-wait disabled:opacity-60 dark:text-amber-200 dark:hover:text-amber-100" @click="refreshNodeRuntime">
-            <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M5.5 15a7 7 0 0011.7 2.6L20 15M4 9l2.8-2.6A7 7 0 0118.5 9" /></svg>
-            Check again
-          </button>
-        </div>
-      </div>
+      <p v-if="form.app_type === 'node' && (nodeRuntimeLoading || !nodeRuntime?.toolchain_ready)" class="mb-5 text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
+        {{ nodeRuntimeLoading ? 'Checking Node.js build tools…' : nodeRuntimeRequirementMessage }}
+        <template v-if="!nodeRuntimeLoading">
+          <a :href="nodeRuntimeHref" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline dark:text-blue-400">Open Node.js Runtime</a>
+          <button type="button" class="ml-2 text-blue-600 hover:underline dark:text-blue-400" @click="refreshNodeRuntime">Check again</button>
+        </template>
+      </p>
 
-      <div v-if="form.app_type === 'python' && !pythonRuntimeLoading && !pythonRuntime?.toolchain_ready" class="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-900 dark:bg-amber-950/30" aria-live="polite">
-        <p class="text-sm font-semibold text-amber-900 dark:text-amber-200">Python application support required</p>
-        <p class="mt-1 text-xs text-amber-800 dark:text-amber-300">{{ pythonRuntimeRequirementMessage }}</p>
-        <div class="mt-3 flex flex-wrap items-center gap-3">
-          <a :href="pythonRuntimeHref" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 rounded-lg bg-amber-900 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-amber-800 focus:outline-none focus:ring-2 focus:ring-amber-600 focus:ring-offset-2 dark:bg-amber-300 dark:text-amber-950 dark:hover:bg-amber-200">
-            Open Python Runtime
-            <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14 5h5v5M10 14L19 5M19 14v5H5V5h5" /></svg>
-          </a>
-          <button type="button" :disabled="pythonRuntimeLoading" class="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900 hover:text-amber-700 disabled:cursor-wait disabled:opacity-60 dark:text-amber-200 dark:hover:text-amber-100" @click="refreshPythonRuntime">
-            <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M5.5 15a7 7 0 0011.7 2.6L20 15M4 9l2.8-2.6A7 7 0 0118.5 9" /></svg>
-            Check again
-          </button>
-        </div>
-      </div>
+      <p v-if="form.app_type === 'python' && (pythonRuntimeLoading || !pythonRuntime?.toolchain_ready)" class="mb-5 text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
+        {{ pythonRuntimeLoading ? 'Checking Python build tools…' : pythonRuntimeRequirementMessage }}
+        <template v-if="!pythonRuntimeLoading">
+          <a :href="pythonRuntimeHref" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline dark:text-blue-400">Open Python Runtime</a>
+          <button type="button" class="ml-2 text-blue-600 hover:underline dark:text-blue-400" @click="refreshPythonRuntime">Check again</button>
+        </template>
+      </p>
 
       <div v-if="form.app_type === 'node'" class="mb-5 space-y-4">
         <FormGroup label="Preset">
@@ -216,10 +202,10 @@
       </div>
 
       <div v-if="supportsDatabase && selectableDbEngines.length > 0" class="mb-5">
-        <ToggleSwitch v-if="form.app_type !== 'wordpress' && form.app_type !== 'laravel-go'" v-model="connectDb" label="Connect database" />
+        <ToggleSwitch v-if="form.app_type !== 'wordpress'" v-model="connectDb" label="Connect database" />
         <div v-else>
-          <p class="text-sm font-semibold text-gray-800 dark:text-gray-100">{{ form.app_type === 'laravel-go' ? 'Laravel Go database' : 'WordPress database' }}</p>
-          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ form.app_type === 'laravel-go' ? 'Select or create a PostgreSQL database.' : 'Select or create a MySQL database for WordPress.' }}</p>
+          <p class="text-sm font-semibold text-gray-800 dark:text-gray-100">WordPress database</p>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Select or create a MySQL database for WordPress.</p>
         </div>
 
         <div v-if="connectDb" class="mt-4 space-y-4">
@@ -245,10 +231,6 @@
               <button type="button" @click="showAddDbModal = true" class="w-full px-4 py-2 text-white bg-blue-600 rounded-lg hover:bg-blue-700 font-medium shadow-sm transition-colors text-sm whitespace-nowrap sm:w-auto">Add Database</button>
             </div>
             <p v-if="databaseOptionsError" class="mt-2 text-xs text-red-600 dark:text-red-400">{{ databaseOptionsError }}</p>
-            <p v-else-if="!databaseOptionsLoading && selectableDbs.length === 0" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-              No unassigned {{ form.db_engine === 'mysql' ? 'MySQL' : 'PostgreSQL' }} databases are available. Create one to continue.
-            </p>
-            <p v-if="!databaseOptionsLoading && filteredDbs.some((db: any) => Number(db.site_id || 0))" class="mt-2 text-xs text-gray-500 dark:text-gray-400">Databases already connected to a site are shown but cannot be selected for another site.</p>
           </div>
 
           <div v-if="selectedDb" class="grid gap-4 rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50 sm:grid-cols-2">
@@ -565,7 +547,7 @@ let pythonRuntimeRefreshQueued = false;
 const goRuntime = ref<GoRuntimeStatus | null>(null);
 const goRuntimeLoading = ref(false);
 let goRuntimeRequest = 0;
-const goReady = computed(() => goRuntime.value?.toolchain_ready === true && dbEngines.value.includes('postgres'));
+const goReady = computed(() => goRuntime.value?.toolchain_ready === true);
 const laravelLanguages = computed(() => [
   { label: 'PHP', value: 'laravel', disabled: false, hint: '' },
   { label: 'Rust', value: 'laravel-rust', disabled: true, hint: 'Coming soon' },
@@ -804,7 +786,6 @@ const selectableDbs = computed(() => filteredDbs.value.filter((db: any) => !Numb
 
 const selectableDbEngines = computed(() => {
   if (form.value.app_type === 'wordpress') return dbEngines.value.filter(engine => engine === 'mysql');
-  if (form.value.app_type === 'laravel-go') return dbEngines.value.filter(engine => engine === 'postgres');
   return dbEngines.value;
 });
 
@@ -821,8 +802,8 @@ watch(() => form.value.app_type, (newType, oldType) => {
   }
   if (newType === 'laravel-go') {
     setZddEnabled(false);
-    connectDb.value = true;
-    form.value.db_engine = 'postgres';
+    connectDb.value = false;
+    form.value.db_engine = dbEngines.value[0] || '';
     form.value.app_port = 8080;
   } else if (oldType === 'laravel-go') {
     setZddEnabled(true);
@@ -1093,8 +1074,7 @@ const fetchVersionsAndRepos = async () => {
     const engines = await apiClient.getDatabaseEngines();
     dbEngines.value = (engines || []).filter((e: string) => e === 'mysql' || e === 'postgres');
     if (dbEngines.value.length > 0) {
-      form.value.db_engine = form.value.app_type === 'laravel-go' ? 'postgres'
-        : form.value.app_type === 'wordpress' && dbEngines.value.includes('mysql') ? 'mysql' : dbEngines.value[0];
+      form.value.db_engine = form.value.app_type === 'wordpress' && dbEngines.value.includes('mysql') ? 'mysql' : dbEngines.value[0];
     }
   } catch(e) { console.error(e); }
 
@@ -1164,7 +1144,7 @@ const submit = () => {
     return;
   }
   if (goCreationBlocked.value) {
-    error.value = 'Laravel Go needs compatible build tools, PostgreSQL, a source repository, and an application port.';
+    error.value = 'Laravel Go needs compatible build tools, a source repository, and an application port.';
     return;
   }
   if (zddEnabled.value && !form.value.repository) {

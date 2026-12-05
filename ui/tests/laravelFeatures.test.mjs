@@ -330,13 +330,114 @@ test('site creation keeps PHP defaults, enables Go after readiness, and clears G
   choose('laravel-go');
   await settle();
   assert.equal(radio('laravel-go').checked, true);
-  assert.match(h.text(), /Application Port|Laravel Go database/);
-  assert.match(h.text(), /Laravel Go database/);
+  assert.match(h.text(), /Application Port/);
+  assert.doesNotMatch(h.text(), /Laravel Go database|Select or create a PostgreSQL database/);
   assert.doesNotMatch(h.text(), /PHP Version|Install Composer dependencies/);
-  assert.equal(h.find(node => node.props.value === 'postgres' && node.props.type === 'radio').checked, true);
+  assert.equal(h.find(node => node.props.value === 'postgres' && node.props.type === 'radio'), undefined, 'database connection starts off');
   choose('laravel');
   await settle();
   assert.equal(radio('laravel').checked, true);
   assert.match(h.text(), /PHP Version/);
   assert.doesNotMatch(h.text(), /Laravel Go database/);
+});
+
+for (const [engines, attach] of [[[],false], [['mysql'],false], [['postgres'],false], [['mysql','postgres'],false], [['mysql'],true], [['postgres'],true]]) {
+  test(`Go creation ${attach ? 'connects' : 'does not require'} a database: ${engines.join(',') || 'none'}`, async t => {
+    const oldWindow=globalThis.window, oldDocument=globalThis.document;
+    globalThis.window={addEventListener(){},removeEventListener(){}};
+    globalThis.document={addEventListener(){},removeEventListener(){}};
+    let app;
+    t.after(()=>{app?.unmount();globalThis.window=oldWindow;globalThis.document=oldDocument;});
+    const emitted=[];
+    const toggle={props:['modelValue','label'],emits:['update:modelValue'],setup:(p,{emit})=>()=>vue.h('button',{
+      'data-toggle':p.label,'aria-pressed':p.modelValue,onClick:()=>emit('update:modelValue',!p.modelValue),
+    },p.label)};
+    const search={props:['modelValue','placeholder'],emits:['update:modelValue'],setup:(p,{emit})=>()=>vue.h('input',{
+      placeholder:p.placeholder,value:p.modelValue,onInput:event=>emit('update:modelValue',event.target.value),
+    })};
+    const Modal=await component('components/CreateSiteModal.vue',{
+      '../api/client':{apiClient:{
+        get:async()=>({enabled:true,toolchain_ready:true}),
+        getDatabases:async()=>engines.flatMap(engine=>[{engine,name:'app_db',site_id:0,username:'app_user'},{engine,name:'taken',site_id:99}]),
+        getDatabaseEngines:async()=>engines,getPhpVersions:async()=>['8.4'],getSettings:async()=>({default_php:'8.4'}),
+        getGithubAccounts:async()=>[{id:1,name:'Owner'}],getGithubRepos:async()=>[{full_name:'owner/app'}],
+        getGithubBranches:async()=>[{name:'main'}],
+      }},
+      '../types/domain':{classifyWWWDomain:async()=>({isSubdomain:false,defaultRedirect:'none'}),wwwRedirectSummary:()=>''},
+      '../composables/useToast':{useToast:()=>({addToast(){}})},
+      './BaseModal.vue':box,'./AppButton.vue':box,'./ErrorAlert.vue':{props:['message'],setup:p=>()=>vue.h('p',p.message)},
+      './FormGroup.vue':box,'./SearchSelect.vue':search,'./ToggleSwitch.vue':toggle,
+      './AppTypeIcon.vue':box,'./DomainConfigurationModal.vue':box,
+    });
+    const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:box},{path:'/runtime/go',component:box}]});
+    await router.push('/');const h=host();app=h.renderer.createApp(Modal,{modelValue:true,'onSubmit-create':payload=>emitted.push(payload)});
+    app.use(router);app.mount(h.root);await settle();await settle();
+    const assign=(node,value)=>{assert.ok(node);node[Object.getOwnPropertySymbols(node).find(key=>key.description==='_assign')](value);};
+    const go=h.find(n=>n.props.name==='create-site-laravel-language'&&n.props.value==='laravel-go');
+    assert.equal(go.props.disabled,false);assign(go,'laravel-go');await settle();
+    assign(h.find(n=>n.props.placeholder==='example.com'),'go.example.test');
+    h.find(n=>n.props.placeholder==='Select a repository').props.onInput({target:{value:'owner/app'}});await settle();
+    const submit=()=>h.find(n=>n.type==='form').props.onSubmit({preventDefault(){}});
+    const connect=()=>h.find(n=>n.props['data-toggle']==='Connect database');
+    assert.doesNotMatch(h.text(),/Laravel Go database|Select or create a PostgreSQL database|No unassigned|Databases already connected/);
+    if(!engines.length){assert.equal(connect(),undefined);}else{
+      assert.equal(connect().props['aria-pressed'],false);
+      connect().props.onClick();await settle();
+      // Both installed engines are offered. Previously only postgres appeared.
+      for(const engine of engines) assert.ok(h.find(n=>n.props.type==='radio'&&n.props.value===engine));
+      const picker=h.find(n=>n.type==='select'&&n.children.some(c=>c.props.value===engines[0]+':app_db'));
+      assert.ok(picker);
+      assert.equal(picker.children.find(n=>n.props.value===engines[0]+':taken').props.disabled,true);
+      assign(picker,engines[0]+':app_db');await settle();
+      assign(h.find(n=>n.props.placeholder==='Enter the database user password'),'test_password');await settle();
+      // A checked connection is valid; turning it off must remove its secrets.
+      assert.equal(connect().props['aria-pressed'],true);
+      if(attach){
+        submit();await settle();
+        assert.equal(emitted.length,1);
+        assert.equal(emitted[0].db_engine,engines[0]);
+        assert.equal(emitted[0].database_name,'app_db');
+        assert.equal(emitted[0].database_user,'app_user');
+        assert.equal(emitted[0].database_password,'test_password');
+        return;
+      }
+      connect().props.onClick();await settle();
+    }
+    submit();await settle();
+    assert.equal(emitted.length,1);
+    assert.equal(emitted[0].app_type,'laravel-go');
+    assert.equal(emitted[0].repository,'owner/app');
+    for(const field of ['database_name','database_user','database_password','db_engine']) assert.equal(field in emitted[0],false,field);
+  });
+}
+
+test('Python and Node setup use plain Runtime and Check again links and retain readiness blocking',async t=>{
+  const oldWindow=globalThis.window,oldDocument=globalThis.document;
+  globalThis.window={addEventListener(){},removeEventListener(){}};globalThis.document={addEventListener(){},removeEventListener(){}};
+  let app;t.after(()=>{app?.unmount();globalThis.window=oldWindow;globalThis.document=oldDocument;});
+  const readiness={python:false,node:false};const reads=[];
+  const Modal=await component('components/CreateSiteModal.vue',{
+    '../api/client':{apiClient:{get:async path=>{reads.push(path);const kind=path.includes('/python/')?'python':'node';return {toolchain_ready:readiness[kind],missing:['tool']};},invalidate(){},
+      getDatabases:async()=>[],getDatabaseEngines:async()=>[],getPhpVersions:async()=>['8.4'],getSettings:async()=>({}),getGithubAccounts:async()=>[]}},
+    '../types/domain':{classifyWWWDomain:async()=>({isSubdomain:false}),wwwRedirectSummary:()=>''},
+    '../composables/useToast':{useToast:()=>({addToast(){}})},
+    './BaseModal.vue':{props:['confirmDisabled'],setup:(p,{slots})=>()=>vue.h('section',{'data-blocked':p.confirmDisabled},slots.default?.())},
+    './AppButton.vue':box,'./ErrorAlert.vue':box,'./FormGroup.vue':box,'./SearchSelect.vue':box,'./ToggleSwitch.vue':box,'./AppTypeIcon.vue':box,'./DomainConfigurationModal.vue':box,
+  });
+  const router=createRouter({history:createMemoryHistory(),routes:['/','/runtime/python','/runtime/node','/settings/source-control'].map(path=>({path,component:box}))});
+  await router.push('/');const h=host();app=h.renderer.createApp(Modal,{modelValue:true});app.use(router);app.mount(h.root);await settle();
+  for(const [kind,label] of [['python','Python'],['node','Node.js']]){
+    const select=h.find(n=>n.props.id==='create-site-app-type');
+    select[Object.getOwnPropertySymbols(select).find(key=>key.description==='_assign')](kind);await settle();
+    const link=h.find(n=>n.type==='a'&&n.props.href==='/runtime/'+kind);
+    assert.ok(link);assert.equal(link.text,`Open ${label} Runtime`);
+    assert.equal(link.parent.type,'p');assert.doesNotMatch(link.props.class,/bg-amber|rounded/);
+    assert.equal(h.find(n=>n.type==='section').props['data-blocked'],true);
+    const before=reads.filter(path=>path.endsWith('/'+kind+'/info')).length;
+    readiness[kind]=true;
+    h.button('Check again').props.onClick();await settle();
+    assert.equal(reads.filter(path=>path.endsWith('/'+kind+'/info')).length,before+1);
+    assert.equal(h.find(n=>n.type==='a'&&n.props.href==='/runtime/'+kind),undefined);
+    assert.equal(h.find(n=>n.type==='section').props['data-blocked'],false);
+  }
 });

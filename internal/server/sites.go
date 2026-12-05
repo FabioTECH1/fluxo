@@ -142,9 +142,6 @@ func validateSiteDatabaseCredentials(req CreateSiteRequest) error {
 	if req.DatabaseName != "" && !databaseCapable {
 		return fmt.Errorf("database connections are not supported for this application type")
 	}
-	if req.AppType == laravelgo.AppType && (req.DBEngine != "postgres" || req.DatabaseName == "") {
-		return fmt.Errorf("Laravel Go requires a dedicated PostgreSQL database")
-	}
 	if req.DatabaseName == "" {
 		if req.AppType == "wordpress" {
 			return fmt.Errorf("WordPress requires a database")

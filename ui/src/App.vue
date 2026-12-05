@@ -244,6 +244,7 @@
     <PHPUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
     <NginxUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
     <NodeUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
+    <GoUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
 
     <!-- Main Content Panel -->
     <main class="flex-1 bg-gray-50 dark:bg-gray-950">
@@ -289,6 +290,7 @@ import UpdateAvailableBanner from './components/UpdateAvailableBanner.vue';
 import ServerSystemNotice from './components/ServerSystemNotice.vue';
 import PHPUpdateNotice from './components/PHPUpdateNotice.vue';
 import NodeUpdateNotice from './components/NodeUpdateNotice.vue';
+import GoUpdateNotice from './components/GoUpdateNotice.vue';
 import NginxUpdateNotice from './components/NginxUpdateNotice.vue';
 import { apiClient } from './api/client';
 import { useTheme } from './composables/useTheme';

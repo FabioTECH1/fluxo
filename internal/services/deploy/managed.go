@@ -27,6 +27,9 @@ fi`
 func GenerateApplicationCommands(appType string, hasDatabase bool) string {
 	switch appType {
 	case laravelgo.AppType:
+		if !hasDatabase {
+			return laravelgo.ApplicationBuildCommands
+		}
 		return laravelgo.ApplicationCommands
 	case "laravel":
 		commands := `if [ -f composer.json ]; then

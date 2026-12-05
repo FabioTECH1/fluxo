@@ -52,6 +52,25 @@ func CheckConnection() error {
 	return nil
 }
 
+// DatabaseURLScheme identifies the local SQL dialect without changing it.
+func DatabaseURLScheme(ctx context.Context) (string, error) {
+	db, err := openAdmin()
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var version string
+	if err := db.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version); err != nil {
+		return "", fmt.Errorf("could not identify the selected MySQL server: %w", err)
+	}
+	if strings.Contains(strings.ToLower(version), "mariadb") {
+		return "mariadb", nil
+	}
+	return "mysql", nil
+}
+
 func LocalAccountExists(user, host string) (bool, error) {
 	if !safeinput.ValidateDBIdent(user) || (host != LocalTCPHost && host != "localhost") {
 		return false, fmt.Errorf("invalid local database account")

@@ -13,23 +13,32 @@ import (
 
 	gitservice "fluxo/internal/services/git"
 	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/mysql"
 	"fluxo/internal/services/nginx"
 	"fluxo/internal/syscmd"
 )
 
 type LaravelGoApp struct{}
 
-func (*LaravelGoApp) DefaultWebRoot() string                    { return "/public" }
-func (*LaravelGoApp) DefaultDeployScript(_, _, _ string) string { return laravelgo.ApplicationCommands }
+func (*LaravelGoApp) DefaultWebRoot() string { return "/public" }
+func (*LaravelGoApp) DefaultDeployScript(_, _, _ string) string {
+	return laravelgo.ApplicationBuildCommands
+}
 
 func (*LaravelGoApp) DefaultEnv(req ProvisionRequest) string {
 	databaseURL := ""
+	session, cache, queue := "cookie", "memory", "sync"
 	if req.DatabaseName != "" {
-		u := url.URL{Scheme: "postgres", Host: "127.0.0.1:5432", Path: "/" + req.DatabaseName,
+		port := "5432"
+		if req.DatabaseEngine == "mysql" || req.DatabaseEngine == "mariadb" {
+			port = "3306"
+		}
+		u := url.URL{Scheme: req.DatabaseEngine, Host: "127.0.0.1:" + port, Path: "/" + req.DatabaseName,
 			User: url.UserPassword(req.DatabaseUser, req.DatabasePassword)}
 		databaseURL = strings.ReplaceAll(u.String(), "'", "%27")
+		session, cache, queue = "database", "database", "database"
 	}
-	return fmt.Sprintf("APP_NAME=Fluxo\nAPP_ENV=production\nAPP_DEBUG=false\nAPP_KEY=\nAPP_URL=http://%s\nDATABASE_URL='%s'\nSERVER_HOST=127.0.0.1\nSERVER_PORT=%d\nLOG_CHANNEL=stderr\nINERTIA_SSR=false\nSESSION_DRIVER=database\nCACHE_STORE=database\nQUEUE_CONNECTION=database\n", req.Domain, databaseURL, req.AppPort)
+	return fmt.Sprintf("APP_NAME=Fluxo\nAPP_ENV=production\nAPP_DEBUG=false\nAPP_KEY=\nAPP_URL=http://%s\nDATABASE_URL='%s'\nSERVER_HOST=127.0.0.1\nSERVER_PORT=%d\nLOG_CHANNEL=stderr\nINERTIA_SSR=false\nSESSION_DRIVER=%s\nCACHE_STORE=%s\nQUEUE_CONNECTION=%s\n", req.Domain, databaseURL, req.AppPort, session, cache, queue)
 }
 
 func (*LaravelGoApp) LogSources(domain, sitePath, _ string) []LogSource {
@@ -43,8 +52,23 @@ func (app *LaravelGoApp) Provision(ctx context.Context, req ProvisionRequest) er
 	if !laravelgo.Enabled() {
 		return fmt.Errorf("Laravel Go is disabled. Check Runtime > Go.")
 	}
-	if req.DeploymentStrategy != "standard" || req.Repository == "" || req.DatabaseEngine != "postgres" {
-		return fmt.Errorf("Laravel Go requires standard deployment, a source repository and PostgreSQL")
+	if req.DeploymentStrategy != "standard" || req.Repository == "" {
+		return fmt.Errorf("Laravel Go requires standard deployment and a source repository")
+	}
+	if req.DatabaseName != "" {
+		switch req.DatabaseEngine {
+		case "postgres":
+		case "mysql":
+			// The panel groups MySQL and MariaDB together. Laravel Go needs the
+			// actual dialect in its URL for schema and query generation.
+			scheme, err := mysql.DatabaseURLScheme(ctx)
+			if err != nil {
+				return err
+			}
+			req.DatabaseEngine = scheme
+		default:
+			return fmt.Errorf("select MySQL or PostgreSQL, or leave the database disconnected")
+		}
 	}
 	sitePath := filepath.Join("/home/fluxo", req.Domain)
 	if err := os.Mkdir(sitePath, 0755); err != nil {

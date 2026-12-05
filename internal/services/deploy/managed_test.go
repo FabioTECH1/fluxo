@@ -262,3 +262,15 @@ func TestMigrateApplicationCommandDefaultsPreservesCustomScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLaravelGoApplicationCommandsOnlyMigrateWithAttachedDatabase(t *testing.T) {
+	without := GenerateApplicationCommands("laravel-go", false)
+	with := GenerateApplicationCommands("laravel-go", true)
+	if strings.Contains(without, "./app migrate") || !strings.Contains(with, "./app migrate --force") {
+		t.Fatal("Go migration does not follow database attachment")
+	}
+	custom := without + "\n# owner adds SQLite migrations here\n"
+	if NormalizeApplicationCommands("laravel-go", custom, true) != custom {
+		t.Fatal("changed an existing Go deployment script")
+	}
+}

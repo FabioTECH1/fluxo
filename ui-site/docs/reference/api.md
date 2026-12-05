@@ -793,7 +793,7 @@ Use the toggle to remove its owned cron; generic cron DELETE returns `409`. Whil
 
 `POST /sites` requires an `app_type` of `laravel`, `laravel-go`, `php`, `wordpress`, `node`, `python`, or `html`. Choose it as a provisioning contract rather than an editable label. After creation, `PUT /sites/{id}` may omit `app_type` or repeat the current value for compatibility with older clients, but a different value returns `409 Conflict`. The deployment strategy follows the same immutable-after-creation rule. Other compatible settings, such as PHP version, repository, branch, web root, and runtime-specific options, remain editable.
 
-Laravel, PHP, and Python creation requests may omit database fields. WordPress creation requires MySQL/MariaDB. Whenever `database_name` is supplied, `database_user` and `database_password` are also required, the user must not be a `fluxo`, `root`, or `postgres` control-plane identity, and Fluxo verifies that the supplied account can access the selected database before provisioning. PHP and Python site creation rejects database passwords containing a single quote. Laravel Go stores its PostgreSQL credentials in a URL.
+Laravel, Laravel Go, PHP, and Python creation requests may omit database fields. WordPress creation requires MySQL/MariaDB. Whenever `database_name` is supplied, `database_user` and `database_password` are also required, the user must not be a `fluxo`, `root`, or `postgres` control-plane identity, and Fluxo verifies that the supplied account can access the selected database before provisioning. PHP and Python site creation rejects database passwords containing a single quote. Laravel Go stores the selected MySQL/MariaDB or PostgreSQL connection in a URL. Omitting a database does not require a database server.
 
 Python creation accepts `python_preset` (`django`, `flask`, `fastapi`, or `generic`), `python_entrypoint`, a relative `app_directory`, `package_manager` (`pip` or `uv`), `build_command`, `start_command`, and `app_port`. Generic repository-backed applications require an explicit start command. The Python runtime endpoints are `GET /server/python/info`, `POST /server/python/install`, `POST /server/python/restart`, and `POST /server/python/remove`.
 
@@ -804,8 +804,8 @@ Panel-domain endpoints are grouped under `/settings/panel-domain`: `GET` returns
 ### Laravel Go sites
 
 Use `app_type: "laravel-go"` for the Laravel Go provisioner. It uses Go 1.27.x,
-Node.js compatible with the starter lockfile, npm 9 or newer, PostgreSQL, and managed
-`standard` deployment. `install.sh --go` selects the pinned compiler for a fresh
+Node.js compatible with the starter lockfile, npm 9 or newer, and managed
+`standard` deployment. Database attachment is optional; it does not affect compiler readiness. `install.sh --go` selects the pinned compiler for a fresh
 Fluxo installation without putting it on the global PATH. Runtime > Go installs
 reviewed compatible patches side by side on existing panels. To use an
 operator-installed compiler, create the root-owned file
@@ -896,10 +896,13 @@ Go deployment responses include `go_compiler_version` once a build starts and
 
 `POST /sites` uses Bearer authentication and `Content-Type: application/json`,
 with no query parameters. Required fields are `domain` (valid unused hostname),
-`app_type`, `repository` (`owner/repository`), `app_port` (valid unused port), `db_engine: "postgres"`,
-`database_name` (existing unassigned database), `database_user` (dedicated
-application role) and `database_password`. The supplied role must access that
-database. Optional fields are `github_account_id` (an existing source account; omission uses the first connected account), `branch` (default `main`), `deployment_strategy`
+`app_type`, `repository` (`owner/repository`) and `app_port` (valid unused port).
+To attach a local database, also supply `db_engine` (`mysql` or `postgres`; `pgsql`
+is accepted as an alias for `postgres`), `database_name` (existing unassigned database),
+`database_user` (dedicated application account) and `database_password`.
+The supplied account must access that database; missing credentials or the
+`fluxo`, `root` and `postgres` administrator accounts return `400`. Credentials
+without a database also return `400`. Optional fields are `github_account_id` (an existing source account; omission uses the first connected account), `branch` (default `main`), `deployment_strategy`
 (default and only supported value `standard`), `web_root` (default `/public`)
 and `www_redirect` (the ordinary domain defaults apply). PHP version is cleared.
 Language-specific build/start/package-manager/directory settings are rejected;
@@ -915,8 +918,34 @@ Success returns `200` with the ordinary site object (including `id`,
 Creation provisions source, environment and routing. The first ordinary
 `POST /sites/{id}/deploy` builds and starts the app (`202`, e.g.
 `{"deployment_id":42,"status":"pending"}`). It builds frontend assets and a
-native binary, runs migrations, then performs a controlled restart and checks
-HTTP `/up`. Failed activation restores the previous runtime artifact; migrations
+native binary, runs migrations when a local database was attached at creation,
+then performs a controlled restart and checks
+HTTP `/up`. With no attached database, the generated environment uses an empty
+`DATABASE_URL`, cookie sessions, an in-memory cache and the synchronous queue.
+No database server or migration is required by Fluxo. To use SQLite or a remote
+database, configure its `DATABASE_URL` in Environment before deploying and add
+`APP_BASE_PATH="$FLUXO_ARTIFACT_PATH" "$FLUXO_ARTIFACT_PATH/app" migrate --force`
+to the editable application commands if the app needs migrations. A relative
+SQLite URL such as `sqlite:storage/database.sqlite` keeps the database in the
+site's persistent storage. Choose the app's session, cache and queue settings
+there too; memory cache does not survive app restarts.
+
+The application must register the matching Laravel Go driver (`db/mysql`,
+`db/postgres` or `db/sqlite`) in its `laravel.Options.Drivers`. Fluxo configures
+connections; it does not change application imports or migrations. The official
+starter registers PostgreSQL by default. MySQL selection generates a `mysql://`
+URL, or `mariadb://` when the local server identifies itself as MariaDB;
+PostgreSQL generates `postgres://`. Connection credentials are URL-escaped and
+single-quoted in `.env`. Updating Fluxo does not rewrite existing sites' `.env`
+or deployment scripts.
+
+A database-free creation request can omit all database fields:
+
+```json
+{"domain":"go.example.test","app_type":"laravel-go","repository":"example/starter","github_account_id":1,"app_port":18746,"deployment_strategy":"standard"}
+```
+
+Failed activation restores the previous runtime artifact; migrations
 are not reversed. `.env` and storage persist. This does not promise zero downtime.
 The managed Go build requires systemd 254 or newer and cgroup v2 memory
 controls and was qualified on Ubuntu 24.04. It runs as the deployment user
@@ -934,8 +963,8 @@ The port and runtime/build settings are fixed after creation; repository,
 branch and environment retain their ordinary APIs.
 
 Examples of plain-text `400` errors include `Laravel Go requires standard
-deployment, a repository and a valid unique app port` and `Laravel Go
-requires a dedicated PostgreSQL database`. Port collisions return `409` during
+deployment, a repository and a valid unique app port` and `a dedicated database
+username and password are required`. Port collisions return `409` during
 creation. An unavailable source account returns `409`, and an invalid database selection returns `400`.
 Missing or incompatible build tools return `409`. Provisioning failures return `500`. Missing/invalid authentication
 returns `401`. Existing maintenance and deletion guards may return `409`.

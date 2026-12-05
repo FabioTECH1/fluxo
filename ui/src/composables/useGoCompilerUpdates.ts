@@ -3,10 +3,14 @@ import { apiClient } from '../api/client';
 import type { GoCompilerOperation, GoCompilerPlan, GoCompilerReview, GoCompilerStatus, GoRuntimeStatus } from '../types/goRuntime';
 import { apiErrorMessage } from '../utils/apiError';
 import { createRequestID } from '../utils/requestID';
+import { useGoCompilerNotifications } from './useGoCompilerNotifications';
+import { useToast } from './useToast';
 
 const endpoint = '/api/v1/server/go/updates';
 
 export function useGoCompilerUpdates(withReadiness = false) {
+  const notifications = useGoCompilerNotifications();
+  const { showToast, updateToast, removeToast } = useToast();
   const status = ref<GoCompilerStatus | null>(null);
   const readiness = ref<GoRuntimeStatus | null>(null);
   const loading = ref(true);
@@ -46,7 +50,10 @@ export function useGoCompilerUpdates(withReadiness = false) {
       status.value = next;
       readiness.value = tools;
       error.value = '';
-      if (own && operation.value?.id === ownID) operation.value = own;
+      if (own && operation.value?.id === ownID) {
+        operation.value = own;
+        notifications.settle(own);
+      }
       else if (operation.value && operation.value.id === next.operation?.id) operation.value = next.operation;
     } catch (cause) {
       if (!disposed && !paused && request === refreshVersion) error.value = apiErrorMessage(cause, 'Could not load the Go toolchain status.');
@@ -58,15 +65,31 @@ export function useGoCompilerUpdates(withReadiness = false) {
     }
   }
 
-  async function check() {
+  async function check(quiet = false) {
     if (disabled.value) return;
     error.value = '';
     checking.value = true;
+    const session = notifications.session();
+    const toast = quiet ? undefined : showToast({ type: 'loading', title: 'Checking Go versions' });
     try {
-      await apiClient.post(endpoint + '/check', {});
+      const snapshot = await apiClient.post(endpoint + '/check', {});
+      if (session !== notifications.session()) {
+        if (toast !== undefined) removeToast(toast);
+        return;
+      }
+      if (toast !== undefined) updateToast(toast, {
+        type: snapshot.error ? 'error' : 'success',
+        title: snapshot.error ? 'Couldn’t check Go versions' : 'Go version list refreshed',
+        description: snapshot.error || null,
+      });
       await refresh();
     } catch (cause) {
-      if (!disposed) error.value = apiErrorMessage(cause, 'Could not check for Go updates.');
+      const message = apiErrorMessage(cause, 'Could not check for Go updates.');
+      if (!disposed) error.value = message;
+      if (toast !== undefined) {
+        if (session !== notifications.session()) removeToast(toast);
+        else updateToast(toast, { type: 'error', title: 'Couldn’t check Go versions', description: message });
+      }
     } finally {
       checking.value = false;
     }
@@ -77,13 +100,20 @@ export function useGoCompilerUpdates(withReadiness = false) {
     error.value = '';
     applyError.value = '';
     reviewing.value = true;
+    const session = notifications.session();
+    const toast = showToast({ type: 'loading', title: 'Reviewing Go compiler change' });
     try {
       const next = await apiClient.post(endpoint + '/review', request);
-      if (disposed) return;
+      removeToast(toast);
+      if (disposed || session !== notifications.session()) return;
       plan.value = next;
       requestID = createRequestID();
     } catch (cause) {
-      if (!disposed) error.value = apiErrorMessage(cause, 'Could not review the Go compiler change.');
+      const message = apiErrorMessage(cause, 'Could not review the Go compiler change.');
+      if (!disposed) error.value = message;
+      if (session !== notifications.session()) removeToast(toast);
+      else updateToast(toast, { type: 'error', title: 'Couldn’t review Go compiler change', description: message });
+      return;
     } finally {
       reviewing.value = false;
     }
@@ -97,14 +127,21 @@ export function useGoCompilerUpdates(withReadiness = false) {
     if (!plan.value || applying.value) return;
     applying.value = true;
     applyError.value = '';
+    const request = plan.value.request;
+    const session = notifications.session();
+    const toast = showToast({ type: 'loading', title: 'Starting Go compiler change' });
     try {
       const next = await apiClient.post(endpoint + '/apply', { plan_id: plan.value.id, request_id: requestID });
-      if (disposed) return;
+      notifications.track(next, request, toast, session);
+      if (disposed || session !== notifications.session()) return;
       operation.value = next;
       plan.value = null;
       await refresh();
     } catch (cause) {
-      if (!disposed) applyError.value = apiErrorMessage(cause, 'Could not apply the Go compiler change.');
+      const message = apiErrorMessage(cause, 'Could not apply the Go compiler change.');
+      if (!disposed) applyError.value = message;
+      if (session !== notifications.session()) removeToast(toast);
+      else updateToast(toast, { type: 'error', title: 'Couldn’t start Go compiler change', description: message });
     } finally {
       applying.value = false;
     }
@@ -114,7 +151,7 @@ export function useGoCompilerUpdates(withReadiness = false) {
     await refresh();
     // Populate the install selector even before the first compiler is installed.
     // This checks metadata once; installation still requires an explicit review.
-    if (!disposed && !paused && withReadiness && status.value && (!status.value.snapshot.checked_at || status.value.snapshot.error)) await check();
+    if (!disposed && !paused && withReadiness && status.value && (!status.value.snapshot.checked_at || status.value.snapshot.error)) await check(true);
   }
   onMounted(reload);
   onActivated(() => {

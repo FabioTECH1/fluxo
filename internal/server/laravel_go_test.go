@@ -33,12 +33,27 @@ func TestLaravelGoCompatibilityDoesNotReusePHPOrNodeStrategies(t *testing.T) {
 			t.Fatalf("%+v got=%v", tc, got)
 		}
 	}
-	if err := validateSiteDatabaseCredentials(CreateSiteRequest{AppType: "laravel-go"}); err == nil {
-		t.Fatal("missing database accepted")
+	if err := validateSiteDatabaseCredentials(CreateSiteRequest{AppType: "laravel-go"}); err != nil {
+		t.Fatalf("database-free Go site rejected: %v", err)
 	}
 	if err := validateSiteDatabaseCredentials(CreateSiteRequest{AppType: "laravel-go", DBEngine: "postgres", DatabaseName: "app_db", DatabaseUser: "app_user", DatabasePassword: "quote'works"}); err != nil {
 		t.Fatal(err)
 	}
+	for _, engine := range []string{"mysql", "postgres"} {
+		for _, user := range []string{"", "root", "postgres", "fluxo", "app_user"} {
+			req := CreateSiteRequest{AppType: "laravel-go", DBEngine: engine, DatabaseName: "app_db", DatabaseUser: user, DatabasePassword: "quote'works"}
+			if valid := validateSiteDatabaseCredentials(req) == nil; valid != (user == "app_user") {
+				t.Fatalf("engine=%s user=%s valid=%v", engine, user, valid)
+			}
+		}
+	}
+	if validateSiteDatabaseCredentials(CreateSiteRequest{AppType: "laravel-go", DatabasePassword: "orphan"}) == nil {
+		t.Fatal("credentials without a database accepted")
+	}
+	if validateSiteDatabaseCredentials(CreateSiteRequest{AppType: "wordpress"}) == nil {
+		t.Fatal("database-free WordPress accepted")
+	}
+
 }
 
 func TestLaravelGoRejectsPHPFeatureCleanupWithoutChangingPort(t *testing.T) {

@@ -8,6 +8,10 @@ import { box, component, host, load, settle } from './helpers/componentHarness.m
 const fixture = JSON.parse(await readFile(new URL('./fixtures/go-toolchain.json', import.meta.url)));
 const source = await readFile(new URL('../src/composables/useGoCompilerUpdates.ts', import.meta.url), 'utf8');
 const endpoint = '/api/v1/server/go/updates';
+const notificationBindings = {
+  './useToast': {useToast: () => ({showToast: () => 1, updateToast() {}, removeToast() {}})},
+  './useGoCompilerNotifications': {useGoCompilerNotifications: () => ({track() {}, settle() {}, session:() => 0})},
+};
 const button = {
   props: ['to', 'loading', 'disabled'],
   setup: (p, { slots }) => () => vue.h(p.to ? 'a' : 'button', { href: p.to, disabled: p.disabled }, slots.default?.()),
@@ -64,7 +68,7 @@ async function harness(t, scoped, initialStatus) {
       return status.snapshot;
     },
   };
-  const updates = await load(source, { '../api/client': { apiClient: api } });
+  const updates = await load(source, { '../api/client': { apiClient: api }, ...notificationBindings });
   const review = await component('components/GoCompilerReviewModal.vue', { './AppButton.vue': button, './BaseModal.vue': dialog, './ErrorAlert.vue': alert });
   globalThis.ResizeObserver ||= class { observe() {} disconnect() {} };
   const table = await component('components/DataTable.vue', { './EmptyState.vue': box });
@@ -256,7 +260,7 @@ test('Versions table reviews a new-site default without installing or redeployin
 });
 
 async function controllerHarness(t, api, keepAlive = false) {
-  const updates = await load(source, { '../api/client': { apiClient: api } });
+  const updates = await load(source, { '../api/client': { apiClient: api }, ...notificationBindings });
   let controller;
   const visible = vue.ref(true);
   const Page = { name:'GoStatusProbe', setup() {

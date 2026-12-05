@@ -67,7 +67,7 @@ func supportedExecutable(path string) bool {
 
 // These commands operate on build outputs only. Git, persistence and activation
 // belong to Fluxo's managed lifecycle and runtime hook.
-const ApplicationCommands = `export GOTOOLCHAIN=local GOMAXPROCS=2
+const ApplicationBuildCommands = `export GOTOOLCHAIN=local GOMAXPROCS=2
 export GOCACHE="$FLUXO_SITE_PATH/.fluxo-go/cache"
 case "$("$FLUXO_GO_COMPILER" env GOVERSION)" in
   go1.27.*) ;;
@@ -82,7 +82,11 @@ npm ci --no-audit --no-fund
 npm run build
 "$FLUXO_GO_COMPILER" build -mod=readonly -p=1 -o "$FLUXO_ARTIFACT_PATH/app" .
 cp -a public "$FLUXO_ARTIFACT_PATH/public"
-cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"
+cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"`
+
+// Sites without an attached database can configure SQLite or another connection
+// in Environment and add migrations to their editable deployment commands.
+const ApplicationCommands = ApplicationBuildCommands + `
 (
   cd "$FLUXO_ARTIFACT_PATH"
   APP_BASE_PATH="$FLUXO_ARTIFACT_PATH" ./app migrate --force
