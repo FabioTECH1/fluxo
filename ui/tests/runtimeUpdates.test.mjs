@@ -87,9 +87,10 @@ async function phpFixture(options = {}) {
       }
       if (path === '/api/v1/server/php/versions/available') {
         // The cached inventory predates a repaired installation.
-        return [{ version: '8.4', installed: true, status: config?.useCache === false ? 'running' : 'unavailable' }];
+        return [{ version: '8.4', full_version: '8.4.26', installed: true, status: config?.useCache === false ? 'running' : 'unavailable' }];
       }
       if (path === '/api/v1/server/php') return ['8.4'];
+      if (path.endsWith('/php/versions/8.4/details')) return {version:'8.4',full_version:'8.4.26',extensions:['curl','pdo']};
       if (path.endsWith('/repository')) return { state: 'current' };
       return {};
     },
@@ -132,12 +133,17 @@ async function phpFixture(options = {}) {
     '../api/client': { apiClient: client }, './useToast': { useToast: () => fixtureToast }, '../utils/requestID': { createRequestID: () => 'request-id' },
     './runtimeMaintenance': maintenance, '../utils/nodeMaintenancePresentation': await import('../src/utils/nodeMaintenancePresentation.ts'),
   });
+  const detailsModal = await component('components/PHPVersionDetailsModal.vue', {
+    '../api/client': { apiClient: client },
+    './BaseModal.vue': {props:['modelValue','title','maxWidth','hideFooter'],setup:(p,{slots})=>()=>p.modelValue?h('section',{'data-modal':p.title,'data-read-only':p.hideFooter},slots.default?.()):null},
+  });
   const php = await component('views/RuntimePHP.vue', {
     '../composables/useToast': { useToast: () => fixtureToast }, '../composables/useConfirm': { useConfirm: () => ({ confirm: async () => false }) },
     '../api/client': { apiClient: client }, '../utils/requestID': { createRequestID: () => 'request-id' }, '../composables/usePHPUpdates': updatesModule,
     '../components/Card.vue': box, '../components/DataTable.vue': table, '../components/StatusBadge.vue': box, '../components/SkeletonLoader.vue': box,
     '../components/ToggleSwitch.vue': box, '../components/TableActionMenu.vue': menu, '../components/BaseModal.vue': modal,
     '../components/ErrorAlert.vue': errorAlert, '../components/AppButton.vue': button,
+    '../components/PHPVersionDetailsModal.vue': detailsModal,
   });
   return { php, requests, toastUpdates, updates: updatesModule.usePHPUpdates(), nodeUpdates: nodeModule.useNodeUpdates(), response, nodeResponse, updatesModule, nodeModule };
 }
@@ -630,4 +636,15 @@ test('Node details handoff rejects changed discoveries and only opens a freshly 
  // Fresh review may open confirmation but never applies maintenance.
  assert.equal(clientSource.requestUpdateReview('fresh-node',()=>closed++),true);await settle();await settle();
  assert.equal(closed,1);assert.ok(nodes(root,n=>n.props['data-modal']==='Update Node.js').length);assert.equal(oldPost.filter(r=>r.path==='/api/v1/server/node/updates/apply').length,0);assert.equal(clientSource.updateReviewRequest.value,null);
+});
+
+
+test('PHP Version details opens a read-only modal without starting an update or service action',async t=>{
+ const {php,requests}=await phpFixture();const {root,app}=mount(php);t.after(()=>app.unmount());await settle();
+ const before=requests.length;await findButton(root,'Version details').props.onClick();await settle();
+ const details=nodes(root,n=>n.props['data-modal']==='PHP 8.4 details')[0];assert.ok(details);assert.equal(details.props['data-read-only'],true);
+ assert.match(text(details),/PHP 8\.4\.26/);assert.equal(requests.length,before,'opening must use the existing inventory value');
+ nodes(details,n=>n.type==='details')[0].props.onToggle({target:{open:true}});await settle();
+ assert.equal(requests.length,before+1);assert.equal(requests.at(-1).method,'GET');assert.equal(requests.at(-1).path,'/api/v1/server/php/versions/8.4/details');
+ assert.match(text(details),/curl/);
 });

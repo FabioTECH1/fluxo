@@ -344,6 +344,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/server/php/settings", s.handleGetPHPSettings())
 	s.mux.HandleFunc("POST /api/v1/server/php/settings", s.handleUpdatePHPSettings())
 	s.mux.HandleFunc("GET /api/v1/server/php/versions/available", s.handleGetPHPAvailableVersions())
+	s.mux.HandleFunc("GET /api/v1/server/php/versions/{version}/details", s.handlePHPVersionDetails())
 	s.mux.HandleFunc("POST /api/v1/server/php/versions/install", s.handleInstallPHPVersion())
 	s.mux.HandleFunc("POST /api/v1/server/php/versions/remove", s.handleRemovePHPVersion())
 	s.mux.HandleFunc("POST /api/v1/server/php/versions/default", s.handleSetDefaultPHP())

@@ -22,6 +22,7 @@
       <div v-for="(reasons, branch) in repositoryReview?.package_blockers" :key="branch" class="mt-3 text-sm text-amber-700 dark:text-amber-300"><template v-if="reasons.length"><p class="font-semibold">PHP {{ branch }} still needs attention before package installation:</p><ul class="mt-1 list-disc pl-5"><li v-for="reason in reasons" :key="reason">{{ reason }}</li></ul></template></div>
       <template #footer><button type="button" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" :disabled="switchingRepository || phpUpdates.busy.value || !!repositoryReview?.migration_blockers?.length" @click="switchRepository">{{ switchingRepository ? 'Starting…' : 'Complete setup' }}</button></template>
     </BaseModal>
+    <PHPVersionDetailsModal :version="versionDetails" @close="versionDetails = null" />
     <!-- PHP Settings -->
     <SkeletonLoader v-if="loading" type="card" class="mb-6" />
     <Card v-else>
@@ -206,7 +207,7 @@
 
 <script setup lang="ts">
 import { apiErrorMessage } from '../utils/apiError';
-import { ref, reactive, computed, onMounted, onActivated, watch } from 'vue';
+import { ref, reactive, computed, onMounted, onActivated, onDeactivated, watch } from 'vue';
 import { useToast } from '../composables/useToast';
 import { useConfirm } from '../composables/useConfirm';
 import { apiClient } from '../api/client';
@@ -218,6 +219,7 @@ import SkeletonLoader from '../components/SkeletonLoader.vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import TableActionMenu from '../components/TableActionMenu.vue';
 import BaseModal from '../components/BaseModal.vue';
+import PHPVersionDetailsModal from '../components/PHPVersionDetailsModal.vue';
 import ErrorAlert from '../components/ErrorAlert.vue';
 import AppButton from '../components/AppButton.vue';
 import { phpUpdateError, usePHPUpdates, type PHPUpdatePlan, type PHPUpdateOperation, type PHPRecoveryPlan, type PHPRepositoryReview } from '../composables/usePHPUpdates';
@@ -298,6 +300,7 @@ function versionMenu(item: PhpVersion) {
   const branch = phpUpdates.state.value.branches.find(b => b.version === item.version);
   const recovery = phpUpdates.state.value.recoveries.find(r => r.version === item.version);
   return [
+    { id: 'details', label: 'Version details' },
     { id: 'update', label: 'Update', disabled: item.status === 'unavailable' || !updateStatusReady.value || !branch?.update_available || !branch.plan || phpUpdates.locked.value || reviewingUpdate.value },
     ...(recovery?.can_repair ? [{ id: 'repair', label: 'Repair', disabled: phpUpdates.busy.value }] : []),
     ...(recovery?.can_rollback ? [{ id: 'rollback', label: 'Roll back PHP packages', disabled: phpUpdates.busy.value }] : []),
@@ -307,6 +310,10 @@ function versionMenu(item: PhpVersion) {
   ];
 }
 async function versionAction(action: string, item: PhpVersion, beforeOpen?: () => void) {
+  if (action === 'details') {
+    versionDetails.value = { ...item };
+    return;
+  }
   try {
     if (action === 'repair' || action === 'rollback') {
       const recovery = phpUpdates.state.value.recoveries.find(r => r.version === item.version);
@@ -391,6 +398,8 @@ interface PhpVersion {
 }
 
 const availableVersions = ref<PhpVersion[]>([]);
+const versionDetails = ref<PhpVersion | null>(null);
+onDeactivated(() => { versionDetails.value = null; });
 
 const installedVersionsList = computed(() => availableVersions.value.filter(v => v.installed));
 

@@ -1404,6 +1404,11 @@ export class MockApiClient {
           { version: '7.4', installed: false, status: 'not_installed' }
         ]
       }
+      const phpDetails = /^\/api\/v1\/server\/php\/versions\/(8\.[34])\/details$/.exec(pathname)
+      if (phpDetails) return {
+        version: phpDetails[1], full_version: phpDetails[1] === '8.4' ? '8.4.26' : '8.3.30',
+        extensions: ['bcmath', 'curl', 'fileinfo', 'gd', 'intl', 'mbstring', 'mysqli', 'opcache', 'pdo', 'pdo_mysql', 'xml', 'zip'],
+      }
       if (pathname.includes('/php/settings')) {
         return {
           upload_max_filesize: '50M',

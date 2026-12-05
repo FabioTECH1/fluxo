@@ -454,6 +454,34 @@ A reviewed command/schedule/site-layout change requires a new review. Existing i
 
 `GET /api/v1/server/php` has the same authentication and no parameters. It returns a JSON array of installed branch identifiers with usable FPM and CLI executables, for example `["8.3","8.4"]`, or `[]` when none qualify. It never invents an installed default branch. Inventory failure returns `503` as above.
 
+### PHP version details
+
+`GET /api/v1/server/php/versions/{version}/details` requires the same Bearer
+header and accepts no body or query parameters. `version` is an installed
+branch such as `8.4` (`^[0-9]{1,2}\.[0-9]{1,2}$`), not an exact patch number.
+The response is private and not cached:
+
+```json
+{"version":"8.4","full_version":"8.4.26","extensions":["curl","mysqli","pdo","pdo_mysql"]}
+```
+
+`full_version` has the same meaning as in the version list and can be empty
+when the installed package's patch is unknown. `extensions` is a sorted,
+deduplicated list of extension definitions shipped by installed packages for
+that branch. It can be empty. It excludes residual removed-package files,
+built-in modules and manually installed extensions; it does not assert that
+an extension is enabled or loaded by a running FPM process. Inspection reads
+local package metadata only. It does not run PHP, read `phpinfo()`, refresh APT,
+or change packages, services or settings.
+
+The compact version modal shows the existing version-list value immediately
+and requests these details only when **Extensions** is expanded.
+Missing/invalid JWT returns `401`. A malformed branch or any query parameter
+returns `400`, for example `Choose a PHP branch such as 8.4`. An absent branch
+returns `404` with `This PHP version is not installed`. Inventory failure returns
+`503` with `Could not read installed PHP packages` or `Could not read PHP extensions`.
+Raw command output and configuration contents are not returned.
+
 ## Runtime release highlights
 
 `GET /api/v1/server/runtime-release-notes?runtime=node&version=22.23.5`
