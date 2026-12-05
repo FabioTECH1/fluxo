@@ -1,6 +1,6 @@
 # Release notes
 
-## v0.4.62-go-test.1 — 2026-12-05 (opt-in test)
+## v0.4.62-go-test.2 — 2026-12-05 (opt-in test)
 
 - Add Laravel Go sites with source builds, controlled activation, health checks and rollback, plus maintenance mode, database queue workers and guarded scheduling.
 - Add Runtime > Go to install supported compiler versions, select defaults and review updates or removal. Existing sites retain their selected compiler until explicitly changed.

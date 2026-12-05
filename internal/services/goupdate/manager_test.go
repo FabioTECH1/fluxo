@@ -265,11 +265,18 @@ func TestReviewedDefaultChangeSkipsDownloadAndPinsExistingSites(t *testing.T) {
 
 func TestNoopSelectionPreservesRecoveryAndCompareAndSwap(t *testing.T) {
 	m, _ := localManager(t)
-	hash, err := gotoolchain.CompilerHash("/usr/bin/true")
+	compiler, err := filepath.EvalSymlinks("/usr/bin/true")
 	if err != nil {
 		t.Fatal(err)
 	}
-	current := laravelgo.Selection{Version: "go1.27.4", Source: "configured", Compiler: "/usr/bin/true", SHA256: hash}
+	if !gotoolchain.Protected(compiler, false) {
+		t.Fatalf("resolved system test executable is not protected: %s", compiler)
+	}
+	hash, err := gotoolchain.CompilerHash(compiler)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := laravelgo.Selection{Version: "go1.27.4", Source: "configured", Compiler: compiler, SHA256: hash}
 	previous := current
 	previous.Version = "go1.27.3"
 	insertTestSite(t, current)
