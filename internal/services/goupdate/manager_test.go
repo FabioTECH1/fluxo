@@ -3,9 +3,11 @@ package goupdate
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -258,5 +260,54 @@ func TestReviewedDefaultChangeSkipsDownloadAndPinsExistingSites(t *testing.T) {
 	selected, _, err = laravelgo.ReadSiteSelection(database.DB, 2)
 	if err != nil || selected != laravelgo.Unconfigured {
 		t.Fatalf("legacy site adopted the new server default: %+v %v", selected, err)
+	}
+}
+
+func TestNoopSelectionPreservesRecoveryAndCompareAndSwap(t *testing.T) {
+	m, _ := localManager(t)
+	hash, err := gotoolchain.CompilerHash("/usr/bin/true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := laravelgo.Selection{Version: "go1.27.4", Source: "configured", Compiler: "/usr/bin/true", SHA256: hash}
+	previous := current
+	previous.Version = "go1.27.3"
+	insertTestSite(t, current)
+	raw, _ := json.Marshal(previous)
+	if _, err := database.DB.Exec("UPDATE go_site_compilers SET previous=? WHERE site_id=1", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	m.resolve = func(string) (laravelgo.Selection, error) { return current, nil }
+	if _, err := m.Review(context.Background(), ReviewRequest{Action: "select", SiteID: 1, Version: current.Version}); err == nil || !strings.Contains(err.Error(), "already uses") {
+		t.Fatalf("no-op review was not refused: %v", err)
+	}
+	if err := laravelgo.SwitchSelection(database.DB, 1, current, current); err != nil {
+		t.Fatal(err)
+	}
+	got, retained, err := laravelgo.ReadSiteSelection(database.DB, 1)
+	if err != nil || got != current || retained != previous {
+		t.Fatalf("history changed: %+v %+v %v", got, retained, err)
+	}
+	if err := laravelgo.SwitchSelection(database.DB, 1, previous, previous); err == nil {
+		t.Fatal("no-op bypassed stale-selection compare-and-swap")
+	}
+}
+
+func TestNoopDefaultCompletionPreservesRecovery(t *testing.T) {
+	m, _ := localManager(t)
+	if _, err := database.DB.Exec("INSERT INTO go_toolchain_default(id,version,previous) VALUES(1,'go1.27.4','go1.27.3')"); err != nil {
+		t.Fatal(err)
+	}
+	op := Operation{ID: "no-op", PlanID: "no-op-plan", RequestID: "no-op-request", Status: "running", CreatedAt: time.Now().Unix()}
+	if _, err := database.DB.Exec("INSERT INTO go_toolchain_operations(id,plan_id,request_id,status,created_at) VALUES(?,?,?,?,?)", op.ID, op.PlanID, op.RequestID, op.Status, op.CreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	plan := Plan{Request: ReviewRequest{Action: "default", Version: "go1.27.4"}, Current: "go1.27.4", NextDefault: "go1.27.4"}
+	if err := m.finishOperation(context.Background(), op, plan, nil); err != nil {
+		t.Fatal(err)
+	}
+	var retained string
+	if err := database.DB.QueryRow("SELECT previous FROM go_toolchain_default WHERE id=1").Scan(&retained); err != nil || retained != "go1.27.3" {
+		t.Fatalf("recovery=%q err=%v", retained, err)
 	}
 }

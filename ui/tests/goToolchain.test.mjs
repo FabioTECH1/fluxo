@@ -254,3 +254,91 @@ test('Versions table reviews a new-site default without installing or redeployin
   assert.deepEqual(requests.map(([path])=>path),[endpoint+'/review',endpoint+'/apply']);
   assert.equal(requests[1][1].plan_id,fixture.defaultPlan.id);
 });
+
+async function controllerHarness(t, api, keepAlive = false) {
+  const updates = await load(source, { '../api/client': { apiClient: api } });
+  let controller;
+  const visible = vue.ref(true);
+  const Page = { name:'GoStatusProbe', setup() {
+    controller = updates.useGoCompilerUpdates();
+    return () => vue.h('div', controller.error.value || String(controller.disabled.value));
+  } };
+  const Other = { name:'OtherStatusProbe', render:() => vue.h('div','other') };
+  const h = host();
+  const app = h.renderer.createApp({ render:() => keepAlive
+    ? vue.h(vue.KeepAlive, null, {default:() => vue.h(visible.value ? Page : Other)})
+    : vue.h(Page) });
+  app.mount(h.root);
+  t.after(() => app.unmount());
+  await settle();
+  return {controller, visible, h};
+}
+
+test('local operation finishes even when a different operation becomes globally latest', async t => {
+  const ownID = '00000000-0000-4000-8000-000000000001';
+  const otherID = '00000000-0000-4000-8000-000000000002';
+  const reads = [];
+  const status = structuredClone(fixture.status);
+  const api = {
+    get:async url => {
+      reads.push(url);
+      if (url === endpoint + '/operations/' + ownID) return {id:ownID,status:'succeeded'};
+      if (url === endpoint) return structuredClone(status);
+      throw Error('Unexpected endpoint');
+    },
+    post:async url => {
+      if (url.endsWith('/review')) return fixture.plan;
+      if (url.endsWith('/apply')) {
+        status.operation = {id:otherID,status:'succeeded'};
+        return {id:ownID,status:'running'};
+      }
+      throw Error('Unexpected mutation');
+    },
+  };
+  const {controller} = await controllerHarness(t,api);
+  await controller.review({action:'install',version:'go1.27.4'});
+  await controller.apply();
+  assert.equal(controller.operation.value.id,ownID);
+  assert.equal(controller.operation.value.status,'succeeded');
+  assert.equal(controller.status.value.operation.id,otherID);
+  assert.equal(controller.disabled.value,false);
+  assert.ok(reads.includes(endpoint+'/operations/'+ownID));
+});
+
+test('KeepAlive restores status after an initial failure and refreshes external changes', async t => {
+  let calls = 0;
+  const status = structuredClone(fixture.status);
+  const api = {get:async () => {
+    calls++;
+    if (calls === 1) throw Error('Temporary status failure');
+    return structuredClone(status);
+  }};
+  const {controller,visible} = await controllerHarness(t,api,true);
+  assert.equal(calls,1,'initial activation must not duplicate the mount request');
+  assert.equal(controller.status.value,null);
+  assert.match(controller.error.value,/Temporary status failure/);
+  visible.value=false; await settle();
+  status.default_version='go1.27.2';
+  visible.value=true; await settle();
+  assert.equal(calls,2);
+  assert.equal(controller.error.value,'');
+  assert.equal(controller.status.value.default_version,'go1.27.2');
+  visible.value=false; await settle();
+  status.default_version='go1.27.3';
+  visible.value=true; await settle();
+  assert.equal(calls,3);
+  assert.equal(controller.status.value.default_version,'go1.27.3');
+});
+
+test('explicit retry reloads failed Go status without installation or selection', async t => {
+  let reads=0;
+  const {controller} = await controllerHarness(t,{get:async () => {
+    if (++reads===1) throw Error('Retryable read failure');
+    return structuredClone(fixture.status);
+  },post:async () => {throw Error('A status retry must not mutate the server');}});
+  assert.equal(controller.status.value,null);
+  await controller.reload();
+  assert.equal(reads,2);
+  assert.equal(controller.error.value,'');
+  assert.ok(controller.status.value);
+});

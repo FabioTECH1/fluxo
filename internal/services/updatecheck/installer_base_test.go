@@ -62,6 +62,7 @@ set -euo pipefail
 PREPARED_BINARY=""
 MAINTENANCE_AUTH_BINARY=""
 SCHEDULER_LEASE_ID=""
+INSTALL_GO=false
 INSTALL_VERSION_LABEL="v0.4.60"
 prepare_fluxo_binary() { echo stage >> "$TRACE"; PREPARED_BINARY="$CANDIDATE"; }
 authenticate_maintenance_candidate() {

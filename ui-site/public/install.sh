@@ -3254,7 +3254,7 @@ INSTALLER_REPORT_STAGE=compatibility
 installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" compatibility
 preflight_base_installation
 if [ "$INSTALL_GO" = true ] && [ "$BASE_INSTALL_MODE" != fresh ] && [ "$BASE_INSTALL_MODE" != fresh-pending ]; then
-    echo "The --go option is for a fresh Fluxo installation. Configure existing build tools in /etc/fluxo/laravel-go-toolchain.json."
+    echo "The --go option is for a fresh Fluxo installation. On an existing server, install Go in Runtime > Go."
     exit 1
 fi
 # Bridge interruptions remain owned by the published bridge installer. Base

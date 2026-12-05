@@ -358,6 +358,9 @@ func (m *Manager) review(ctx context.Context, r ReviewRequest) (Plan, error) {
 		if _, err := m.resolve(r.Version); err != nil {
 			return p, err
 		}
+		if source == "managed" && current == r.Version {
+			return p, errors.New("this compiler is already the default for new sites")
+		}
 		p.Candidate, p.NextDefault, p.Sites = r.Version, r.Version, sites
 		return p, nil
 	}
@@ -369,7 +372,11 @@ func (m *Manager) review(ctx context.Context, r ReviewRequest) (Plan, error) {
 			err = s.previous.Validate()
 			p.Candidate = s.previous.Version
 		} else {
-			_, err = m.resolve(r.Version)
+			var selected laravelgo.Selection
+			selected, err = m.resolve(r.Version)
+			if err == nil && selected == s.selection {
+				return p, errors.New("this site already uses the selected compiler")
+			}
 			p.Candidate = r.Version
 		}
 		if err != nil {
@@ -576,7 +583,9 @@ func (m *Manager) finishOperation(ctx context.Context, op Operation, p Plan, sit
 		}
 	} else if p.NextDefault != "" && (p.Request.Action == "default" || p.NextDefault != p.Current) {
 		if _, err = tx.Exec(`INSERT INTO go_toolchain_default(id,version,previous) VALUES(1,?,?)
-			ON CONFLICT(id) DO UPDATE SET version=excluded.version,previous=excluded.previous`, p.NextDefault, p.Current); err != nil {
+			ON CONFLICT(id) DO UPDATE SET version=excluded.version,
+			previous=CASE WHEN go_toolchain_default.version=excluded.version
+			THEN go_toolchain_default.previous ELSE go_toolchain_default.version END`, p.NextDefault, p.Current); err != nil {
 			return err
 		}
 	}

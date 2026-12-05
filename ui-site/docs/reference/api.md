@@ -853,6 +853,8 @@ the download and publishes a new root-owned version directory. The default
 for new sites and operation result are saved together. A reviewed default change
 uses an already installed compiler. It preserves existing site pins and leaves
 the system CLI and all compiler directories untouched.
+Reviewing an already-selected site compiler or an already-managed server default
+returns `409` without replacing the retained previous selection.
 
 Removal requires a verified, unused Fluxo-managed compiler. The review and
 apply reject a server default, bootstrap or other recovery reference, site
@@ -955,7 +957,10 @@ query parameters. `POST /sites/{id}/features/queue-worker/enable` requires exact
 an empty JSON object `{}`; native database connection/concurrency 1 are fixed.
 It returns `201`; a repeated enable retains one managed worker. Invalid settings
 return `400`, an incompatible `QUEUE_CONNECTION` returns `422`, and an absent
-supported artifact or runtime failure returns `409`. The corresponding
+supported artifact or runtime failure returns `409`. Go environment reads require
+a regular, non-symlink `.env` no larger than 1 MiB. An unreadable or invalid
+environment returns `409` on worker enable, and disables queue availability in
+the informational feature response. The corresponding
 `/disable` accepts no body and returns `204`, including when already disabled.
 Scheduler `/features/scheduler/enable` accepts no body and returns `201`; a
 repeat returns `409` without another job. It publishes exclusively through the

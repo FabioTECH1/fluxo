@@ -33,11 +33,11 @@ func SourceRequirements(sitePath string) (Requirements, error) {
 		return Requirements{}, err
 	}
 	defer root.Close()
-	module, err := readManifest(root, "go.mod")
+	module, err := readProjectFile(root, "go.mod")
 	if err != nil {
 		return Requirements{}, err
 	}
-	parsed, err := modfile.ParseLax("go.mod", module, nil)
+	parsed, err := modfile.Parse("go.mod", module, nil)
 	if err != nil {
 		return Requirements{}, fmt.Errorf("invalid Go module directives: %w", err)
 	}
@@ -48,7 +48,7 @@ func SourceRequirements(sitePath string) (Requirements, error) {
 	if parsed.Toolchain != nil && parsed.Toolchain.Name != "default" {
 		req.Suggested = parsed.Toolchain.Name
 	}
-	work, err := readManifest(root, "go.work")
+	work, err := readProjectFile(root, "go.work")
 	if os.IsNotExist(err) {
 		return req, nil
 	}
@@ -72,7 +72,7 @@ func SourceRequirements(sitePath string) (Requirements, error) {
 	return req, nil
 }
 
-func readManifest(root *os.Root, name string) ([]byte, error) {
+func readProjectFile(root *os.Root, name string) ([]byte, error) {
 	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -83,11 +83,11 @@ func readManifest(root *os.Root, name string) ([]byte, error) {
 		return nil, err
 	}
 	if !st.Mode().IsRegular() || st.Size() > 1<<20 {
-		return nil, errors.New("Go manifest must be a regular file no larger than 1 MiB")
+		return nil, errors.New("Go project file must be a regular file no larger than 1 MiB")
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
 	if err == nil && len(raw) > 1<<20 {
-		return nil, errors.New("Go manifest exceeded 1 MiB")
+		return nil, errors.New("Go project file exceeded 1 MiB")
 	}
 	return raw, err
 }

@@ -203,8 +203,9 @@ func SwitchSelection(db interface {
 	if err != nil {
 		return err
 	}
-	result, err := db.Exec(`UPDATE go_site_compilers SET selection=?,previous=selection
-		WHERE site_id=? AND selection=?`, string(next), siteID, string(old))
+	result, err := db.Exec(`UPDATE go_site_compilers SET selection=?,
+		previous=CASE WHEN selection=? THEN previous ELSE selection END
+		WHERE site_id=? AND selection=?`, string(next), string(next), siteID, string(old))
 	if err != nil {
 		return err
 	}

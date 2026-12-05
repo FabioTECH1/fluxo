@@ -27,6 +27,8 @@
 
       <ErrorAlert v-if="error" class="mb-3" :message="error" />
       <ErrorAlert v-else-if="status?.snapshot.error" class="mb-3" :message="status.snapshot.error" />
+      <AppButton v-if="error || status?.snapshot.error" variant="secondary" class="mb-3"
+        :disabled="loading || checking || reviewing || applying" @click="reload">Try again</AppButton>
       <div class="max-h-[300px] overflow-y-auto">
         <DataTable :columns="versionColumns" :items="versions" aria-label="Installed Go versions" empty-text="No Go versions installed.">
           <template #version="{ item }">
@@ -80,7 +82,7 @@ import TableActionMenu from '../components/TableActionMenu.vue';
 import { useGoCompilerUpdates } from '../composables/useGoCompilerUpdates';
 import type { GoRelease } from '../types/goRuntime';
 
-const { status, readiness, loading, checking, reviewing, applying, error, applyError, operation, disabled, plan, check, review, close, apply } = useGoCompilerUpdates(true);
+const { status, readiness, loading, checking, reviewing, applying, error, applyError, operation, disabled, plan, check, review, close, apply, reload } = useGoCompilerUpdates(true);
 const columnSpacing = { class: '!px-2 sm:!px-6', cellClass: '!px-2 sm:!px-6' };
 const versionColumns = [
   { key: 'version', label: 'Version', ...columnSpacing },

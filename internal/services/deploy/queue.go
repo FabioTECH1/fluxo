@@ -403,7 +403,7 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 			}
 		}
 		if err == nil {
-			stage := "cd \"$FLUXO_SITE_PATH\"\n" + managedApplicationPhase(laravelgo.PrepareRelease, laravelgo.CaptureCommands)
+			stage := generateLaravelGoBuildPhase()
 			var stagedOutput string
 			stagedOutput, err = runGoBuild(deployCtx, siteID, deployID, stage, applicationCommands, privKeyPath, envMap, Broadcaster)
 			output += stagedOutput

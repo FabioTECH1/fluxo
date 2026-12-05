@@ -1,4 +1,4 @@
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue';
 import { apiClient } from '../api/client';
 import type { GoCompilerOperation, GoCompilerPlan, GoCompilerReview, GoCompilerStatus, GoRuntimeStatus } from '../types/goRuntime';
 import { apiErrorMessage } from '../utils/apiError';
@@ -20,30 +20,41 @@ export function useGoCompilerUpdates(withReadiness = false) {
   let requestID = '';
   let poll: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
+  let paused = false;
+  let activated = false;
+  let refreshVersion = 0;
 
   const busy = computed(() => status.value?.operation?.status === 'running' || operation.value?.status === 'running');
   const disabled = computed(() => busy.value || checking.value || reviewing.value || applying.value);
 
   function schedulePoll() {
     clearTimeout(poll);
-    if (!disposed && busy.value) poll = setTimeout(refresh, 2000);
+    if (!disposed && !paused && busy.value) poll = setTimeout(refresh, 2000);
   }
 
   async function refresh() {
+    if (disposed || paused) return;
+    const request = ++refreshVersion;
+    const ownID = operation.value?.status === 'running' ? operation.value.id : '';
     try {
-      const [next, tools] = await Promise.all([
+      const [next, tools, own] = await Promise.all([
         apiClient.get(endpoint, { bypassCache: true, useCache: false }),
         withReadiness ? apiClient.get('/api/v1/server/go/info', { bypassCache: true, useCache: false }) : null,
+        ownID ? apiClient.get(endpoint + '/operations/' + encodeURIComponent(ownID), { bypassCache: true, useCache: false }) : null,
       ]);
-      if (disposed) return;
+      if (disposed || paused || request !== refreshVersion) return;
       status.value = next;
       readiness.value = tools;
-      if (operation.value && operation.value.id === next.operation?.id) operation.value = next.operation;
+      error.value = '';
+      if (own && operation.value?.id === ownID) operation.value = own;
+      else if (operation.value && operation.value.id === next.operation?.id) operation.value = next.operation;
     } catch (cause) {
-      if (!disposed) error.value = apiErrorMessage(cause, 'Could not load the Go toolchain status.');
+      if (!disposed && !paused && request === refreshVersion) error.value = apiErrorMessage(cause, 'Could not load the Go toolchain status.');
     } finally {
-      loading.value = false;
-      schedulePoll();
+      if (!disposed && !paused && request === refreshVersion) {
+        loading.value = false;
+        schedulePoll();
+      }
     }
   }
 
@@ -99,15 +110,27 @@ export function useGoCompilerUpdates(withReadiness = false) {
     }
   }
 
-  onMounted(async () => {
+  async function reload() {
     await refresh();
     // Populate the install selector even before the first compiler is installed.
     // This checks metadata once; installation still requires an explicit review.
-    if (!disposed && withReadiness && status.value && !status.value.snapshot.checked_at) await check();
+    if (!disposed && !paused && withReadiness && status.value && (!status.value.snapshot.checked_at || status.value.snapshot.error)) await check();
+  }
+  onMounted(reload);
+  onActivated(() => {
+    if (!activated) { activated = true; return; }
+    paused = false;
+    void reload();
+  });
+  onDeactivated(() => {
+    paused = true;
+    refreshVersion++;
+    clearTimeout(poll);
   });
   onUnmounted(() => {
     disposed = true;
+    refreshVersion++;
     clearTimeout(poll);
   });
-  return { status, readiness, loading, checking, reviewing, applying, error, applyError, operation, busy, disabled, plan, check, review, close, apply };
+  return { status, readiness, loading, checking, reviewing, applying, error, applyError, operation, busy, disabled, plan, check, review, close, apply, reload };
 }

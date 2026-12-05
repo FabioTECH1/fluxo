@@ -253,6 +253,7 @@ func TestInstallerNodeChildReceivesProductionConfiguration(t *testing.T) {
 			script := `set -Eeuo pipefail
 INSTALL_NODE=true
 INSTALL_PYTHON=false
+INSTALL_GO=false
 EXISTING_INSTALL="$TEST_EXISTING"
 NODE_EXPLICIT=false
 SCHEDULER_LEASE_ID="$TEST_LEASE"

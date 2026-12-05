@@ -12,6 +12,13 @@ import (
 	"fluxo/internal/services/laravelgoruntime"
 )
 
+// The build phase runs separately from checkout. It must keep strict failure
+// handling in its own shell so failed application commands cannot be hidden by
+// a successful command-inventory capture or reach activation.
+func generateLaravelGoBuildPhase() string {
+	return "set -Eeuo pipefail\ncd \"$FLUXO_SITE_PATH\"\n" + managedApplicationPhase(laravelgo.PrepareRelease, laravelgo.CaptureCommands)
+}
+
 func runLaravelGoRuntimeHook(ctx context.Context, siteID int, deploymentID int64, key string, env map[string]string) (string, error) {
 	config, err := laravelgoruntime.Load(siteID)
 	if err != nil {

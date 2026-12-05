@@ -47,7 +47,7 @@ func (s *Server) writeLaravelGoFeatures(w http.ResponseWriter, id int, path, str
 	if err != nil {
 		log.Printf("Could not inspect Laravel Go capabilities for site %d: %v", id, err)
 	}
-	connection := readDotEnvValue(filepath.Join(path, ".env"), "QUEUE_CONNECTION")
+	connection, _ := laravelgo.QueueConnection(path)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -109,7 +109,12 @@ func (s *Server) setLaravelGoWorker(w http.ResponseWriter, r *http.Request, id i
 			http.Error(w, "Invalid Laravel Go site", 409)
 			return
 		}
-		if readDotEnvValue(filepath.Join(config.Path, ".env"), "QUEUE_CONNECTION") != "database" {
+		connection, err := laravelgo.QueueConnection(config.Path)
+		if err != nil {
+			http.Error(w, "Could not read Laravel Go environment", http.StatusConflict)
+			return
+		}
+		if connection != "database" {
 			http.Error(w, "Laravel Go worker requires QUEUE_CONNECTION=database", 422)
 			return
 		}

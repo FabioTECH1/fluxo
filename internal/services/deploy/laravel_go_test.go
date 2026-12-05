@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"errors"
 	"fluxo/internal/services/laravelgo"
 	"os"
 	"os/exec"
@@ -117,5 +118,54 @@ func TestLaravelGoCheckoutExcludesManagedArtifactsWithoutChangingTrackedSources(
 	}
 	if out := run("git", "status", "--porcelain"); out != "" {
 		t.Fatalf("checkout sources changed: %s", out)
+	}
+}
+
+func TestSplitGoBuildStopsAfterApplicationFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, failure string
+		exit          int
+	}{
+		{"migration", "echo 'migration failed' >&2\nexit 23\n", 23},
+		{"pipeline", "false | true\necho must-not-continue\n", 1},
+		{"success", "true\n", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("APP_ENV=testing\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			commands := filepath.Join(dir, "commands.sh")
+			body := `mkdir -p "$FLUXO_ARTIFACT_PATH/public"
+printf '#!/bin/sh\nprintf "Laravel for Go\\nCommands:\\n  up  Resume\\n"\n' > "$FLUXO_ARTIFACT_PATH/app"
+chmod +x "$FLUXO_ARTIFACT_PATH/app"
+` + tc.failure
+			if err := os.WriteFile(commands, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", "-c", generateLaravelGoBuildPhase())
+			cmd.Env = append(os.Environ(), "FLUXO_SITE_PATH="+dir, "FLUXO_DEPLOY_PATH="+dir, "FLUXO_RELEASE_ID=failed", "FLUXO_APPLICATION_SCRIPT="+commands)
+			output, err := cmd.CombinedOutput()
+			inventory := filepath.Join(dir, ".fluxo-go/releases/failed/.fluxo-commands")
+			if tc.exit == 0 {
+				if err != nil {
+					t.Fatalf("successful commands failed: %v: %s", err, output)
+				}
+				if _, err := os.Stat(inventory); err != nil {
+					t.Fatalf("successful commands did not capture inventory: %v", err)
+				}
+				return
+			}
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != tc.exit {
+				t.Fatalf("exit=%v output=%s", err, output)
+			}
+			if strings.Contains(string(output), "Application commands completed.") || strings.Contains(string(output), "must-not-continue") {
+				t.Fatalf("continued after failure: %s", output)
+			}
+			if _, err := os.Stat(inventory); !os.IsNotExist(err) {
+				t.Fatal("captured commands after application failure")
+			}
+		})
 	}
 }
