@@ -1,5 +1,10 @@
 # Release notes
 
+## v0.4.62-go-test.3 — 2026-12-05 (opt-in test)
+
+- Fix upgrades from v0.4.61: read-only preflight accepts the wholly absent Go extension, then normal startup adds its tables and operation index without changing existing application data.
+- Keep strict refusal for partial or damaged Go storage and for Go applications whose compiler state is missing. Add regression coverage using the published v0.4.61 database schema.
+
 ## v0.4.62-go-test.2 — 2026-12-05 (opt-in test)
 
 - Add Laravel Go sites with source builds, controlled activation, health checks and rollback, plus maintenance mode, database queue workers and guarded scheduling.
