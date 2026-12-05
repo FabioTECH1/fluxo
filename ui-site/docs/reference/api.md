@@ -967,6 +967,23 @@ PostgreSQL generates `postgres://`. Connection credentials are URL-escaped and
 single-quoted in `.env`. Updating Fluxo does not rewrite existing sites' `.env`
 or deployment scripts.
 
+New Go sites receive spaced deployment commands with short build-stage messages.
+Compiler package names are not listed. Saved deployment scripts are not rewritten.
+
+For Go sites, `POST /sites/{id}/commands` runs from `.fluxo-go/current`, with
+`APP_BASE_PATH` set to that deployed directory, as the `fluxo` user. It uses the
+same Bearer authentication and two-minute limit as other site commands. Send
+`Content-Type: application/json` with `{"command":"./app route:list","stream":true}`
+to start a streamed command, or omit `stream` (default `false`) to wait for its
+result. Success returns `200` with the ordinary command history object, for
+example `{"id":7,"site_id":2,"command":"./app route:list","status":"running","output":"","created_at":"2026-12-05T12:00:00Z"}`
+for a streamed start. Output uses the existing command WebSocket channel. An
+undeployed Go site returns `409` with `Deploy this Go site before running commands`;
+no command is started or recorded. The existing `400` invalid-command, `401`
+authentication, `404` missing-site and `500` command-start/history errors still apply.
+A completed command that exits unsuccessfully returns its history object with
+`status: "failed"`, rather than an HTTP error.
+
 A database-free creation request can omit all database fields:
 
 ```json

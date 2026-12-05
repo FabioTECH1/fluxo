@@ -5,6 +5,7 @@ import { useToast } from './useToast';
 
 const endpoint = '/api/v1/server/go/updates';
 const latest = ref<GoCompilerOperation | null>(null);
+const snapshot = ref<GoCompilerStatus | null>(null);
 const tracked = new Map<string, { toast: number; request?: GoCompilerReview }>();
 const { showToast, updateToast, removeToast } = useToast();
 let users = 0;
@@ -46,6 +47,7 @@ function track(operation: GoCompilerOperation, request?: GoCompilerReview, toast
   // Invalidate an older status request that began before this accepted action.
   epoch++;
   latest.value = operation;
+  if (snapshot.value) snapshot.value = { ...snapshot.value, operation };
   if (!tracked.has(operation.id)) {
     tracked.set(operation.id, { request, toast: toast ?? showToast({
       type: 'loading', title: label(request), description: 'Waiting for the server to finish…',
@@ -76,6 +78,7 @@ async function refresh() {
     try {
       const state: GoCompilerStatus = await apiClient.get(endpoint, { useCache: false, bypassCache: true });
       if (!users || generation !== epoch) return;
+      snapshot.value = state;
       latest.value = state.operation || null;
       if (state.operation?.status === 'running' && !tracked.has(state.operation.id)) track(state.operation);
       const currentEpoch = epoch;
@@ -104,7 +107,10 @@ async function tick() {
 export function useGoCompilerNotifications() {
   return {
     failure: computed(() => latest.value && ['failed', 'interrupted'].includes(latest.value.status) ? latest.value : null),
-    track, settle, refresh, session: () => sessionGeneration,
+    track, settle, refresh, snapshot, session: () => sessionGeneration,
+    remember(state: GoCompilerStatus, session: number) {
+      if (users && session === sessionGeneration) snapshot.value = state;
+    },
     start() { if (++users === 1) void tick(); },
     stop() {
       users = Math.max(0, users - 1);
@@ -116,6 +122,7 @@ export function useGoCompilerNotifications() {
       for (const {toast} of tracked.values()) removeToast(toast);
       tracked.clear();
       latest.value = null;
+      snapshot.value = null;
     },
   };
 }

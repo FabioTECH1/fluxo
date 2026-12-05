@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 
 	"fluxo/internal/database"
 	"fluxo/internal/safeinput"
+	"fluxo/internal/services/laravelgo"
 	sitepkg "fluxo/internal/services/site"
 	"fluxo/internal/syscmd"
 )
@@ -197,6 +199,13 @@ func (s *Server) handleExecuteCommand() http.HandlerFunc {
 
 		executable := parts[0]
 		args := parts[1:]
+		if appType == laravelgo.AppType {
+			workingDir, executable, args, err = goSiteCommand(sitePath, executable, args)
+			if err != nil {
+				http.Error(w, "Deploy this Go site before running commands", http.StatusConflict)
+				return
+			}
+		}
 
 		if req.Stream {
 			command, err := s.startStreamingCommand(siteID, workingDir, resolved, executable, args)
@@ -243,6 +252,22 @@ func (s *Server) handleExecuteCommand() http.HandlerFunc {
 			CreatedAt: time.Now(),
 		})
 	}
+}
+
+// Go commands use the deployed application, not the checkout used for builds.
+// Explicit arguments preserve the existing non-root runner for both streaming
+// and ordinary commands; no shell or privilege change is introduced.
+func goSiteCommand(sitePath, executable string, args []string) (string, string, []string, error) {
+	directory := laravelgo.RuntimePath(sitePath)
+	info, err := os.Stat(directory)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if !info.IsDir() {
+		return "", "", nil, fmt.Errorf("Go runtime is not a directory")
+	}
+	arguments := append([]string{"APP_BASE_PATH=" + directory, executable}, args...)
+	return directory, "/usr/bin/env", arguments, nil
 }
 
 func (s *Server) startStreamingCommand(siteID int, workingDir, resolved, executable string, args []string) (database.Command, error) {

@@ -73,6 +73,7 @@ test('logout clears Go progress and ignores a late private response',async t=>{
   t.mock.timers.tick(2000);await settle();notifications.stop();
   pending.resolve({operation:{id:'active',status:'failed',error:'Private failure'}});await settle();
   assert.equal(notifications.failure.value,null);assert.equal(toast.toasts.value.length,0);
+  assert.equal(notifications.snapshot.value,null);
   t.mock.timers.tick(60_000);await settle();assert.equal(calls,2);
   const late=toast.showToast({type:'loading',title:'Old request'});
   notifications.track({id:'late',status:'succeeded'},{action:'install'},late);assert.equal(toast.toasts.value.length,0);
@@ -91,6 +92,36 @@ test('a late acceptance from before logout cannot enter a new signed-in session'
   notifications.start();await settle();const id=toast.showToast({type:'loading',title:'Old submission'});
   notifications.track({id:'old-account',status:'failed',error:'Previous account details'},{action:'install'},id,previous);
   assert.equal(toast.toasts.value.length,0);assert.equal(notifications.failure.value,null);
+  notifications.remember({private:'old session'},previous);
+  assert.deepEqual(notifications.snapshot.value,{});
+});
+
+test('remounting the site compiler retains its selection while fresh status is pending',async t=>{
+  const data=JSON.parse(await readFile(new URL('./fixtures/go-toolchain.json',import.meta.url)));
+  const pending=deferred();let calls=0;
+  const api={get:async()=>++calls<=2?structuredClone(data.siteStatus):pending.promise};
+  const {toast,notifications,module}=await fixture(t,api);
+  notifications.start();await settle();
+  const updates=await load(await readFile(new URL('../src/composables/useGoCompilerUpdates.ts',import.meta.url),'utf8'),{
+    '../api/client':{apiClient:api},'./useToast':{useToast:()=>toast},'./useGoCompilerNotifications':module,
+  });
+  const Picker=await component('components/SiteGoCompilerSettings.vue',{
+    './AppButton.vue':box,'./ErrorAlert.vue':box,'./FormGroup.vue':box,'./GoCompilerReviewModal.vue':box,
+    '../composables/useGoCompilerUpdates':updates,
+  });
+  const visible=vue.ref(true),h=host();
+  const app=h.renderer.createApp({render:()=>visible.value?vue.h(Picker,{siteId:2}):null});
+  app.mount(h.root);t.after(()=>app.unmount());await settle();
+  const selected=()=>{const picker=h.find(n=>n.type==='select');return picker.options[picker.selectedIndex]?.props.value;};
+  assert.equal(selected(),'go1.27.3');
+  visible.value=false;await settle();visible.value=true;await settle();
+  assert.equal(calls,3);
+  assert.equal(selected(),'go1.27.3');
+  assert.equal(h.find(n=>n.type==='select').props.disabled,false);
+  const fresh=structuredClone(data.siteStatus);fresh.sites[0].version='go1.27.4';
+  pending.resolve(fresh);await settle();
+  assert.equal(selected(),'go1.27.4');
+  assert.equal(notifications.snapshot.value.sites[0].version,'go1.27.4');
 });
 test('an existing server failure returns as a persistent notice without duplicate result toasts',async t=>{
   const failure={id:'retained',status:'interrupted',error:'Review the installed versions.'};

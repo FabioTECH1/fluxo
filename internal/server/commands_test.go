@@ -4,13 +4,65 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	"fluxo/internal/database"
+	"fluxo/internal/services/laravelgo"
 )
+
+func TestGoCommandRunsFromDeployedArtifact(t *testing.T) {
+	root := t.TempDir()
+	release := filepath.Join(root, ".fluxo-go", "releases", "fixture")
+	if err := os.MkdirAll(release, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(release, laravelgo.RuntimePath(root)); err != nil {
+		t.Fatal(err)
+	}
+	// An inert app verifies the actual execution context without invoking a
+	// customer application or requiring the host's fluxo account.
+	if err := os.WriteFile(filepath.Join(release, "app"), []byte("#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$APP_BASE_PATH\" \"$1\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	dir, executable, args, err := goSiteCommand(root, "./app", []string{"route:list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(executable, args...)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("command: %v\n%s", err, output)
+	}
+	want := release + "\n" + laravelgo.RuntimePath(root) + "\nroute:list\n"
+	if string(output) != want {
+		t.Fatalf("context = %q, want %q", output, want)
+	}
+}
+
+func TestGoCommandBeforeDeploymentReturnsConflict(t *testing.T) {
+	server, siteID := setupCommandsTest(t)
+	if _, err := database.DB.Exec("UPDATE sites SET app_type='laravel-go', path=? WHERE id=?", t.TempDir(), siteID); err != nil {
+		t.Fatal(err)
+	}
+	for _, stream := range []bool{false, true} {
+		body, _ := json.Marshal(ExecuteCommandRequest{Command: "./app route:list", Stream: stream})
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/sites/1/commands", strings.NewReader(string(body)))
+		request.SetPathValue("id", strconv.Itoa(siteID))
+		response := httptest.NewRecorder()
+		server.handleExecuteCommand().ServeHTTP(response, request)
+		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Deploy this Go site") {
+			t.Fatalf("stream=%v: %d %s", stream, response.Code, response.Body.String())
+		}
+	}
+	assertCommandCount(t, siteID, 0)
+}
 
 func TestListCommandsPaginatesAtTen(t *testing.T) {
 	server, siteID := setupCommandsTest(t)

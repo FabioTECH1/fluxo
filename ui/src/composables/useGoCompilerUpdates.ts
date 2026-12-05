@@ -11,9 +11,9 @@ const endpoint = '/api/v1/server/go/updates';
 export function useGoCompilerUpdates(withReadiness = false) {
   const notifications = useGoCompilerNotifications();
   const { showToast, updateToast, removeToast } = useToast();
-  const status = ref<GoCompilerStatus | null>(null);
+  const status = ref<GoCompilerStatus | null>(notifications.snapshot.value);
   const readiness = ref<GoRuntimeStatus | null>(null);
-  const loading = ref(true);
+  const loading = ref(!status.value);
   const checking = ref(false);
   const reviewing = ref(false);
   const applying = ref(false);
@@ -39,6 +39,7 @@ export function useGoCompilerUpdates(withReadiness = false) {
   async function refresh() {
     if (disposed || paused) return;
     const request = ++refreshVersion;
+    const session = notifications.session();
     const ownID = operation.value?.status === 'running' ? operation.value.id : '';
     try {
       const [next, tools, own] = await Promise.all([
@@ -46,8 +47,9 @@ export function useGoCompilerUpdates(withReadiness = false) {
         withReadiness ? apiClient.get('/api/v1/server/go/info', { bypassCache: true, useCache: false }) : null,
         ownID ? apiClient.get(endpoint + '/operations/' + encodeURIComponent(ownID), { bypassCache: true, useCache: false }) : null,
       ]);
-      if (disposed || paused || request !== refreshVersion) return;
+      if (disposed || paused || request !== refreshVersion || session !== notifications.session()) return;
       status.value = next;
+      notifications.remember(next, session);
       readiness.value = tools;
       error.value = '';
       if (own && operation.value?.id === ownID) {
@@ -56,9 +58,9 @@ export function useGoCompilerUpdates(withReadiness = false) {
       }
       else if (operation.value && operation.value.id === next.operation?.id) operation.value = next.operation;
     } catch (cause) {
-      if (!disposed && !paused && request === refreshVersion) error.value = apiErrorMessage(cause, 'Could not load the Go toolchain status.');
+      if (!disposed && !paused && request === refreshVersion && session === notifications.session()) error.value = apiErrorMessage(cause, 'Could not load the Go toolchain status.');
     } finally {
-      if (!disposed && !paused && request === refreshVersion) {
+      if (!disposed && !paused && request === refreshVersion && session === notifications.session()) {
         loading.value = false;
         schedulePoll();
       }

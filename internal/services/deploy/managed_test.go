@@ -178,6 +178,23 @@ func TestNormalizeApplicationCommandsRemovesMigrationOnlyFromUntouchedLaravelDef
 	}
 }
 
+const savedCompactGoCommands = `export GOTOOLCHAIN=local GOMAXPROCS=2
+export GOCACHE="$FLUXO_SITE_PATH/.fluxo-go/cache"
+case "$("$FLUXO_GO_COMPILER" env GOVERSION)" in
+  go1.27.*) ;;
+  *) echo "Laravel Go requires Go 1.27.x" >&2; exit 1 ;;
+esac
+"$FLUXO_GO_COMPILER" mod download
+if [ "$("$FLUXO_GO_COMPILER" list -m -mod=readonly -f '{{if .Replace}}replaced{{else}}{{.Version}}{{end}}' go.laravel.com)" != "v0.2.0" ]; then
+  echo "Laravel Go requires unreplaced go.laravel.com v0.2.0" >&2
+  exit 1
+fi
+npm ci --no-audit --no-fund
+npm run build
+"$FLUXO_GO_COMPILER" build -mod=readonly -p=1 -o "$FLUXO_ARTIFACT_PATH/app" .
+cp -a public "$FLUXO_ARTIFACT_PATH/public"
+cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"`
+
 func TestMigrateApplicationCommandDefaultsPreservesCustomScripts(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -214,6 +231,8 @@ func TestMigrateApplicationCommandDefaultsPreservesCustomScripts(t *testing.T) {
 		{id: 6, appType: "laravel", mode: ScriptModeManaged, script: GenerateApplicationCommands("laravel", true)},
 		{id: 7, appType: "laravel", mode: ScriptModeManaged, script: GenerateApplicationCommands("laravel", true)},
 		{id: 8, appType: "laravel", mode: ScriptModeManaged, script: GenerateApplicationCommands("laravel", true) + "\necho custom"},
+		{id: 9, appType: "laravel-go", mode: ScriptModeManaged, script: savedCompactGoCommands},
+		{id: 10, appType: "laravel-go", mode: ScriptModeManaged, script: savedCompactGoCommands + "\necho custom"},
 	} {
 		if _, err := db.Exec("INSERT INTO sites (id, app_type, deploy_script_mode, deploy_script) VALUES (?, ?, ?, ?)", row.id, row.appType, row.mode, row.script); err != nil {
 			t.Fatal(err)
@@ -234,14 +253,16 @@ func TestMigrateApplicationCommandDefaultsPreservesCustomScripts(t *testing.T) {
 	}
 
 	want := map[int]string{
-		1: GenerateApplicationCommands("node", false),
-		2: custom,
-		3: legacyNodeApplicationCommands,
-		4: legacyNodeApplicationCommands,
-		5: "",
-		6: GenerateApplicationCommands("laravel", false),
-		7: GenerateApplicationCommands("laravel", true),
-		8: GenerateApplicationCommands("laravel", true) + "\necho custom",
+		1:  GenerateApplicationCommands("node", false),
+		2:  custom,
+		3:  legacyNodeApplicationCommands,
+		4:  legacyNodeApplicationCommands,
+		5:  "",
+		6:  GenerateApplicationCommands("laravel", false),
+		7:  GenerateApplicationCommands("laravel", true),
+		8:  GenerateApplicationCommands("laravel", true) + "\necho custom",
+		9:  savedCompactGoCommands,
+		10: savedCompactGoCommands + "\necho custom",
 	}
 	rows, err := db.Query("SELECT id, COALESCE(deploy_script, '') FROM sites ORDER BY id")
 	if err != nil {

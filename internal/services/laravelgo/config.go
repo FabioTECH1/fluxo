@@ -69,24 +69,42 @@ func supportedExecutable(path string) bool {
 // belong to Fluxo's managed lifecycle and runtime hook.
 const ApplicationBuildCommands = `export GOTOOLCHAIN=local GOMAXPROCS=2
 export GOCACHE="$FLUXO_SITE_PATH/.fluxo-go/cache"
+
+# Check the selected compiler.
 case "$("$FLUXO_GO_COMPILER" env GOVERSION)" in
   go1.27.*) ;;
   *) echo "Laravel Go requires Go 1.27.x" >&2; exit 1 ;;
 esac
+
+# Download Go dependencies and check the framework version.
+printf '\nDownloading Go dependencies...\n'
 "$FLUXO_GO_COMPILER" mod download
 if [ "$("$FLUXO_GO_COMPILER" list -m -mod=readonly -f '{{if .Replace}}replaced{{else}}{{.Version}}{{end}}' go.laravel.com)" != "v0.2.0" ]; then
   echo "Laravel Go requires unreplaced go.laravel.com v0.2.0" >&2
   exit 1
 fi
+
+# Build frontend assets.
+printf '\nBuilding frontend assets...\n'
 npm ci --no-audit --no-fund
 npm run build
+
+# Build the Go application.
+printf '\nCompiling Go application...\n'
 "$FLUXO_GO_COMPILER" build -mod=readonly -p=1 -o "$FLUXO_ARTIFACT_PATH/app" .
+printf 'Go compilation completed.\n'
+
+# Copy release files.
+printf '\nCopying release files...\n'
 cp -a public "$FLUXO_ARTIFACT_PATH/public"
 cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"`
 
 // Sites without an attached database can configure SQLite or another connection
 // in Environment and add migrations to their editable deployment commands.
 const ApplicationCommands = ApplicationBuildCommands + `
+
+# Run database migrations.
+printf '\nRunning database migrations...\n'
 (
   cd "$FLUXO_ARTIFACT_PATH"
   APP_BASE_PATH="$FLUXO_ARTIFACT_PATH" ./app migrate --force

@@ -10,7 +10,7 @@ const source = await readFile(new URL('../src/composables/useGoCompilerUpdates.t
 const endpoint = '/api/v1/server/go/updates';
 const notificationBindings = {
   './useToast': {useToast: () => ({showToast: () => 1, updateToast() {}, removeToast() {}})},
-  './useGoCompilerNotifications': {useGoCompilerNotifications: () => ({track() {}, settle() {}, session:() => 0})},
+  './useGoCompilerNotifications': {useGoCompilerNotifications: () => ({track() {}, settle() {}, session:() => 0, snapshot:vue.ref(null), remember() {}})},
 };
 const button = {
   props: ['to', 'loading', 'disabled'],

@@ -115,6 +115,7 @@ let siteFetchToken = 0;
 const placeholder = computed(() => {
   if (site.value?.app_type === 'wordpress') return 'wp core version';
   if (site.value?.app_type === 'laravel') return 'artisan route:list';
+  if (site.value?.app_type === 'laravel-go') return './app route:list';
   if (site.value?.app_type === 'php') return 'php -v';
   if (site.value?.app_type === 'html') return 'ls -la';
   if (site.value?.app_type === 'python') return '.venv/bin/python --version';
@@ -123,6 +124,7 @@ const placeholder = computed(() => {
 
 const dirHint = computed(() => {
   if (site.value?.path) {
+    if (site.value.app_type === 'laravel-go') return `${site.value.path}/.fluxo-go/current`;
     const root = site.value.deployment_strategy === 'zero-downtime'
       ? `${site.value.path}/current`
       : site.value.path;
