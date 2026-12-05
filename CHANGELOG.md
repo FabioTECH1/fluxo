@@ -1,5 +1,13 @@
 # Release notes
 
+## v0.4.62-go-test.1 — 2026-12-05 (opt-in test)
+
+- Add Laravel Go sites with source builds, controlled activation, health checks and rollback, plus maintenance mode, database queue workers and guarded scheduling.
+- Add Runtime > Go to install supported compiler versions, select defaults and review updates or removal. Existing sites retain their selected compiler until explicitly changed.
+- Group Laravel languages during site creation and reuse the existing PHP feature controls. Rust remains unavailable for provisioning.
+- Isolate Go builds with a memory budget and preserve the active app when commands fail. Enforce project compiler requirements and retain compiler recovery references.
+- This prerelease is for VPS testing. It stays off latest and does not change the stable installer channel.
+
 ## v0.4.61 — 2026-11-28
 
 - Keep completed, dismissed restart results hidden after navigation, app reloads and failed status checks. Preserve the actual restart-required warning, show newly observed service changes and track new restart requests without automatically submitting another.

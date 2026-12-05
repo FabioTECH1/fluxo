@@ -2,7 +2,7 @@
   "name": "ui",
   "private": true,
   "license": "AGPL-3.0-only",
-  "version": "0.4.61",
+  "version": "0.4.62-go-test.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
