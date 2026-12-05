@@ -159,8 +159,8 @@
               <option value="uv">uv</option>
             </select>
           </FormGroup>
-          <FormGroup label="Application Port" hint="The internal port Nginx will proxy traffic to.">
-            <input v-model.number="form.app_port" type="number" min="1" max="65535" class="w-full rounded-lg border border-gray-200 px-3 py-2 transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800" placeholder="8000">
+          <FormGroup label="Application Port" for-attr="create-site-app-port" :error="applicationPortError" hint="The internal port Nginx will proxy traffic to.">
+            <input id="create-site-app-port" v-model.number="form.app_port" type="number" min="1" max="65535" :aria-invalid="!!applicationPortError" :aria-describedby="applicationPortError ? 'create-site-app-port-error' : 'create-site-app-port-hint'" class="w-full rounded-lg border border-gray-200 px-3 py-2 transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800" placeholder="8000">
           </FormGroup>
         </div>
 
@@ -183,8 +183,8 @@
       </div>
 
       <div class="mb-5" v-if="(form.app_type === 'node' && form.node_mode === 'server') || form.app_type === 'laravel-go'">
-        <FormGroup label="Application Port" hint="The internal port Nginx will proxy traffic to.">
-          <input v-model.number="form.app_port" type="number" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow" placeholder="3000">
+        <FormGroup label="Application Port" for-attr="create-site-app-port" :error="applicationPortError" hint="The internal port Nginx will proxy traffic to.">
+          <input id="create-site-app-port" v-model.number="form.app_port" type="number" min="1" max="65535" :aria-invalid="!!applicationPortError" :aria-describedby="applicationPortError ? 'create-site-app-port-error' : 'create-site-app-port-hint'" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow" placeholder="3000">
         </FormGroup>
       </div>
 
@@ -203,10 +203,6 @@
 
       <div v-if="supportsDatabase && selectableDbEngines.length > 0" class="mb-5">
         <ToggleSwitch v-if="form.app_type !== 'wordpress'" v-model="connectDb" label="Connect database" />
-        <div v-else>
-          <p class="text-sm font-semibold text-gray-800 dark:text-gray-100">WordPress database</p>
-          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Select or create a MySQL database for WordPress.</p>
-        </div>
 
         <div v-if="connectDb" class="mt-4 space-y-4">
           <div v-if="dbEngines.length > 0" class="mb-4">
@@ -586,7 +582,44 @@ const databaseSelectionIncomplete = computed(() => {
     || !selectedDbCredentials.value.password;
 });
 
-const siteCreationBlocked = computed(() => nodeCreationBlocked.value || pythonCreationBlocked.value || goCreationBlocked.value || databaseSelectionIncomplete.value || classifyingSiteDomain.value);
+// Read the existing site list once when port-based creation opens. Comparing
+// locally keeps typing responsive and avoids a request for each keystroke.
+const requiresApplicationPort = computed(() => form.value.app_type === 'python' || form.value.app_type === 'laravel-go' ||
+  (form.value.app_type === 'node' && form.value.node_mode === 'server'));
+const portSites = ref<{ app_port: number }[] | null>(null);
+const portSitesLoading = ref(false);
+const portSitesError = ref('');
+let portSitesRequest = 0;
+const validApplicationPort = computed(() => typeof form.value.app_port === 'number' &&
+  Number.isInteger(form.value.app_port) && form.value.app_port >= 1 && form.value.app_port <= 65535);
+const applicationPortError = computed(() => {
+  if (!requiresApplicationPort.value) return '';
+  if (!validApplicationPort.value) return 'Enter a port between 1 and 65535.';
+  if (portSitesError.value) return portSitesError.value;
+  return portSites.value?.some(site => Number(site.app_port) === form.value.app_port)
+    ? 'This port is already in use by another site.' : '';
+});
+const applicationPortBlocked = computed(() => requiresApplicationPort.value &&
+  (!validApplicationPort.value || portSitesLoading.value || portSites.value === null || !!applicationPortError.value));
+watch([visible, requiresApplicationPort], async ([open, required]) => {
+  const request = ++portSitesRequest;
+  portSites.value = null;
+  portSitesError.value = '';
+  portSitesLoading.value = !!(open && required);
+  if (!open || !required) return;
+  try {
+    const sites = await apiClient.getSites(true);
+    if (request !== portSitesRequest || !visible.value) return;
+    if (!Array.isArray(sites)) throw new Error('Invalid site list');
+    portSites.value = sites;
+  } catch {
+    if (request === portSitesRequest && visible.value) portSitesError.value = 'Couldn’t check this port. Reopen this form to try again.';
+  } finally {
+    if (request === portSitesRequest) portSitesLoading.value = false;
+  }
+}, { immediate: true });
+
+const siteCreationBlocked = computed(() => nodeCreationBlocked.value || pythonCreationBlocked.value || goCreationBlocked.value || applicationPortBlocked.value || databaseSelectionIncomplete.value || classifyingSiteDomain.value);
 const normalizedSiteDomain = computed(() => form.value.domain.trim().toLowerCase());
 const effectiveWWWRedirect = computed<WWWRedirectBehavior>(() =>
   normalizedSiteDomain.value.startsWith('www.') || siteDomainIsSubdomain.value
@@ -1135,6 +1168,8 @@ const createDatabase = async () => {
 const submit = () => {
   error.value = '';
 
+  if (applicationPortBlocked.value) return;
+
   if (nodeCreationBlocked.value) {
     error.value = 'Install or repair the Node.js toolchain before creating this site';
     return;
@@ -1246,6 +1281,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  portSitesRequest++;
   window.removeEventListener('focus', refreshRuntimeOnReturn);
   document.removeEventListener('visibilitychange', refreshRuntimeOnReturn);
 });

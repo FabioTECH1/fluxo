@@ -291,6 +291,7 @@ test('site creation keeps PHP defaults, enables Go after readiness, and clears G
   const Modal = await component('components/CreateSiteModal.vue', {
     '../api/client': { apiClient: {
       get: () => readiness.promise,
+      getSites: async () => [],
       getDatabases: async () => [],
       getDatabaseEngines: async () => ['mysql', 'postgres'],
       getPhpVersions: async () => ['8.4', '8.5'],
@@ -358,6 +359,7 @@ for (const [engines, attach] of [[[],false], [['mysql'],false], [['postgres'],fa
     const Modal=await component('components/CreateSiteModal.vue',{
       '../api/client':{apiClient:{
         get:async()=>({enabled:true,toolchain_ready:true}),
+        getSites:async()=>[],
         getDatabases:async()=>engines.flatMap(engine=>[{engine,name:'app_db',site_id:0,username:'app_user'},{engine,name:'taken',site_id:99}]),
         getDatabaseEngines:async()=>engines,getPhpVersions:async()=>['8.4'],getSettings:async()=>({default_php:'8.4'}),
         getGithubAccounts:async()=>[{id:1,name:'Owner'}],getGithubRepos:async()=>[{full_name:'owner/app'}],
@@ -418,7 +420,7 @@ test('Python and Node setup use plain Runtime and Check again links and retain r
   const readiness={python:false,node:false};const reads=[];
   const Modal=await component('components/CreateSiteModal.vue',{
     '../api/client':{apiClient:{get:async path=>{reads.push(path);const kind=path.includes('/python/')?'python':'node';return {toolchain_ready:readiness[kind],missing:['tool']};},invalidate(){},
-      getDatabases:async()=>[],getDatabaseEngines:async()=>[],getPhpVersions:async()=>['8.4'],getSettings:async()=>({}),getGithubAccounts:async()=>[]}},
+      getSites:async()=>[],getDatabases:async()=>[],getDatabaseEngines:async()=>['mysql'],getPhpVersions:async()=>['8.4'],getSettings:async()=>({}),getGithubAccounts:async()=>[]}},
     '../types/domain':{classifyWWWDomain:async()=>({isSubdomain:false}),wwwRedirectSummary:()=>''},
     '../composables/useToast':{useToast:()=>({addToast(){}})},
     './BaseModal.vue':{props:['confirmDisabled'],setup:(p,{slots})=>()=>vue.h('section',{'data-blocked':p.confirmDisabled},slots.default?.())},
@@ -448,4 +450,10 @@ test('Python and Node setup use plain Runtime and Check again links and retain r
     assert.doesNotMatch(presets[0].parent.parent.props.class,/opacity-50/);
 
   }
+  const family=h.find(n=>n.props.id==='create-site-app-type');
+  family[Object.getOwnPropertySymbols(family).find(key=>key.description==='_assign')]('wordpress');await settle();
+  assert.doesNotMatch(h.text(),/WordPress database|Select or create a MySQL database for WordPress/);
+  assert.ok(h.find(n=>n.type==='select'&&n.children.some(c=>String(c.text).includes('No databases for this engine'))));
+  assert.equal(h.find(n=>n.type==='section').props['data-blocked'],true,'WordPress still requires its database');
+
 });
