@@ -107,6 +107,10 @@
         <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
           <span :class="statusBadge(selectedDeployment.status)">{{ selectedDeployment.status }}</span>
           <DeploymentDuration :deployment="selectionRefreshError ? {} : selectedDeployment" :now="durationNow" />
+          <span v-if="selectedDeployment.go_compiler_version" class="text-xs text-gray-500 dark:text-gray-400">
+            {{ selectedDeployment.go_compiler_verified ? 'Built with' : 'Selected compiler' }}
+            <code>{{ selectedDeployment.go_compiler_version }}</code>
+          </span>
         </div>
       </template>
       

@@ -791,15 +791,183 @@ Use the toggle to remove its owned cron; generic cron DELETE returns `409`. Whil
 
 ## Site mutation contract
 
-`POST /sites` requires an `app_type` of `laravel`, `php`, `wordpress`, `node`, `python`, or `html`. Choose it as a provisioning contract rather than an editable label. After creation, `PUT /sites/{id}` may omit `app_type` or repeat the current value for compatibility with older clients, but a different value returns `409 Conflict`. The deployment strategy follows the same immutable-after-creation rule. Other compatible settings, such as PHP version, repository, branch, web root, and runtime-specific options, remain editable.
+`POST /sites` requires an `app_type` of `laravel`, `laravel-go`, `php`, `wordpress`, `node`, `python`, or `html`. Choose it as a provisioning contract rather than an editable label. After creation, `PUT /sites/{id}` may omit `app_type` or repeat the current value for compatibility with older clients, but a different value returns `409 Conflict`. The deployment strategy follows the same immutable-after-creation rule. Other compatible settings, such as PHP version, repository, branch, web root, and runtime-specific options, remain editable.
 
-Laravel, PHP, and Python creation requests may omit database fields. WordPress creation requires MySQL/MariaDB. Whenever `database_name` is supplied, `database_user` and `database_password` are also required, the user must not be a `fluxo`, `root`, or `postgres` control-plane identity, and Fluxo verifies that the supplied account can access the selected database before provisioning. For generated `.env` portability, the database password must not contain a single quote.
+Laravel, PHP, and Python creation requests may omit database fields. WordPress creation requires MySQL/MariaDB. Whenever `database_name` is supplied, `database_user` and `database_password` are also required, the user must not be a `fluxo`, `root`, or `postgres` control-plane identity, and Fluxo verifies that the supplied account can access the selected database before provisioning. PHP and Python site creation rejects database passwords containing a single quote. Laravel Go stores its PostgreSQL credentials in a URL.
 
 Python creation accepts `python_preset` (`django`, `flask`, `fastapi`, or `generic`), `python_entrypoint`, a relative `app_directory`, `package_manager` (`pip` or `uv`), `build_command`, `start_command`, and `app_port`. Generic repository-backed applications require an explicit start command. The Python runtime endpoints are `GET /server/python/info`, `POST /server/python/install`, `POST /server/python/restart`, and `POST /server/python/remove`.
 
 Domain creation accepts `www_redirect` as `from_www`, `to_www`, or `none`. When the field is omitted, an ICANN registrable root domain defaults to `from_www`; subdomains, explicit `www.` hostnames, private suffixes, and unknown suffixes default to `none`. `PUT /sites/{id}/domains/{domain_id}` updates that behavior, where `domain_id` `0` identifies the primary domain. The update returns `409 Conflict` when the generated hostname is already owned or when the domain's active certificate does not cover every hostname required by the proposed behavior. Deactivate the domain certificate, apply the behavior change, and then issue or assign a compatible certificate.
 
 Panel-domain endpoints are grouped under `/settings/panel-domain`: `GET` returns status, `POST /letsencrypt`, `POST /custom`, and `POST /clone` activate a hostname with the selected certificate workflow, `GET /cloneable` lists compatible custom certificates, and `DELETE` removes the managed proxy. Activating a panel domain does not disable direct access on the configured dashboard port.
+
+### Laravel Go sites
+
+Use `app_type: "laravel-go"` for the Laravel Go provisioner. It uses Go 1.27.x,
+Node.js compatible with the starter lockfile, npm 9 or newer, PostgreSQL, and managed
+`standard` deployment. `install.sh --go` selects the pinned compiler for a fresh
+Fluxo installation without putting it on the global PATH. Runtime > Go installs
+reviewed compatible patches side by side on existing panels. To use an
+operator-installed compiler, create the root-owned file
+`/etc/fluxo/laravel-go-toolchain.json` with its absolute path in `go`. Optionally set
+`node_bin` to the absolute directory containing compatible `node` and `npm`.
+With a Fluxo-managed compiler, the file may contain `node_bin` on its own.
+Use canonical paths under root-owned directories and keep the file and those
+directories non-writable by group and others. The paths apply to Laravel Go
+builds and readiness checks. Automatic compiler downloads during deployments
+are disabled.
+
+```json
+{"go":"/opt/fluxo/go-toolchain/go1.27.4/bin/go","node_bin":"/opt/fluxo/node-toolchain/node-v24.11.0/bin"}
+```
+
+`GET /server/go/info` requires a Bearer token and accepts no path variables,
+query parameters, or body. It returns `200 OK` with `Cache-Control: no-store`
+and the observed build tools. `go_source` is `managed`, `configured`, or
+`path`. Missing tools are represented by empty version strings and
+`toolchain_ready: false`. An unauthenticated request returns `401`.
+
+```json
+{"enabled":true,"toolchain_ready":true,"go_version":"go1.27.4","node_version":"v24.11.0","npm_version":"11.6.1","go_source":"managed"}
+```
+
+### Go toolchain updates
+
+All Go update endpoints require a Bearer token. POST requests use
+`Content-Type: application/json`. No route accepts a caller-supplied URL,
+archive digest, executable path, compiler branch or environment.
+
+| Method and path | Request | Successful response |
+| --- | --- | --- |
+| `GET /server/go/updates` | No body or query parameters | `200` cached `snapshot`, `installed` verified compilers, `default_version`, `default_source`, `sites` and the most recent `operation` when present |
+| `POST /server/go/updates/check` | Empty object `{}` | `200` metadata snapshot with `checked_at`, `attempted_at`, `releases` and an `error` if official metadata could not be verified |
+| `POST /server/go/updates/review` | Install with `{"action":"install","version":"go1.27.4"}`. Set the new-site default with `{"action":"default","version":"go1.27.3"}`. Review removal with `{"action":"remove","version":"go1.27.2"}`. Select a compiler for one site with `{"action":"select","site_id":2,"version":"go1.27.4"}` or review its previous selection with `{"action":"restore","site_id":2}`. | `200` review ID, expiry, current and candidate versions, and site selections. Install includes official archive identity. Install and default include the next new-site default. Site selection includes repository toolchain requirements. Remove names the exact managed version in `candidate_version`. |
+| `POST /server/go/updates/apply` | `plan_id` from a current review and a distinct client `request_id` UUID | `202` operation. Repeating the same request UUID and plan returns the original operation. |
+| `GET /server/go/updates/operations/{id}` | Operation UUID. No body or query parameters. | `200` operation status, or `404` for an unknown operation |
+
+A check reads the official Go HTTPS metadata for stable Go 1.27.x archives for
+Linux amd64 or arm64. Enabled panels perform a metadata-only check daily.
+An archive record contains `version`, `os`, `arch`, `filename`, `sha256`, `size`
+in bytes and `kind`. Installation rechecks the reviewed identity, verifies
+the download and publishes a new root-owned version directory. The default
+for new sites and operation result are saved together. A reviewed default change
+uses an already installed compiler. It preserves existing site pins and leaves
+the system CLI and all compiler directories untouched.
+
+Removal requires a verified, unused Fluxo-managed compiler. The review and
+apply reject a server default, bootstrap or other recovery reference, site
+selection, active build, or another active review referencing that compiler.
+For example, a site reference returns `409` with
+`{"code":"go_review_unavailable","message":"this Go compiler is selected by example.test"}`.
+Apply verifies the directory and receipt again under the lifecycle, package and
+Go build locks. After the removal commits, the version is available for a
+separate installation. Other compilers, site pins and app binaries remain
+in place. If interrupted before commit, recovery restores the retained compiler
+without overwriting a directory. Interrupted cleanup after commit can resume.
+
+Review expiry is ten minutes. Invalid versions or request shapes return `400`.
+Unauthenticated requests return
+`401`. A changed review, conflicting build or maintenance lock returns `409`
+or a failed operation when discovered after acceptance.
+
+```json
+{"plan_id":"cd187fe7-7e6a-486d-ac7d-4a569980ca77","request_id":"9014bde2-473c-449f-bd53-574abc0890ed"}
+```
+
+```json
+{"id":"c800c70f-a54a-4246-9c1c-5b394e0c8df0","request_id":"9014bde2-473c-449f-bd53-574abc0890ed","plan_id":"cd187fe7-7e6a-486d-ac7d-4a569980ca77","status":"running","created_at":1796491140}
+```
+
+```json
+{"code":"maintenance_busy","message":"a build or maintenance operation is in progress"}
+```
+
+Operation status is `running`, `succeeded`, `failed` or `interrupted`. A compiler
+change leaves deployed app, worker and Scheduler binaries running. A separately
+requested deployment validates the actual checkout's `go.mod` and root `go.work`.
+Their `go` directives set minimum versions. A newer `toolchain` directive asks
+for a reviewed compiler selection. The compiler uses `GOTOOLCHAIN=local`.
+Go deployment responses include `go_compiler_version` once a build starts and
+`go_compiler_verified: true` once the staged binary confirms that compiler.
+
+### Creating and deploying Laravel Go sites
+
+`POST /sites` uses Bearer authentication and `Content-Type: application/json`,
+with no query parameters. Required fields are `domain` (valid unused hostname),
+`app_type`, `repository` (`owner/repository`), `app_port` (valid unused port), `db_engine: "postgres"`,
+`database_name` (existing unassigned database), `database_user` (dedicated
+application role) and `database_password`. The supplied role must access that
+database. Optional fields are `github_account_id` (an existing source account; omission uses the first connected account), `branch` (default `main`), `deployment_strategy`
+(default and only supported value `standard`), `web_root` (default `/public`)
+and `www_redirect` (the ordinary domain defaults apply). PHP version is cleared.
+Language-specific build/start/package-manager/directory settings are rejected;
+the provisioner uses native Go defaults. Existing editable managed application-command scripts remain available; custom scripts are outside this test. Example request:
+
+```json
+{"domain":"go.example.test","app_type":"laravel-go","repository":"example/starter","github_account_id":1,"branch":"main","app_port":18746,"deployment_strategy":"standard","db_engine":"postgres","database_name":"go_app","database_user":"go_app_user","database_password":"EXAMPLE_APPLICATION_PASSWORD","www_redirect":"none"}
+```
+
+Success returns `200` with the ordinary site object (including `id`,
+`app_type: "laravel-go"`, `app_port`, `db_engine: "postgres"`,
+`deploy_script_mode: "managed"`, and empty `php_version`; no database password).
+Creation provisions source, environment and routing. The first ordinary
+`POST /sites/{id}/deploy` builds and starts the app (`202`, e.g.
+`{"deployment_id":42,"status":"pending"}`). It builds frontend assets and a
+native binary, runs migrations, then performs a controlled restart and checks
+HTTP `/up`. Failed activation restores the previous runtime artifact; migrations
+are not reversed. `.env` and storage persist. This does not promise zero downtime.
+The managed Go build requires systemd 254 or newer and cgroup v2 memory
+controls and was qualified on Ubuntu 24.04. It runs as the deployment user
+in a memory-limited scope with one Go build admitted at a time. It requires at least
+1,152 MiB available and budgets at most 1,536 MiB, leaving 512 MiB of measured
+available memory outside the budget at admission. The Go compiler's soft heap
+target defaults to 512 MiB. Node.js uses a 384 MiB V8 old-space target when
+`NODE_OPTIONS` is unset. Fluxo adds its generated `.fluxo-go/` directory to
+the checkout-local Git exclude file so frontend discovery can skip managed
+artifacts without changing tracked repository files. The scope still bounds
+native allocations and the combined build processes. If memory is insufficient or the scope limit is
+exhausted, the deployment fails before switching the running artifact. The
+existing 10-minute deployment deadline also applies.
+The port and runtime/build settings are fixed after creation; repository,
+branch and environment retain their ordinary APIs.
+
+Examples of plain-text `400` errors include `Laravel Go requires standard
+deployment, a repository and a valid unique app port` and `Laravel Go
+requires a dedicated PostgreSQL database`. Port collisions return `409` during
+creation. An unavailable source account returns `409`, and an invalid database selection returns `400`.
+Missing or incompatible build tools return `409`. Provisioning failures return `500`. Missing/invalid authentication
+returns `401`. Existing maintenance and deletion guards may return `409`.
+
+`GET /sites/{id}/features` returns `200` with separate
+`laravel_go_available` and `laravel_go_version` fields. It inspects the command
+inventory saved with the active binary embedding unreplaced `go.laravel.com v0.2.0`.
+A deployed app without a recorded inventory needs a managed redeploy before
+the controls can be enabled. Availability depends on the commands each control
+uses. Horizon, Nightwatch, Octane, and Tinker are unavailable on Go sites.
+PHP-only feature mutations refuse a Go site. For example:
+
+```json
+{"app_type":"laravel-go","laravel_go_available":true,"laravel_go_version":"0.2.0","scheduler_available":true,"scheduler_enabled":false,"queue_worker_available":true,"queue_worker_enabled":false,"queue_connection":"database","queue_worker_config":{"connection":"database","processes":1,"concurrency":1},"horizon_available":false,"nightwatch_available":false,"octane_available":false,"maintenance_available":true,"in_maintenance":false}
+```
+
+The following paths use a positive site `id`, the same Bearer header, and no
+query parameters. `POST /sites/{id}/features/queue-worker/enable` requires exactly
+an empty JSON object `{}`; native database connection/concurrency 1 are fixed.
+It returns `201`; a repeated enable retains one managed worker. Invalid settings
+return `400`, an incompatible `QUEUE_CONNECTION` returns `422`, and an absent
+supported artifact or runtime failure returns `409`. The corresponding
+`/disable` accepts no body and returns `204`, including when already disabled.
+Scheduler `/features/scheduler/enable` accepts no body and returns `201`; a
+repeat returns `409` without another job. It publishes exclusively through the
+existing guarded application-job protocol. A publication/qualification failure
+returns `409` with its reason and retains intent unless absence of registration
+and trigger proves it safe to discard. `/features/scheduler/disable` accepts no
+body and returns `204`; a retirement failure returns `409`, preserving evidence.
+Database failures return `500`. `POST /sites/{id}/features/maintenance/enable`
+and `/disable` accept no body. They run the deployed app's `down` and `up`
+commands and return `204`. Missing command support or a failed operation
+returns `409`, for example `Deploy a Laravel Go app that supports maintenance
+mode first`. The maintenance marker lives in shared storage.
 
 ### Site network
 

@@ -11,6 +11,8 @@ export const siteTypeLabel = (site: SitePresentation) => {
   const appType = normalizedAppType(site);
 
   if (appType === 'laravel') return 'Laravel';
+  if (appType === 'laravel-go') return 'Laravel (Go)';
+  if (appType === 'laravel-rust') return 'Laravel (Rust)';
   if (appType === 'php') return 'PHP';
   if (appType === 'wordpress') return 'WordPress';
   if (appType === 'html') return 'Static HTML';
@@ -38,6 +40,7 @@ export const siteRuntimeLabel = (site: SitePresentation) => {
   const typeLabel = siteTypeLabel(site);
   const phpVersion = String(site.php_version || '').trim();
 
+  if (appType === 'laravel' && !phpVersion) return 'Laravel (PHP)';
   if (!phpVersion || !['laravel', 'php', 'wordpress'].includes(appType)) return typeLabel;
   if (appType === 'php') return `PHP ${phpVersion}`;
 

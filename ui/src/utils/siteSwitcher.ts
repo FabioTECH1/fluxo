@@ -1,6 +1,6 @@
 export interface SwitchableSite { id: number | string; domain: string; app_type: string; php_version?: string; repository?: string; branch?: string }
 export function siteSummary(site: SwitchableSite): string {
-  const labels: Record<string,string> = { php: 'PHP', laravel: 'Laravel', wordpress: 'WordPress', html: 'Static HTML', node: 'Node.js', python: 'Python' };
+  const labels: Record<string,string> = { php: 'PHP', laravel: site.php_version ? 'Laravel' : 'Laravel (PHP)', 'laravel-go': 'Laravel (Go)', 'laravel-rust': 'Laravel (Rust)', wordpress: 'WordPress', html: 'Static HTML', node: 'Node.js', python: 'Python' };
   const type = labels[site.app_type] || site.app_type || 'Application';
   const php = ['php','laravel','wordpress'].includes(site.app_type) && site.php_version ? ` (${site.app_type === 'php' ? '' : 'PHP '}${site.php_version})` : '';
   return type + php + (site.repository ? ` · ${site.repository}${site.branch ? ':' + site.branch : ''}` : '');

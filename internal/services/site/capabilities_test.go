@@ -12,6 +12,7 @@ func TestApplicationCapabilities(t *testing.T) {
 		zeroDowntime     bool
 	}{
 		{"laravel", true, true, true, false, true},
+		{"laravel-go", true, false, true, true, false},
 		{"php", true, true, true, false, true},
 		{"wordpress", true, true, true, false, false},
 		{"html", true, false, false, false, true},

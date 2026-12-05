@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import * as vue from 'vue';import {createRouter,createMemoryHistory,onBeforeRouteUpdate,RouterView,useRoute} from 'vue-router';
 import {component,host,box,settle} from './helpers/componentHarness.mjs';
 import {siteSummary,switchedSitePath} from '../src/utils/siteSwitcher.ts';
+import {siteRuntimeLabel} from '../src/utils/sitePresentation.ts';
 const sites=[{id:1,domain:'laravel.test',app_type:'laravel',php_version:'8.4',repository:'org/api',branch:'main'},{id:2,domain:'wordpress.test',app_type:'wordpress',php_version:'8.3'}];
 test('site metadata includes framework/PHP/repository/branch and switching strips resource-specific state',()=>{
  assert.equal(siteSummary(sites[0]),'Laravel (PHP 8.4) · org/api:main');assert.match(siteSummary(sites[1]),/WordPress \(PHP 8.3\)/);
@@ -12,6 +13,15 @@ test('site metadata includes framework/PHP/repository/branch and switching strip
  assert.equal(switchedSitePath('/sites/1/settings/wordpress',sites[1]),'/sites/2/settings/wordpress');
  assert.equal(switchedSitePath('/sites/1/settings/editor/123',sites[1]),'/sites/2/settings/general');
  assert.equal(switchedSitePath('/sites/1/deployments/123',sites[1]),'/sites/2/overview');
+});
+test('Laravel variants show the saved language in the list and switcher', () => {
+ const go = { id: 3, domain: 'go.test', app_type: 'laravel-go', php_version: '8.4' };
+ const rust = { id: 4, domain: 'rust.test', app_type: 'laravel-rust' };
+ assert.equal(siteRuntimeLabel(go), 'Laravel (Go)');
+ assert.equal(siteSummary(go), 'Laravel (Go)');
+ assert.equal(siteRuntimeLabel(rust), 'Laravel (Rust)');
+ assert.equal(siteSummary(rust), 'Laravel (Rust)');
+ assert.equal(switchedSitePath('/sites/1/commands/tinker', go), '/sites/3/overview');
 });
 test('searchable switcher uses cached list API, exposes current row and respects route guards',async t=>{
  const oldWindow=globalThis.window,oldDocument=globalThis.document;const listeners={};

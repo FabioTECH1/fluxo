@@ -510,6 +510,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "go-toolchain" {
+		if err := installGoToolchain(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "node-toolchain" {
 		preserve, installerLease, argErr := parseNodeToolchainArgs(os.Args[2:])
 		if argErr != nil {
@@ -600,6 +607,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	supportsNodeToolchain := flag.Bool("supports-node-toolchain", false, "Report support for managed Node.js toolchains")
 	supportsPythonToolchain := flag.Bool("supports-python-toolchain", false, "Report support for managed Python application tools")
+	supportsGoToolchain := flag.Bool("supports-go-toolchain", false, "Report support for the Laravel Go compiler")
 	installerToolVersions := flag.Bool("installer-tool-versions", false, "Print release-pinned installer tool versions")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -611,7 +619,7 @@ func main() {
 		fmt.Println("supported")
 		return
 	}
-	if *supportsPythonToolchain {
+	if *supportsPythonToolchain || *supportsGoToolchain {
 		fmt.Println("supported")
 		return
 	}

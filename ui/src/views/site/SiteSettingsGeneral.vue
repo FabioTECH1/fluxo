@@ -20,6 +20,9 @@
           </select>
         </div>
 
+        <SiteGoCompilerSettings v-if="form.app_type === 'laravel-go'" :key="site.id" :site-id="Number(site.id)"
+          :blocked="saving || deleting || !!site.deletion_status" />
+
         <div v-if="form.app_type === 'node'" class="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div class="lg:col-span-2">
             <label class="block text-gray-700 text-sm font-bold mb-1 dark:text-gray-300">Preset</label>
@@ -273,6 +276,7 @@ import FormGroup from '../../components/FormGroup.vue';
 import SearchSelect from '../../components/SearchSelect.vue';
 import ErrorAlert from '../../components/ErrorAlert.vue';
 import NoticeBanner from '../../components/NoticeBanner.vue';
+import SiteGoCompilerSettings from '../../components/SiteGoCompilerSettings.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -324,7 +328,9 @@ const activeRootPath = computed(() => {
   return isZeroDowntime.value ? `${sitePath}/current` : sitePath;
 });
 const appTypeLabel = computed(() => ({
-  laravel: 'Laravel',
+  laravel: 'Laravel (PHP)',
+  'laravel-go': 'Laravel (Go)',
+  'laravel-rust': 'Laravel (Rust)',
   php: 'PHP',
   html: 'HTML',
   node: 'Node.js',
@@ -520,7 +526,7 @@ const saveSettings = async () => {
   if (repoChanged || branchChanged) {
     const confirmed = await confirm({
       title: 'Update Repository',
-      message: `Changing the ${repoChanged && branchChanged ? 'repository and branch' : repoChanged ? 'repository' : 'branch'} will trigger a git sync on the server. Continue?`,
+      message: `Changing the ${repoChanged && branchChanged ? 'repository and branch' : repoChanged ? 'repository' : 'branch'} ${form.value.app_type === 'laravel-go' ? 'will take effect on the next deployment' : 'will trigger a git sync on the server'}. Continue?`,
       confirmText: 'Update',
       cancelText: 'Cancel',
       variant: 'danger',

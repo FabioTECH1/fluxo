@@ -1,0 +1,260 @@
+{
+  "info": {
+    "enabled": true,
+    "toolchain_ready": true,
+    "go_version": "go1.27.3",
+    "node_version": "v24.11.0",
+    "npm_version": "11.6.1",
+    "go_source": "managed"
+  },
+  "status": {
+    "snapshot": {
+      "checked_at": 1796491140,
+      "attempted_at": 1796491140,
+      "releases": [
+        {
+          "version": "go1.27.4",
+          "os": "linux",
+          "arch": "amd64",
+          "kind": "archive",
+          "filename": "go1.27.4.linux-amd64.tar.gz",
+          "size": 70680823,
+          "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+        },
+        {
+          "version": "go1.27.3",
+          "os": "linux",
+          "arch": "amd64",
+          "kind": "archive",
+          "filename": "go1.27.3.linux-amd64.tar.gz",
+          "size": 70588678,
+          "sha256": "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
+        },
+        {
+          "filename": "go1.27.2.linux-amd64.tar.gz",
+          "os": "linux",
+          "arch": "amd64",
+          "version": "go1.27.2",
+          "sha256": "ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5",
+          "size": 70590635,
+          "kind": "archive"
+        }
+      ]
+    },
+    "installed": [
+      {
+        "release": {
+          "version": "go1.27.3",
+          "os": "linux",
+          "arch": "amd64",
+          "kind": "archive",
+          "filename": "go1.27.3.linux-amd64.tar.gz",
+          "size": 70588678,
+          "sha256": "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
+        },
+        "compiler_sha256": ""
+      },
+      {
+        "release": {
+          "filename": "go1.27.2.linux-amd64.tar.gz",
+          "os": "linux",
+          "arch": "amd64",
+          "version": "go1.27.2",
+          "sha256": "ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5",
+          "size": 70590635,
+          "kind": "archive"
+        },
+        "compiler_sha256": ""
+      }
+    ],
+    "sites": [
+      {
+        "id": 2,
+        "domain": "go-integration.example.test",
+        "version": "go1.27.3",
+        "source": "managed",
+        "pinned": true
+      }
+    ],
+    "default_version": "go1.27.3",
+    "default_source": "managed"
+  },
+  "plan": {
+    "id": "cd187fe7-7e6a-486d-ac7d-4a569980ca77",
+    "request": {
+      "action": "install",
+      "version": "go1.27.4"
+    },
+    "release": {
+      "version": "go1.27.4",
+      "os": "linux",
+      "arch": "amd64",
+      "kind": "archive",
+      "filename": "go1.27.4.linux-amd64.tar.gz",
+      "size": 70680823,
+      "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+    },
+    "current_version": "go1.27.3",
+    "candidate_version": "go1.27.4",
+    "next_default_version": "go1.27.4",
+    "sites": [
+      {
+        "id": 2,
+        "domain": "go-integration.example.test",
+        "version": "go1.27.3",
+        "source": "managed",
+        "pinned": true
+      }
+    ],
+    "requirements": {
+      "workspace": false
+    },
+    "expires_at": 1796491740
+  },
+  "siteStatus": {
+    "snapshot": {
+      "checked_at": 1796491140,
+      "attempted_at": 1796491140,
+      "releases": [
+        {
+          "version": "go1.27.4",
+          "os": "linux",
+          "arch": "amd64",
+          "kind": "archive",
+          "filename": "go1.27.4.linux-amd64.tar.gz",
+          "size": 70680823,
+          "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+        },
+        {
+          "version": "go1.27.3",
+          "os": "linux",
+          "arch": "amd64",
+          "kind": "archive",
+          "filename": "go1.27.3.linux-amd64.tar.gz",
+          "size": 70588678,
+          "sha256": "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
+        },
+        {
+          "filename": "go1.27.2.linux-amd64.tar.gz",
+          "os": "linux",
+          "arch": "amd64",
+          "version": "go1.27.2",
+          "sha256": "ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5",
+          "size": 70590635,
+          "kind": "archive"
+        }
+      ]
+    },
+    "installed": [
+      {
+        "release": {
+          "version": "go1.27.4",
+          "os": "linux",
+          "arch": "amd64",
+          "kind": "archive",
+          "filename": "go1.27.4.linux-amd64.tar.gz",
+          "size": 70680823,
+          "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+        },
+        "compiler_sha256": ""
+      },
+      {
+        "release": {
+          "version": "go1.27.3",
+          "os": "linux",
+          "arch": "amd64",
+          "kind": "archive",
+          "filename": "go1.27.3.linux-amd64.tar.gz",
+          "size": 70588678,
+          "sha256": "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
+        },
+        "compiler_sha256": ""
+      },
+      {
+        "release": {
+          "filename": "go1.27.2.linux-amd64.tar.gz",
+          "os": "linux",
+          "arch": "amd64",
+          "version": "go1.27.2",
+          "sha256": "ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5",
+          "size": 70590635,
+          "kind": "archive"
+        },
+        "compiler_sha256": ""
+      }
+    ],
+    "sites": [
+      {
+        "id": 2,
+        "domain": "go-integration.example.test",
+        "version": "go1.27.3",
+        "source": "managed",
+        "pinned": true
+      }
+    ],
+    "default_version": "go1.27.4",
+    "default_source": "managed"
+  },
+  "site": {
+    "id": 2,
+    "domain": "go-integration.example.test",
+    "path": "/home/fluxo/go-integration.example.test",
+    "app_type": "laravel-go",
+    "php_version": "",
+    "app_port": 18747,
+    "deployment_strategy": "standard",
+    "web_root": "/public",
+    "repository": "FluxoLocalIntegration/starter",
+    "branch": "main",
+    "db_engine": "postgres",
+    "deploy_script_mode": "managed",
+    "github_account_id": 0
+  },
+  "sitePlan": {
+    "id": "6553ebd1-d587-4ceb-ac8c-b964436bb329",
+    "request": {
+      "action": "select",
+      "site_id": 2,
+      "version": "go1.27.4"
+    },
+    "current_version": "go1.27.3",
+    "candidate_version": "go1.27.4",
+    "sites": [
+      {
+        "id": 2,
+        "domain": "go-integration.example.test",
+        "version": "go1.27.3",
+        "source": "managed",
+        "pinned": true
+      }
+    ],
+    "requirements": {
+      "minimum": "go1.27.0",
+      "workspace": false
+    },
+    "expires_at": 1796491740
+  },
+  "defaultPlan": {
+    "id": "655ca3b1-5456-4312-9b4a-a5d04b07a331",
+    "request": {
+      "action": "default",
+      "version": "go1.27.2"
+    },
+    "current_version": "go1.27.3",
+    "candidate_version": "go1.27.2",
+    "next_default_version": "go1.27.2",
+    "sites": [
+      {
+        "id": 2,
+        "domain": "go-integration.example.test",
+        "version": "go1.27.3",
+        "source": "managed",
+        "pinned": true
+      }
+    ],
+    "requirements": {
+      "workspace": false
+    },
+    "expires_at": 1796491740
+  }
+}

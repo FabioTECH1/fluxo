@@ -119,16 +119,34 @@ const features = ref<any>({});
 let siteRequestVersion = 0;
 const isZeroDowntime = computed(() => site.value?.deployment_strategy === 'zero-downtime');
 const isManaged = computed(() => site.value?.deploy_script_mode === 'managed');
-const deploymentStrategyDescription = computed(() => isZeroDowntime.value
-  ? 'Each deployment creates a new release and atomically updates the current symlink.'
-  : 'Deployments update the application directly in its site directory.');
-const scriptDescription = computed(() => isManaged.value
-  ? 'Commands run inside $FLUXO_DEPLOY_PATH after Fluxo prepares the repository or release. Deployments are limited to 10 minutes.'
-  : 'The complete legacy Bash lifecycle. Deployments are limited to 10 minutes.');
-const managedSteps = computed(() => isZeroDowntime.value
-  ? ['Create and clone release', 'Link shared persistence', 'Run application commands', 'Activate current atomically', 'Run managed runtime hooks', 'Clean old releases']
-  : ['Update repository in place', 'Run application commands', 'Run managed runtime hooks']);
+const isLaravelGo = computed(() => site.value?.app_type === 'laravel-go');
+const deploymentStrategyDescription = computed(() => {
+  if (isLaravelGo.value) return 'Fluxo builds a new artifact while the current app runs, then restarts the app to activate it.';
+  return isZeroDowntime.value
+    ? 'Each deployment creates a new release and atomically updates the current symlink.'
+    : 'Deployments update the application directly in its site directory.';
+});
+const scriptDescription = computed(() => {
+  if (isLaravelGo.value) return 'Edit the commands that install dependencies, build frontend assets, compile the binary, and run migrations. Deployments are limited to 10 minutes.';
+  return isManaged.value
+    ? 'Commands run inside $FLUXO_DEPLOY_PATH after Fluxo prepares the repository or release. Deployments are limited to 10 minutes.'
+    : 'The complete legacy Bash lifecycle. Deployments are limited to 10 minutes.';
+});
+const managedSteps = computed(() => {
+  if (isLaravelGo.value) {
+    return ['Update repository', 'Prepare artifact and link shared files', 'Run application commands', 'Check and activate artifact', 'Run managed runtime hooks'];
+  }
+  return isZeroDowntime.value
+    ? ['Create and clone release', 'Link shared persistence', 'Run application commands', 'Activate current atomically', 'Run managed runtime hooks', 'Clean old releases']
+    : ['Update repository in place', 'Run application commands', 'Run managed runtime hooks'];
+});
 const managedHooks = computed(() => {
+  if (isLaravelGo.value) {
+    const hooks = ['Restart the Laravel Go app and check /up'];
+    if (features.value?.queue_worker_enabled) hooks.push('Restart the Laravel Go queue worker');
+    hooks.push('Restore the previous artifact if activation fails');
+    return hooks;
+  }
   const hooks: string[] = [];
   if (features.value?.horizon_enabled) hooks.push('cd "$FLUXO_ACTIVE_SITE_PATH" && $FLUXO_PHP artisan horizon:terminate');
   if (features.value?.queue_worker_enabled) hooks.push('cd "$FLUXO_ACTIVE_SITE_PATH" && $FLUXO_PHP artisan queue:restart');
@@ -139,6 +157,16 @@ const managedHooks = computed(() => {
 });
 
 const deployPlaceholder = computed(() => {
+  if (isLaravelGo.value) return [
+    'export GOTOOLCHAIN=local GOMAXPROCS=2',
+    '"$FLUXO_GO_COMPILER" mod download',
+    'npm ci --no-audit --no-fund',
+    'npm run build',
+    '"$FLUXO_GO_COMPILER" build -mod=readonly -p=1 -o "$FLUXO_ARTIFACT_PATH/app" .',
+    'cp -a public "$FLUXO_ARTIFACT_PATH/public"',
+    'cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"',
+    '(cd "$FLUXO_ARTIFACT_PATH" && APP_BASE_PATH="$FLUXO_ARTIFACT_PATH" ./app migrate --force)',
+  ].join('\n');
   if (site.value?.app_type === 'wordpress') return 'wp core update --path="$FLUXO_WEB_ROOT"\nwp plugin update --all --path="$FLUXO_WEB_ROOT"';
   if (site.value?.app_type === 'node') return 'if [ -f package.json ]; then\n  if [ -n "$FLUXO_NODE_INSTALL_COMMAND" ]; then\n    bash -lc "$FLUXO_NODE_INSTALL_COMMAND"\n  fi\n\n  if [ -n "$FLUXO_NODE_BUILD_COMMAND" ]; then\n    bash -lc "$FLUXO_NODE_BUILD_COMMAND"\n  fi\nfi';
   if (site.value?.app_type === 'python') return 'cd "$FLUXO_APP_DIRECTORY"\nif [ -n "$FLUXO_PYTHON_INSTALL_COMMAND" ]; then\n  bash -lc "$FLUXO_PYTHON_INSTALL_COMMAND"\nfi\n\nif [ -n "$FLUXO_PYTHON_BUILD_COMMAND" ]; then\n  bash -lc "$FLUXO_PYTHON_BUILD_COMMAND"\nfi';

@@ -58,7 +58,7 @@ func renderSiteTemplateWithPool(domain, webRoot, phpVersion, phpFPMName, appType
 func renderSiteTemplateMode(domain, webRoot, phpVersion, phpFPMName, appType string, appPort int, certPath, keyPath, fallbackCertPath, fallbackKeyPath string, serverNames []string, httpOnly bool) string {
 	tmplStr := phpSiteTmplStr
 	switch appType {
-	case "node", "python", "python-django":
+	case "node", "python", "python-django", "laravel-go":
 		tmplStr = nodeSiteTmplStr
 	case "html":
 		tmplStr = htmlSiteTmplStr

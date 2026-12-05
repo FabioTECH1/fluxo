@@ -24,6 +24,7 @@ import (
 	"fluxo/internal/services/daemon"
 	"fluxo/internal/services/deploy"
 	"fluxo/internal/services/git"
+	"fluxo/internal/services/laravelgo"
 	"fluxo/internal/services/mysql"
 	"fluxo/internal/services/nginx"
 	"fluxo/internal/services/php"
@@ -93,6 +94,14 @@ func shouldSyncRepositoryInPlace(strategy string) bool {
 }
 
 func validateDeploymentCompatibility(appType, strategy, repo string, appPort int, nodeMode string) error {
+	if appType == laravelgo.AppType {
+		if !laravelgo.Enabled() {
+			return fmt.Errorf("Laravel Go is disabled. Check Runtime > Go.")
+		}
+		if strategy != "standard" || repo == "" || !safeinput.ValidatePortNumber(appPort) {
+			return fmt.Errorf("Laravel Go requires standard deployment, a repository and a valid unique app port")
+		}
+	}
 	if appType == "wordpress" {
 		if strategy != "standard" {
 			return fmt.Errorf("WordPress sites only support standard in-place hosting")
@@ -132,6 +141,9 @@ func validateSiteDatabaseCredentials(req CreateSiteRequest) error {
 	databaseCapable := site.SupportsDatabase(req.AppType)
 	if req.DatabaseName != "" && !databaseCapable {
 		return fmt.Errorf("database connections are not supported for this application type")
+	}
+	if req.AppType == laravelgo.AppType && (req.DBEngine != "postgres" || req.DatabaseName == "") {
+		return fmt.Errorf("Laravel Go requires a dedicated PostgreSQL database")
 	}
 	if req.DatabaseName == "" {
 		if req.AppType == "wordpress" {
@@ -436,6 +448,14 @@ func (s *Server) handleUpdateSite() http.HandlerFunc {
 		}
 
 		effectiveAppType := curAppType
+		if curAppType == laravelgo.AppType && req.DeployScriptMode != nil && *req.DeployScriptMode != deploy.ScriptModeManaged {
+			http.Error(w, "Laravel Go requires managed deployment", http.StatusBadRequest)
+			return
+		}
+		if curAppType == laravelgo.AppType && ((req.AppPort != nil && *req.AppPort != curAppPort) || req.BuildCommand != nil || req.StartCommand != nil || req.PackageManager != nil || req.AppDirectory != nil || req.NodeMode != nil || req.PythonPreset != nil || req.PythonEntrypoint != nil || req.StaticOutputDir != nil) {
+			http.Error(w, "Laravel Go runtime and build settings are fixed", http.StatusBadRequest)
+			return
+		}
 		effectiveStrategy := curStrategy
 		if req.DeploymentStrategy != "" {
 			effectiveStrategy = req.DeploymentStrategy
@@ -548,7 +568,7 @@ func (s *Server) handleUpdateSite() http.HandlerFunc {
 			http.Error(w, "Disable the Laravel queue worker before changing this site's app type", http.StatusBadRequest)
 			return
 		}
-		usesAppPort := (effectiveAppType == "node" && effectiveNodeMode == "server") || effectiveAppType == "python" ||
+		usesAppPort := (effectiveAppType == "node" && effectiveNodeMode == "server") || effectiveAppType == "python" || effectiveAppType == laravelgo.AppType ||
 			((effectiveAppType == "laravel" || effectiveAppType == "php") && octaneEnabled)
 		if usesAppPort && effectiveAppPort > 0 {
 			var portOwnerCount int
@@ -608,6 +628,8 @@ func (s *Server) handleUpdateSite() http.HandlerFunc {
 			appPortToSave := 0
 			if effectiveAppType == "node" && effectiveNodeMode == "server" {
 				appPortToSave = *req.AppPort
+			} else if effectiveAppType == laravelgo.AppType {
+				appPortToSave = curAppPort
 			} else if effectiveAppType == "python" {
 				appPortToSave = *req.AppPort
 				syncPythonDaemon = true
@@ -852,6 +874,8 @@ func (s *Server) handleUpdateSite() http.HandlerFunc {
 			if currentRepo != "" && currentBranch != "" {
 				if !safeinput.ValidateRepoFullName(currentRepo) || !safeinput.ValidateGitRef(currentBranch) {
 					log.Printf("Skipping repo sync for site %d due to invalid repository or branch configuration", id)
+				} else if effectiveAppType == laravelgo.AppType {
+					LogActivity(id, "repo_sync", "The next Laravel Go deployment will apply the updated source settings")
 				} else if !shouldSyncRepositoryInPlace(currentStrategy) {
 					// Never mutate the active release or clone into the non-empty ZDD
 					// site root. The next deployment clones these settings into a new
@@ -1277,11 +1301,21 @@ func (s *Server) handleCreateSite() http.HandlerFunc {
 				return
 			}
 		}
+		if req.AppType == laravelgo.AppType && (req.BuildCommand != "" || req.StartCommand != "" || req.PackageManager != "" || req.AppDirectory != "" || req.NodeMode != "" || req.NodePreset != "" || req.PythonPreset != "" || req.PythonEntrypoint != "" || req.StaticOutputDir != "") {
+			http.Error(w, "Laravel Go uses fixed build and runtime settings", http.StatusBadRequest)
+			return
+		}
 		if err := validateDeploymentCompatibility(req.AppType, req.DeploymentStrategy, req.Repository, req.AppPort, req.NodeMode); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		usesAppPort := (req.AppType == "node" && req.NodeMode == "server") || req.AppType == "python"
+		if req.AppType == laravelgo.AppType {
+			if err := laravelgo.ValidateBuildTools(r.Context(), database.DB); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+		}
+		usesAppPort := (req.AppType == "node" && req.NodeMode == "server") || req.AppType == "python" || req.AppType == laravelgo.AppType
 		if usesAppPort {
 			var portOwnerCount int
 			if err := database.DB.QueryRow("SELECT COUNT(*) FROM sites WHERE app_port = ?", req.AppPort).Scan(&portOwnerCount); err != nil {
@@ -1479,6 +1513,13 @@ func (s *Server) handleCreateSite() http.HandlerFunc {
 		if id == 0 {
 			http.Error(w, "GitHub account disconnected while creating the site; refresh accounts and retry", http.StatusConflict)
 			return
+		}
+		if req.AppType == laravelgo.AppType {
+			if _, err := laravelgo.PinSite(ctx, database.DB, int(id), sitePath); err != nil {
+				_ = deleteIncompleteSiteRecord(id, req.Domain)
+				http.Error(w, "Could not pin this site's Go compiler: "+err.Error(), http.StatusConflict)
+				return
+			}
 		}
 		if req.AppType == "wordpress" {
 			result, updateErr := database.DB.Exec("UPDATE databases SET site_id = ?, username = ? WHERE id = ? AND site_id = 0", id, dbUser, selectedDatabaseID)

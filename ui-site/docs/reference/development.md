@@ -45,6 +45,16 @@ npm run dev
 
 The demo uses a mock API and does not need a Fluxo server.
 
+## Laravel feature components
+
+`LaravelFeaturesCard.vue` renders the feature controls supplied by a language implementation. It does not detect packages or choose commands.
+
+The PHP implementation uses `useLaravelPHPFeatures.ts` for state and actions, with its dialogs in `LaravelPHPFeatures.vue`. Package detection still reads the active release's `composer.lock`. Installed packages, available features and enabled processes are separate states, so users can remove managed features after a package disappears.
+
+On the backend, `DetectLaravelFeatures` selects the PHP provider for existing `laravel` and `php` sites. PHP action handlers and Artisan command helpers live in `internal/server/laravel_php_features.go`. Their HTTP contracts and execution paths are unchanged. Other application types do not receive PHP capabilities.
+
+New language implementations can reuse the card. They must provide their own capability checks and actions, enforce eligibility on the backend, and pass regression tests for existing PHP behavior.
+
 ## Reuse the local Ubuntu test VM
 
 The existing Multipass instance `fluxo-php-patch-test` is the reusable local demo and integration environment. It has Ubuntu 24.04, PHP, Nginx and Redis. Keep the separate `fluxo-dev` instance unchanged unless selecting it deliberately.

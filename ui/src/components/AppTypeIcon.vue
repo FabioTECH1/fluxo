@@ -45,7 +45,10 @@ const props = withDefaults(defineProps<{
   size: 'md',
 });
 
-const normalizedType = computed(() => props.appType.toLowerCase().trim());
+const normalizedType = computed(() => {
+  const type = props.appType.toLowerCase().trim();
+  return ['laravel-go', 'laravel-rust'].includes(type) ? 'laravel' : type;
+});
 
 const colorClass = computed(() => ({
   laravel: 'bg-red-50 text-red-600 dark:bg-red-950/30 dark:text-red-300',

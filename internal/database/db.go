@@ -69,7 +69,7 @@ func InitDB(filepath string) error {
 
 	// Fresh creation is complete; checked conversions below still support old installations.
 
-	_, err = DB.Exec(BaseSchema)
+	_, err = DB.Exec(BaseSchema + GoToolchainSchema)
 	if err != nil {
 		return fmt.Errorf("failed to initialize schema: %w", err)
 	}

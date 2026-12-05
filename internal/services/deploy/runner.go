@@ -26,6 +26,10 @@ type LogBroadcaster interface {
 // RunScript writes protected temporary scripts, runs them as fluxo in an
 // isolated process group, and streams output in real time.
 func RunScript(ctx context.Context, siteID int, deploymentID int64, scriptContent, applicationCommands, privKeyPath string, envMap map[string]string, broadcaster LogBroadcaster) (string, error) {
+	return runDeploymentScript(ctx, siteID, deploymentID, scriptContent, applicationCommands, privKeyPath, envMap, broadcaster, nil)
+}
+
+func runDeploymentScript(ctx context.Context, siteID int, deploymentID int64, scriptContent, applicationCommands, privKeyPath string, envMap map[string]string, broadcaster LogBroadcaster, budget *goBuildBudget) (string, error) {
 	tmpScript, err := writeTempScript("fluxo_deploy_*.sh", scriptContent)
 	if err != nil {
 		return "", err
@@ -41,9 +45,6 @@ func RunScript(ctx context.Context, siteID int, deploymentID int64, scriptConten
 		defer os.Remove(applicationScript.Name())
 	}
 
-	cmd := exec.Command("bash", tmpScript.Name())
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-
 	// Deploy scripts always run as fluxo, never as root. Credential lookup is
 	// deliberately fail-closed so an incomplete server installation cannot
 	// turn editable deployment commands into root commands.
@@ -54,7 +55,11 @@ func RunScript(ctx context.Context, siteID int, deploymentID int64, scriptConten
 	if credential.Uid == 0 {
 		return "", fmt.Errorf("refusing to run deployment as root")
 	}
-	cmd.SysProcAttr.Credential = credential
+	cmd := exec.Command("bash", tmpScript.Name())
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: credential}
+	if budget != nil {
+		cmd = budget.command(tmpScript.Name(), credential)
+	}
 	if err := os.Chown(tmpScript.Name(), int(credential.Uid), int(credential.Gid)); err != nil {
 		return "", err
 	}
@@ -87,6 +92,9 @@ func RunScript(ctx context.Context, siteID int, deploymentID int64, scriptConten
 	if applicationScript != nil {
 		cleanEnv = append(cleanEnv, "FLUXO_APPLICATION_SCRIPT="+applicationScript.Name())
 	}
+	if budget != nil {
+		cleanEnv = goBuildEnvironment(cleanEnv)
+	}
 	cmd.Env = cleanEnv
 
 	// broadcasterWriter streams each write to WebSocket clients and accumulates the full log.
@@ -109,24 +117,28 @@ func RunScript(ctx context.Context, siteID int, deploymentID int64, scriptConten
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
-	select {
-	case err = <-done:
-		// Deployment scripts must not daemonize unmanaged descendants. Clean up
-		// anything that outlived the shell before releasing the site queue.
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	case <-ctx.Done():
-		broadcaster.BroadcastLog(siteID, deploymentID, "Deployment cancellation requested; stopping all child processes...\n")
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	if budget != nil {
+		err = waitForGoBuild(ctx, cmd, done)
+	} else {
 		select {
-		case <-done:
-			// The shell may exit before a descendant. Kill anything that remains
-			// in the isolated process group before another deployment can start.
+		case err = <-done:
+			// Deployment scripts must not daemonize unmanaged descendants. Clean up
+			// anything that outlived the shell before releasing the site queue.
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		case <-time.After(5 * time.Second):
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			<-done
+		case <-ctx.Done():
+			broadcaster.BroadcastLog(siteID, deploymentID, "Deployment cancellation requested; stopping all child processes...\n")
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+			select {
+			case <-done:
+				// The shell may exit before a descendant. Kill anything that remains
+				// in the isolated process group before another deployment can start.
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			case <-time.After(5 * time.Second):
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				<-done
+			}
+			err = ctx.Err()
 		}
-		err = ctx.Err()
 	}
 	if err == nil && ctx.Err() != nil {
 		err = ctx.Err()

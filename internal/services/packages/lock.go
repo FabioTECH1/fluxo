@@ -17,11 +17,25 @@ import (
 
 const LockPath = "/run/lock/fluxo-packages.lock"
 const LifecycleLockPath = "/run/lock/fluxo-php-lifecycle.lock"
+const goBuildLockPath = "/run/lock/fluxo-go-build.lock"
+const GoBuildScope = "fluxo-go-build.scope"
+const GoBuildControlGroup = "/system.slice/" + GoBuildScope
 
 // Acquire returns an unlock function. Lock order is lifecycle, then packages.
 func Acquire(ctx context.Context) (func(), error) { return acquire(ctx, LockPath, false) }
 func Lifecycle(ctx context.Context, shared bool) (func(), error) {
 	return acquire(ctx, LifecycleLockPath, shared)
+}
+
+func GoBuild(ctx context.Context) (func(), error) {
+	return acquire(ctx, goBuildLockPath, false)
+}
+
+func GoBuildIdle() error {
+	if _, err := os.Stat("/sys/fs/cgroup" + GoBuildControlGroup); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("a previous Go build cgroup still exists or cannot be inspected")
+	}
+	return nil
 }
 
 func acquire(ctx context.Context, path string, shared bool) (func(), error) {

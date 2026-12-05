@@ -49,6 +49,7 @@ fluxo_message() {
 INSTALL_NODE=""
 NODE_EXPLICIT=false
 INSTALL_PYTHON=""
+INSTALL_GO=false
 INSTALL_REDIS=""
 INSTALL_MYSQL=""
 INSTALL_POSTGRES=""
@@ -1828,6 +1829,7 @@ while [ $# -gt 0 ]; do
         --no-node)   INSTALL_NODE=false  ;;
         --python)    INSTALL_PYTHON=true  ;;
         --no-python) INSTALL_PYTHON=false ;;
+        --go)        INSTALL_GO=true ;;
         --harden-ssh)    HARDEN_SSH=true;  SSH_HARDENING_EXPLICIT=true ;;
         --no-harden-ssh) HARDEN_SSH=false; SSH_HARDENING_EXPLICIT=true ;;
         --management-cidr=*)
@@ -1862,6 +1864,7 @@ while [ $# -gt 0 ]; do
             echo "  --python / --no-python  Install or skip Python application support"
             echo "  --harden-ssh / --no-harden-ssh"
             echo "  --management-cidr=CIDR  Restrict a newly configured port 9595 rule"
+            echo "  --go                      Install the pinned Laravel Go compiler on a fresh installation"
             echo "  --local-binary=PATH  Explicitly install a trusted local build"
             echo "  --skip-release-attestation  Trust a custom binary URL without provenance verification"
             echo "  --maintenance-registration=inspect|requalify:CORE_SHA:BACKEND_SHA|recover:UUID"
@@ -3250,6 +3253,10 @@ preflight_base_installation() {
 INSTALLER_REPORT_STAGE=compatibility
 installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" compatibility
 preflight_base_installation
+if [ "$INSTALL_GO" = true ] && [ "$BASE_INSTALL_MODE" != fresh ] && [ "$BASE_INSTALL_MODE" != fresh-pending ]; then
+    echo "The --go option is for a fresh Fluxo installation. Configure existing build tools in /etc/fluxo/laravel-go-toolchain.json."
+    exit 1
+fi
 # Bridge interruptions remain owned by the published bridge installer. Base
 # updates preserve their own exact recovery path after the early admission gate.
 if [ "$BASE_INSTALL_MODE" = base ] || [ "$BASE_INSTALL_MODE" = base-recovery ]; then
@@ -3268,6 +3275,10 @@ if [ -z "$PREPARED_BINARY" ]; then
 fi
 installer_report_context compatibility compatibility
 check_prepared_execution_readers
+if [ "$INSTALL_GO" = true ] && ! sudo "$PREPARED_BINARY" --supports-go-toolchain >/dev/null 2>&1; then
+    echo "The selected Fluxo binary does not support Laravel Go." >&2
+    exit 1
+fi
 load_release_installer_tool_versions
 
 installer_report_context compatibility compatibility
@@ -4891,6 +4902,16 @@ install_fluxo_binary() {
         installer_report_run sudo env "${INSTALLER_APT_ENV[@]}" "$CANDIDATE_BINARY" python-toolchain install
         fluxo_message success "Python application support installed successfully."
         echo ""
+    fi
+
+    if [ "$INSTALL_GO" = true ]; then
+        verify_scheduler_installer_admission
+        echo "Installing the pinned compiler for Laravel Go..."
+        local go_args=(go-toolchain install)
+        if [ -n "$SCHEDULER_LEASE_ID" ]; then
+            go_args+=(--installer-lease "$SCHEDULER_LEASE_ID")
+        fi
+        installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$CANDIDATE_BINARY" "${go_args[@]}"
     fi
 
     INSTALLER_REPORT_STAGE=binary

@@ -15,6 +15,7 @@ import (
 	"fluxo/internal/database"
 	"fluxo/internal/safeinput"
 	"fluxo/internal/services/git"
+	"fluxo/internal/services/laravelgo"
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/site"
 	"fluxo/internal/services/siteexecution"
@@ -102,12 +103,16 @@ func (q *SiteQueue) workerLoop(siteID int) {
 
 // processDeployment runs a single deployment: updates status, executes script, records result.
 func processDeployment(deployID int64, siteID int) {
-	processDeploymentWithRunner(deployID, siteID, RunScript)
+	processDeploymentWithRunners(deployID, siteID, RunScript, runProtectedGoBuild)
 }
 
 type deploymentScriptRunner func(context.Context, int, int64, string, string, string, map[string]string, LogBroadcaster) (string, error)
 
 func processDeploymentWithRunner(deployID int64, siteID int, runScript deploymentScriptRunner) {
+	processDeploymentWithRunners(deployID, siteID, runScript, runScript)
+}
+
+func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBuild deploymentScriptRunner) {
 	releaseSite, admitted := siteexecution.Write(siteID)
 	if !admitted {
 		time.Sleep(time.Second)
@@ -245,6 +250,24 @@ func processDeploymentWithRunner(deployID int64, siteID int, runScript deploymen
 	// Database configuration belongs to the site's environment file after
 	// provisioning. Deployments deliberately do not infer or rewrite DB_* values.
 	managed := scriptMode == ScriptModeManaged
+	if appType == laravelgo.AppType && (!laravelgo.Enabled() || strategy != "standard" || !managed || !safeinput.ValidatePortNumber(appPort)) {
+		failDeployment(deployID, "Laravel Go requires an enabled Go runtime, managed standard deployment and a valid loopback port.", "")
+		return
+	}
+	var goSelection laravelgo.Selection
+	var goBuildPath string
+	if appType == laravelgo.AppType {
+		ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
+		goSelection, err = laravelgo.PinSite(ctx, database.DB, siteID, sitePath)
+		if err == nil {
+			goBuildPath, err = goSelection.BuildPath(ctx)
+		}
+		cancel()
+		if err != nil {
+			failDeployment(deployID, err.Error(), "")
+			return
+		}
+	}
 	var script string
 	if managed {
 		script = GenerateManagedLifecycle(strategy)
@@ -294,6 +317,11 @@ func processDeploymentWithRunner(deployID int64, siteID int, runScript deploymen
 	}
 	if managed {
 		envMap["FLUXO_MANAGED_LIFECYCLE"] = "1"
+	}
+	if appType == laravelgo.AppType {
+		envMap["FLUXO_GO_COMPILER"] = goSelection.Compiler
+		envMap["FLUXO_GO_VERSION"] = goSelection.Version
+		envMap["PATH"] = goBuildPath
 	}
 	if managed && strategy == "zero-downtime" {
 		envMap["FLUXO_RELEASE_DIRECTORY"] = deployPath
@@ -354,7 +382,35 @@ func processDeploymentWithRunner(deployID int64, siteID int, runScript deploymen
 			}
 		}
 	}
-	output, err := runScript(deployCtx, siteID, deployID, script, applicationCommands, privKeyPath, envMap, Broadcaster)
+	var output string
+	if appType == laravelgo.AppType {
+		// Inspect the confirmed checkout before any dependency, frontend or
+		// compiler work, including after a repository-driven version change.
+		output, err = runScript(deployCtx, siteID, deployID, managedStandardCheckout(laravelgo.VerifyCheckout), "", privKeyPath, envMap, Broadcaster)
+		if err == nil {
+			var requirements laravelgo.Requirements
+			requirements, err = laravelgo.SourceRequirements(sitePath)
+			if err == nil {
+				err = requirements.Check(goSelection.Version)
+			}
+			if err == nil {
+				envMap["GOWORK"] = "off"
+				if requirements.Workspace {
+					envMap["GOWORK"] = filepath.Join(sitePath, "go.work")
+				}
+				envMap["GOENV"], envMap["GOTOOLCHAIN"], envMap["GOROOT"], envMap["GOFLAGS"] = "off", "local", "", ""
+				err = laravelgo.RecordCompiler(database.DB, deployID, goSelection.Version)
+			}
+		}
+		if err == nil {
+			stage := "cd \"$FLUXO_SITE_PATH\"\n" + managedApplicationPhase(laravelgo.PrepareRelease, laravelgo.CaptureCommands)
+			var stagedOutput string
+			stagedOutput, err = runGoBuild(deployCtx, siteID, deployID, stage, applicationCommands, privKeyPath, envMap, Broadcaster)
+			output += stagedOutput
+		}
+	} else {
+		output, err = runScript(deployCtx, siteID, deployID, script, applicationCommands, privKeyPath, envMap, Broadcaster)
+	}
 
 	status := "success"
 	failureReason := ""

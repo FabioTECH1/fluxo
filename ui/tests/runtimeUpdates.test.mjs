@@ -461,9 +461,20 @@ async function siteFeatureFixture(options = {}) {
     },
   };
   const toggle = await component('components/ToggleSwitch.vue');
+  const phpController = await loadModule(await readFile(new URL('../src/composables/useLaravelPHPFeatures.ts', import.meta.url), 'utf8'), {
+    '../api/client': { apiClient: client },
+    './useToast': { useToast: () => ({ addToast: (...args) => toasts.push(args) }) },
+    './useConfirm': { useConfirm: () => ({ confirm: () => options.confirmGate || Promise.resolve(true) }) },
+  });
+  const featureCard = await component('components/LaravelFeaturesCard.vue', { './ToggleSwitch.vue': toggle });
+  const phpFeatures = await component('components/LaravelPHPFeatures.vue', {
+    './LaravelFeaturesCard.vue': featureCard, './QueueWorkerModal.vue': { render: () => null },
+  });
   const overview = await component('views/site/SiteOverview.vue', {
     '../../components/StickySection.vue': box,
     '../../components/WordPressCronCard.vue': { render: () => null },
+    '../../components/LaravelGoFeatures.vue': { render: () => null }, '../../components/LaravelPHPFeatures.vue': phpFeatures,
+    '../../composables/useLaravelPHPFeatures': phpController,
     'vue-router': { useRoute: () => ({ params: { id: '1' } }) },
     '../../composables/useToast': { useToast: () => ({ addToast: (...args) => toasts.push(args) }) },
     '../../composables/useConfirm': { useConfirm: () => ({ confirm: () => options.confirmGate || Promise.resolve(true) }) },

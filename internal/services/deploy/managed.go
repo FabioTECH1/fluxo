@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"fluxo/internal/services/laravelgo"
 )
 
 const (
@@ -24,6 +26,8 @@ fi`
 // restarts, and release cleanup are owned by Fluxo's managed lifecycle.
 func GenerateApplicationCommands(appType string, hasDatabase bool) string {
 	switch appType {
+	case laravelgo.AppType:
+		return laravelgo.ApplicationCommands
 	case "laravel":
 		commands := `if [ -f composer.json ]; then
   $FLUXO_COMPOSER install --no-dev --no-interaction --prefer-dist --optimize-autoloader
@@ -155,6 +159,18 @@ func GenerateManagedLifecycle(strategy string) string {
 }
 
 func managedStandardLifecycle() string {
+	return managedStandardLifecycleWithPreparation("", "", "")
+}
+
+func GenerateLaravelGoLifecycle() string {
+	return managedStandardLifecycleWithPreparation(laravelgo.VerifyCheckout, laravelgo.PrepareRelease, laravelgo.CaptureCommands)
+}
+
+func managedStandardLifecycleWithPreparation(beforeCheckout, preparation, finish string) string {
+	return managedStandardCheckout(beforeCheckout) + managedApplicationPhase(preparation, finish)
+}
+
+func managedStandardCheckout(beforeCheckout string) string {
 	return `#!/bin/bash
 set -Eeuo pipefail
 
@@ -172,7 +188,7 @@ if [ -n "$FLUXO_REPO" ]; then
   fi
 
   git fetch origin
-
+` + beforeCheckout + `
   # A standard deployment owns tracked application files. Clear edits left in
   # the live checkout before selecting the requested branch or rollback commit.
   # Untracked persistent files such as .env are deliberately preserved.
@@ -193,7 +209,11 @@ if [ -n "$FLUXO_REPO" ]; then
 fi
 
 export FLUXO_DEPLOY_PATH="$FLUXO_SITE_PATH"
+`
+}
 
+func managedApplicationPhase(preparation, finish string) string {
+	return preparation + `
 echo "Running application commands..."
 (
   cd "$FLUXO_DEPLOY_PATH"
@@ -203,7 +223,7 @@ echo "Running application commands..."
 )
 
 echo "Application commands completed."
-`
+` + finish
 }
 
 func managedZDDLifecycle() string {

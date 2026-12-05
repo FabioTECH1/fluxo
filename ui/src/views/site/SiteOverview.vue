@@ -172,29 +172,10 @@
         </div>
       </div>
  
-      <div v-if="showLaravelFeatures" class="bg-white dark:bg-gray-900 rounded-lg shadow-sm border border-gray-100 dark:border-gray-800 p-5 space-y-3">
-        <h3 class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Laravel Features</h3>
-        <div class="space-y-3">
-          <ToggleSwitch v-if="schedulerAvailable || schedulerEnabled" :model-value="schedulerEnabled" label="Scheduler" label-position="left"
-            :description="!schedulerAvailable && schedulerEnabled ? missingPackageDescription : ''"
-            :disabled="schedulerToggling || (!schedulerEnabled && !schedulerAvailable)" @update:model-value="toggleScheduler" />
-          <ToggleSwitch v-if="nightwatchInstalled || nightwatchEnabled" :model-value="nightwatchEnabled" label="Nightwatch" label-position="left"
-            :description="!nightwatchInstalled && nightwatchEnabled ? missingPackageDescription : ''"
-            :disabled="nightwatchToggling || (!nightwatchEnabled && !nightwatchAvailable)" @update:model-value="toggleNightwatch" />
-          <ToggleSwitch v-if="queueWorkerAvailable || queueWorkerEnabled" :model-value="queueWorkerEnabled" label="Queue Worker" label-position="left"
-            :disabled="queueWorkerToggling || horizonToggling || horizonEnabled" @update:model-value="toggleQueueWorker" />
-          <ToggleSwitch v-if="horizonInstalled || horizonEnabled" :model-value="horizonEnabled" label="Horizon" label-position="left"
-            :description="!horizonInstalled && horizonEnabled ? missingPackageDescription : ''"
-            :disabled="horizonToggling || queueWorkerToggling || (!horizonEnabled && !horizonAvailable)" @update:model-value="toggleHorizon" />
-          <ToggleSwitch v-if="octaneInstalled || octaneEnabled" :model-value="octaneEnabled" label="Octane" label-position="left"
-            :description="octaneDescription"
-            :disabled="octaneToggling || (!octaneEnabled && !octaneAvailable)" @update:model-value="toggleOctane" />
-          <ToggleSwitch v-if="maintenanceAvailable || !siteUp" :model-value="!siteUp" label="Maintenance mode" label-position="left"
-            :description="!maintenanceAvailable && !siteUp ? missingPackageDescription : ''"
-            :disabled="maintenanceToggling || (siteUp && !maintenanceAvailable)" @update:model-value="toggleMaintenance" />
-        </div>
-      </div>
- 
+      <LaravelGoFeatures v-if="site.app_type === 'laravel-go'" :key="id" :site-id="id"
+        :deployment-status="deployments[0]?.status" @changed="refreshGoProcesses" />
+      <LaravelPHPFeatures v-else :controller="laravelFeatures" />
+
       <WordPressCronCard v-if="site.app_type === 'wordpress'" :key="id" :site-id="id" @changed="fetchCrons" />
 
       <div v-if="site.app_type !== 'html' && site.app_type !== 'wordpress'"
@@ -209,59 +190,32 @@
     <AddDaemonModal v-model="showAddDaemon" :site-id="id" @created="onDaemonCreated" />
     <AddCronModal v-model="showAddCron" :site-id="id" @created="onCronCreated" />
 
-    <QueueWorkerModal v-model="showQueueWorkerModal" :site-id="id" :enabled="queueWorkerEnabled"
-      :config="savedQueueWorkerConfig" :custom-queue-workers="customQueueWorkers" @saved="onQueueWorkerSaved" />
 
-    <!-- Nightwatch Modal -->
-    <div v-if="showNightwatchModal" class="fixed inset-0 z-50 flex items-center justify-center">
-      <div class="absolute inset-0 bg-black/40" @click="showNightwatchModal = false"></div>
-      <div class="relative bg-white dark:bg-gray-900 rounded-xl shadow-2xl w-full max-w-md mx-4 overflow-hidden">
-        <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 flex justify-between items-center">
-          <h3 class="text-lg font-bold text-gray-900 dark:text-gray-100">Enable Nightwatch</h3>
-          <button @click="showNightwatchModal = false" class="text-gray-400 dark:text-gray-500 hover:text-gray-600">
-            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
-          </button>
-        </div>
-        <div class="p-6 space-y-4">
-          <div>
-            <label class="block text-gray-700 dark:text-gray-300 text-sm font-bold mb-1">Nightwatch Token</label>
-            <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">Enter your Laravel Nightwatch ingestion token. The port will be assigned automatically.</p>
-            <input v-model="nightwatchToken" type="text" class="w-full bg-white dark:bg-gray-800 dark:border-gray-700 border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow text-sm font-mono" placeholder="nw_...">
-          </div>
-          <div class="flex justify-end gap-3 pt-2">
-            <button @click="showNightwatchModal = false" class="px-4 py-2 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm hover:bg-gray-50 dark:hover:bg-gray-800 font-semibold text-sm transition-colors">Cancel</button>
-            <button @click="enableNightwatch" :disabled="nightwatchToggling || !nightwatchToken.trim()" class="px-4 py-2 text-white bg-blue-600 rounded-lg shadow-sm hover:bg-blue-700 font-semibold text-sm transition-colors disabled:opacity-50">Enable</button>
-          </div>
-        </div>
-      </div>
-    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import StickySection from '../../components/StickySection.vue';
 import WordPressCronCard from '../../components/WordPressCronCard.vue';
+import LaravelGoFeatures from '../../components/LaravelGoFeatures.vue';
+import LaravelPHPFeatures from '../../components/LaravelPHPFeatures.vue';
+import { useLaravelPHPFeatures } from '../../composables/useLaravelPHPFeatures';
 import { computed, ref, onMounted, onUnmounted, onActivated, onDeactivated, nextTick, watch, inject } from 'vue';
 import { useRoute } from 'vue-router';
 import { useToast } from '../../composables/useToast';
-import { useConfirm } from '../../composables/useConfirm';
 import { useWebSocket } from '../../composables/useWebSocket';
 import { apiClient } from '../../api/client';
 import SkeletonLoader from '../../components/SkeletonLoader.vue';
 import StatusBadge from '../../components/StatusBadge.vue';
-import ToggleSwitch from '../../components/ToggleSwitch.vue';
-import QueueWorkerModal from '../../components/QueueWorkerModal.vue';
 import AddDaemonModal from '../AddDaemonModal.vue';
 import AddCronModal from '../AddCronModal.vue';
 import { siteTypeLabel } from '../../utils/sitePresentation';
 import { deploymentTitle } from '../../utils/deploymentPresentation';
-import { apiErrorMessage } from '../../utils/apiError';
 
 const route = useRoute();
 let id = route.params.id as string;
 
 const { addToast } = useToast();
-const { confirm } = useConfirm();
 const refreshStatuses = inject<() => void>('refreshStatuses', () => {});
 
 
@@ -286,36 +240,14 @@ const loading = ref(true);
 const showAddDaemon = ref(false);
 const showAddCron = ref(false);
 
-const showNightwatchModal = ref(false);
-const nightwatchToken = ref('');
-const nightwatchToggling = ref(false);
-
-const siteUp = ref(true);
-const maintenanceToggling = ref(false);
-
-const schedulerEnabled = ref(false);
-const schedulerToggling = ref(false);
-const schedulerAvailable = ref(false);
-const nightwatchEnabled = ref(false);
-const nightwatchInstalled = ref(false);
-const nightwatchAvailable = ref(false);
-const horizonEnabled = ref(false);
-const horizonInstalled = ref(false);
-const horizonAvailable = ref(false);
-const horizonToggling = ref(false);
-const queueWorkerEnabled = ref(false);
-const queueWorkerAvailable = ref(false);
-const queueWorkerToggling = ref(false);
-const showQueueWorkerModal = ref(false);
-const customQueueWorkers = ref(0);
-const savedQueueWorkerConfig = ref<any>({});
-const octaneEnabled = ref(false);
-const octaneInstalled = ref(false);
-const octaneAvailable = ref(false);
-const octaneToggling = ref(false);
-const laravelDetected = ref(false);
-const laravelVersion = ref('');
-const maintenanceAvailable = ref(false);
+const laravelFeatures = useLaravelPHPFeatures(() => id, {
+  site, fetchDaemons: () => fetchDaemons(), fetchCrons: () => fetchCrons(),
+  fetchSite: () => fetchSite(), refreshStatuses,
+});
+const { fetchFeatures, laravelDetected, laravelVersion } = laravelFeatures;
+const frameworkLabel = computed(() => laravelDetected.value
+  ? `Laravel${laravelVersion.value ? ` ${laravelVersion.value}` : ''}`
+  : siteTypeLabel(site.value || {}));
 
 const overviewDaemonRunning = (daemon: any) => daemon.status === 'active' || daemon.status === 'running';
 const overviewDaemonStatusLabel = (daemon: any) => daemon.status === 'degraded' ? 'Degraded' : (overviewDaemonRunning(daemon) ? 'Running' : 'Stopped');
@@ -325,42 +257,6 @@ const overviewDaemonStatusClass = (daemon: any) => daemon.status === 'degraded'
     ? 'bg-green-50 dark:bg-green-950/20 text-green-700 dark:text-green-400 border-green-200 dark:border-green-900/40'
     : 'bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-400 border-gray-200 dark:border-gray-700');
 const overviewDaemonStatusDotClass = (daemon: any) => daemon.status === 'degraded' ? 'bg-yellow-500' : (overviewDaemonRunning(daemon) ? 'bg-green-500' : 'bg-gray-400');
-
-const missingPackageDescription = 'Package no longer detected. Disable to remove the managed process.';
-const showLaravelFeatures = computed(() => laravelDetected.value || schedulerEnabled.value || nightwatchEnabled.value || queueWorkerEnabled.value || horizonEnabled.value || octaneEnabled.value || !siteUp.value);
-const frameworkLabel = computed(() => laravelDetected.value
-  ? `Laravel${laravelVersion.value ? ` ${laravelVersion.value}` : ''}`
-  : siteTypeLabel(site.value || {}));
-const octaneDescription = computed(() => {
-  if (!octaneInstalled.value && octaneEnabled.value) return missingPackageDescription;
-  if (site.value?.deployment_strategy === 'zero-downtime') return 'Unavailable with zero-downtime deployments.';
-  return '';
-});
-
-const fetchFeatures = async () => {
-  try {
-    const data = await apiClient.getSiteFeatures(id);
-    laravelDetected.value = Boolean(data.laravel_detected);
-    laravelVersion.value = data.laravel_version || '';
-    schedulerEnabled.value = data.scheduler_enabled;
-    schedulerAvailable.value = Boolean(data.scheduler_available);
-    nightwatchEnabled.value = data.nightwatch_enabled;
-    nightwatchInstalled.value = Boolean(data.nightwatch_installed);
-    nightwatchAvailable.value = Boolean(data.nightwatch_available);
-    horizonEnabled.value = data.horizon_enabled;
-    horizonInstalled.value = Boolean(data.horizon_installed);
-    horizonAvailable.value = Boolean(data.horizon_available);
-    queueWorkerEnabled.value = Boolean(data.queue_worker_enabled);
-    queueWorkerAvailable.value = Boolean(data.queue_worker_available);
-    customQueueWorkers.value = Number(data.custom_queue_workers || 0);
-    savedQueueWorkerConfig.value = data.queue_worker_config || {};
-    octaneEnabled.value = data.octane_enabled;
-    octaneInstalled.value = Boolean(data.octane_installed);
-    octaneAvailable.value = Boolean(data.octane_available);
-    maintenanceAvailable.value = Boolean(data.maintenance_available);
-    siteUp.value = !data.in_maintenance;
-  } catch (e) {}
-};
 
 const fetchSite = async () => {
   try {
@@ -412,197 +308,6 @@ const onCronCreated = () => {
   fetchCrons();
 };
 
-const toggleScheduler = async () => {
-  if (schedulerToggling.value) return;
-  const enabling = !schedulerEnabled.value;
-  if (enabling && !schedulerAvailable.value) {
-    addToast('Laravel was not found in the active composer.lock', 'error');
-    return;
-  }
-  schedulerToggling.value = true;
-  try {
-    const confirmed = await confirm({
-      title: enabling ? 'Enable Scheduler' : 'Disable Scheduler',
-      message: enabling ? 'Enable the Laravel Scheduler? Cron jobs will run on the defined schedule.' : 'Disable the Laravel Scheduler? Cron jobs will stop running.',
-      confirmText: enabling ? 'Enable' : 'Disable',
-      variant: enabling ? 'info' : 'danger'
-    });
-    if (!confirmed) return;
-    await apiClient.toggleSiteScheduler(id, enabling);
-    await Promise.allSettled([fetchFeatures(), fetchCrons()]);
-  } catch (e: unknown) {
-    addToast(apiErrorMessage(e, 'Failed to update Scheduler'), 'error');
-  } finally {
-    schedulerToggling.value = false;
-  }
-};
-
-const toggleNightwatch = async () => {
-  if (nightwatchToggling.value) return;
-  if (nightwatchEnabled.value) {
-    nightwatchToggling.value = true;
-    try {
-      const confirmed = await confirm({
-        title: 'Disable Nightwatch',
-        message: 'Disable Nightwatch monitoring? The daemon and ingestion endpoint will be removed.',
-        confirmText: 'Disable',
-        variant: 'danger'
-      });
-      if (!confirmed) return;
-      await apiClient.toggleSiteNightwatch(id, false);
-      await Promise.allSettled([fetchFeatures(), fetchDaemons()]);
-    } catch (e: unknown) {
-      addToast(apiErrorMessage(e, 'Failed to disable Nightwatch'), 'error');
-    } finally {
-      nightwatchToggling.value = false;
-    }
-  } else {
-    if (!nightwatchAvailable.value) {
-      addToast('laravel/nightwatch was not found in the active composer.lock', 'error');
-      return;
-    }
-    showNightwatchModal.value = true;
-  }
-};
-
-const enableNightwatch = async () => {
-  const token = nightwatchToken.value.trim();
-  if (!token || nightwatchToggling.value) return;
-  nightwatchToggling.value = true;
-  try {
-    await apiClient.toggleSiteNightwatch(id, true, token);
-    addToast('Nightwatch enabled', 'success');
-    showNightwatchModal.value = false;
-    nightwatchToken.value = '';
-    await Promise.allSettled([fetchFeatures(), fetchDaemons()]);
-  } catch (e: unknown) {
-    addToast(apiErrorMessage(e, 'Failed to enable Nightwatch'), 'error');
-  } finally {
-    nightwatchToggling.value = false;
-  }
-};
-
-const openQueueWorkerModal = () => {
-  showQueueWorkerModal.value = true;
-};
-
-const onQueueWorkerSaved = async () => {
-  await Promise.allSettled([fetchFeatures(), fetchDaemons()]);
-};
-
-const toggleQueueWorker = async (enabled: boolean) => {
-  if (enabled) {
-    if (horizonEnabled.value) {
-      addToast('Disable Horizon before enabling the standard queue worker', 'error');
-      return;
-    }
-    openQueueWorkerModal();
-    return;
-  }
-
-  const confirmed = await confirm({
-    title: 'Disable Queue Worker',
-    message: 'Disable the managed Laravel queue worker? Queued jobs will stop processing unless another worker is running.',
-    confirmText: 'Disable',
-    variant: 'danger',
-  });
-  if (!confirmed) return;
-  queueWorkerToggling.value = true;
-  try {
-    await apiClient.toggleSiteQueueWorker(id, false);
-    addToast('Queue Worker disabled', 'success');
-    await Promise.allSettled([fetchFeatures(), fetchDaemons()]);
-  } catch (e: any) {
-    addToast(apiErrorMessage(e, 'Failed to disable Queue Worker'), 'error');
-  } finally {
-    queueWorkerToggling.value = false;
-  }
-};
-
-const toggleHorizon = async () => {
-  const enabling = !horizonEnabled.value;
-  if (enabling && !horizonAvailable.value) {
-    addToast('laravel/horizon was not found in the active composer.lock', 'error');
-    return;
-  }
-  const confirmed = await confirm({
-    title: enabling ? 'Enable Horizon' : 'Disable Horizon',
-    message: enabling
-      ? queueWorkerEnabled.value
-        ? 'Enable Laravel Horizon? Horizon will replace the standard Queue Worker. Fluxo will restore the worker automatically if Horizon cannot start.'
-        : 'Enable Laravel Horizon? Fluxo will create a managed Horizon process and restart it gracefully after deployments.'
-      : 'Disable Laravel Horizon? Fluxo will remove the managed process and deployment restart hook.',
-    confirmText: enabling ? 'Enable' : 'Disable',
-    variant: enabling ? 'info' : 'danger'
-  });
-  if (!confirmed) return;
-  horizonToggling.value = true;
-  try {
-    await apiClient.toggleSiteHorizon(id, enabling);
-    addToast(`Horizon ${enabling ? 'enabled' : 'disabled'}`, 'success');
-    await Promise.allSettled([fetchFeatures(), fetchDaemons(), fetchSite()]);
-  } catch (e: any) {
-    addToast(apiErrorMessage(e, 'Failed to update Horizon'), 'error');
-  } finally {
-    horizonToggling.value = false;
-  }
-};
-
-const toggleOctane = async () => {
-  const enabling = !octaneEnabled.value;
-  if (enabling && !octaneInstalled.value) {
-    addToast('laravel/octane was not found in the active composer.lock', 'error');
-    return;
-  }
-  if (enabling && site.value?.deployment_strategy === 'zero-downtime') {
-    addToast('Octane is unavailable with zero-downtime deployments', 'error');
-    return;
-  }
-  const confirmed = await confirm({
-    title: enabling ? 'Enable Octane' : 'Disable Octane',
-    message: enabling ? 'Enable Laravel Octane? Fluxo will create an Octane daemon, proxy traffic to it, and add an Octane reload to the deployment script.' : 'Disable Laravel Octane? Fluxo will remove the daemon and restore normal PHP-FPM routing.',
-    confirmText: enabling ? 'Enable' : 'Disable',
-    variant: enabling ? 'info' : 'danger'
-  });
-  if (!confirmed) return;
-  octaneToggling.value = true;
-  try {
-    await apiClient.toggleSiteOctane(id, enabling);
-    addToast(`Octane ${enabling ? 'enabled' : 'disabled'}`, 'success');
-    await Promise.allSettled([fetchFeatures(), fetchDaemons(), fetchSite()]);
-  } catch (e: any) {
-    addToast(apiErrorMessage(e, 'Failed to update Octane'), 'error');
-  } finally {
-    octaneToggling.value = false;
-  }
-};
-
-const toggleMaintenance = async () => {
-  const enabling = siteUp.value;
-  if (enabling && !maintenanceAvailable.value) {
-    addToast('Laravel was not found in the active composer.lock', 'error');
-    return;
-  }
-  const confirmed = await confirm({
-    title: enabling ? 'Enable Maintenance Mode' : 'Disable Maintenance Mode',
-    message: enabling ? 'Enable maintenance mode? The site will display a 503 page to visitors.' : 'Disable maintenance mode? The site will return to normal operation.',
-    confirmText: enabling ? 'Enable' : 'Disable',
-    variant: enabling ? 'danger' : 'info'
-  });
-  if (!confirmed) return;
-  maintenanceToggling.value = true;
-  try {
-    await apiClient.toggleSiteMaintenance(id, enabling);
-    siteUp.value = !siteUp.value;
-    refreshStatuses();
-    addToast(`Site ${enabling ? 'put into maintenance mode' : 'brought back online'}`, 'success');
-  } catch (e: any) {
-    addToast(apiErrorMessage(e, 'Request failed'), 'error');
-  } finally {
-    maintenanceToggling.value = false;
-  }
-};
-
 const statusBadge = (status: string) => {
   const base = 'inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold';
   if (status === 'success') return `${base} bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300 border border-green-200 dark:border-green-900/50`;
@@ -640,12 +345,19 @@ const frequencyLabel = (expr: string) => {
   return map[expr] || '';
 };
 
+const refreshGoProcesses = () => {
+  void Promise.allSettled([fetchDaemons(), fetchCrons(), fetchActivity()]);
+};
+const fetchSiteAndFeatures = async () => {
+  await fetchSite();
+  if (site.value?.app_type !== 'laravel-go') await fetchFeatures();
+};
+
 const fetchAllData = async () => {
   loading.value = true;
   try {
     await Promise.allSettled([
-      fetchSite(),
-      fetchFeatures(),
+      fetchSiteAndFeatures(),
       fetchDeployments(),
       fetchDaemons(),
       fetchCrons(),
@@ -659,8 +371,7 @@ const fetchAllData = async () => {
 
 const silentRefresh = async () => {
   await Promise.allSettled([
-    fetchSite(),
-    fetchFeatures(),
+    fetchSiteAndFeatures(),
     fetchDeployments(),
     fetchDaemons(),
     fetchCrons(),
@@ -691,6 +402,8 @@ watch(() => route.params.id, (newId) => {
   wsDisconnect();
   if (typeof newId !== 'string' || !/^[1-9]\d*$/.test(newId)) return;
   id = newId;
+  site.value = null;
+  laravelFeatures.reset();
   fetchAllData();
   wsConnect(id);
 });

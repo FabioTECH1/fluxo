@@ -16,6 +16,7 @@ import Runtime from '../views/Runtime.vue';
 import RuntimePHP from '../views/RuntimePHP.vue';
 import RuntimeNode from '../views/RuntimeNode.vue';
 import RuntimePython from '../views/RuntimePython.vue';
+import RuntimeGo from '../views/RuntimeGo.vue';
 import RuntimeNginx from '../views/RuntimeNginx.vue';
 import RuntimeDatabases from '../views/RuntimeDatabases.vue';
 import Storage from '../views/Storage.vue';
@@ -113,6 +114,7 @@ const routes = [
       { path: 'php', component: RuntimePHP, meta: { title: 'PHP' } },
       { path: 'node', component: RuntimeNode, meta: { title: 'Node.js' } },
       { path: 'python', component: RuntimePython, meta: { title: 'Python' } },
+      { path: 'go', component: RuntimeGo, meta: { title: 'Go' } },
       { path: 'nginx', component: RuntimeNginx, meta: { title: 'Nginx' } },
       { path: 'databases', component: RuntimeDatabases, meta: { title: 'Database Engines' } },
     ]

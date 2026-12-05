@@ -1429,6 +1429,16 @@ export class MockApiClient {
           sites_enabled: '/etc/nginx/sites-enabled'
         }
       }
+      if (pathname.endsWith('/go/info')) {
+        return { enabled: false, toolchain_ready: false, go_version: '', node_version: '', npm_version: '', go_source: 'path' };
+      }
+      if (pathname.endsWith('/go/updates')) {
+        return {
+          snapshot: { checked_at: 0, attempted_at: 0, releases: [] },
+          installed: [], sites: [], default_version: '', default_source: 'unconfigured',
+        };
+      }
+
       if (pathname.endsWith('/node/info')) {
         return {
           binary: this.nodeLegacy ? '/usr/bin/node' : '/usr/local/bin/node',

@@ -29,17 +29,40 @@
         </FormGroup>
       </div>
 
-      <div class="mb-5">
-        <FormGroup label="Application Type">
+      <div class="mb-5 space-y-4">
+        <FormGroup label="Application Type" for-attr="create-site-app-type">
           <div class="flex items-start gap-3">
             <AppTypeIcon :app-type="form.app_type" class="mt-0.5" />
             <div class="min-w-0 flex-1">
-              <select v-model="form.app_type" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
+              <select id="create-site-app-type" v-model="applicationFamily" :aria-describedby="selectedAppType.description ? 'create-site-app-type-description' : undefined" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
                 <option v-for="type in appTypes" :key="type.value" :value="type.value">{{ type.label }}</option>
               </select>
-              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ selectedAppType.description }}</p>
+              <p v-if="selectedAppType.description" id="create-site-app-type-description" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ selectedAppType.description }}</p>
             </div>
           </div>
+        </FormGroup>
+        <FormGroup v-if="applicationFamily === 'laravel'" label="Language">
+          <div role="radiogroup" aria-label="Language" class="grid grid-cols-3 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700">
+            <label v-for="language in laravelLanguages" :key="language.value" :title="language.hint"
+              class="flex items-center gap-2 border-r border-gray-200 px-3 py-3 last:border-r-0 dark:border-gray-700"
+              :class="[
+                language.disabled ? 'cursor-not-allowed text-gray-400 dark:text-gray-500' : 'cursor-pointer text-gray-800 dark:text-gray-100',
+                form.app_type === language.value ? 'bg-blue-50 dark:bg-blue-900/30' : 'bg-white dark:bg-gray-900',
+              ]">
+              <input v-model="form.app_type" type="radio" name="create-site-laravel-language"
+                :value="language.value" :disabled="language.disabled"
+                :aria-label="language.hint ? language.label + ': ' + language.hint : language.label"
+                class="shrink-0 text-blue-600 focus:ring-blue-500">
+              <span class="text-sm font-semibold">{{ language.label }}</span>
+            </label>
+          </div>
+          <p v-if="!goReady" class="mt-2 text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
+            {{ goRuntimeLoading ? 'Checking Go build tools…' : 'Go requires compatible build tools and PostgreSQL.' }}
+            <template v-if="!goRuntimeLoading">
+              <RouterLink to="/runtime/go" class="text-blue-600 hover:underline dark:text-blue-400">Check Go setup</RouterLink>
+              <button type="button" class="ml-2 text-blue-600 hover:underline dark:text-blue-400" @click="refreshGoRuntime">Check again</button>
+            </template>
+          </p>
         </FormGroup>
       </div>
 
@@ -173,7 +196,7 @@
         </FormGroup>
       </div>
 
-      <div class="mb-5" v-if="form.app_type === 'node' && form.node_mode === 'server'">
+      <div class="mb-5" v-if="(form.app_type === 'node' && form.node_mode === 'server') || form.app_type === 'laravel-go'">
         <FormGroup label="Application Port" hint="The internal port Nginx will proxy traffic to.">
           <input v-model.number="form.app_port" type="number" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow" placeholder="3000">
         </FormGroup>
@@ -193,10 +216,10 @@
       </div>
 
       <div v-if="supportsDatabase && selectableDbEngines.length > 0" class="mb-5">
-        <ToggleSwitch v-if="form.app_type !== 'wordpress'" v-model="connectDb" label="Connect database" />
+        <ToggleSwitch v-if="form.app_type !== 'wordpress' && form.app_type !== 'laravel-go'" v-model="connectDb" label="Connect database" />
         <div v-else>
-          <p class="text-sm font-semibold text-gray-800 dark:text-gray-100">WordPress database</p>
-          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Select or create a MySQL database for WordPress.</p>
+          <p class="text-sm font-semibold text-gray-800 dark:text-gray-100">{{ form.app_type === 'laravel-go' ? 'Laravel Go database' : 'WordPress database' }}</p>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ form.app_type === 'laravel-go' ? 'Select or create a PostgreSQL database.' : 'Select or create a MySQL database for WordPress.' }}</p>
         </div>
 
         <div v-if="connectDb" class="mt-4 space-y-4">
@@ -308,14 +331,14 @@
       </div>
 
       <div v-if="advancedOpen">
-        <div v-if="form.app_type !== 'wordpress'" class="mb-5">
+        <div v-if="form.app_type !== 'wordpress' && form.app_type !== 'laravel-go'" class="mb-5">
           <ToggleSwitch :model-value="zddEnabled" label="Zero-downtime deployment"
             description="Deploy code without downtime by swapping release symlinks through the /current directory."
             @update:model-value="setZddEnabled" />
           <p v-if="form.app_type === 'laravel' && zddEnabled" class="ml-14 mt-1 text-xs text-amber-600 dark:text-amber-400">Laravel Octane is unavailable while zero-downtime deployment is enabled.</p>
         </div>
 
-        <div class="mb-6" v-if="form.app_type !== 'node' && form.app_type !== 'python'">
+        <div class="mb-6" v-if="form.app_type !== 'node' && form.app_type !== 'python' && form.app_type !== 'laravel-go'">
           <FormGroup label="Web Directory">
             <input v-model="form.web_root" type="text" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow" placeholder="/public">
           </FormGroup>
@@ -376,6 +399,7 @@ import ToggleSwitch from './ToggleSwitch.vue';
 import AppTypeIcon from './AppTypeIcon.vue';
 import DomainConfigurationModal from './DomainConfigurationModal.vue';
 import { classifyWWWDomain, wwwRedirectSummary } from '../types/domain';
+import type { GoRuntimeStatus } from '../types/goRuntime';
 import type { WWWRedirectBehavior } from '../types/domain';
 
 const { addToast } = useToast();
@@ -423,7 +447,7 @@ const appTypes = [
   {
     value: 'laravel',
     label: 'Laravel',
-    description: 'PHP framework app with Laravel defaults.',
+    description: 'Choose the language your Laravel application uses.',
   },
   {
     value: 'php',
@@ -459,7 +483,11 @@ const pythonPresets = [
   { value: 'generic', label: 'Generic', border: '' },
 ];
 
-const selectedAppType = computed(() => appTypes.find(type => type.value === form.value.app_type) || appTypes[0]);
+const applicationFamily = computed({
+  get: () => form.value.app_type === 'laravel-go' ? 'laravel' : form.value.app_type,
+  set: (type: string) => { form.value.app_type = type; },
+});
+const selectedAppType = computed(() => appTypes.find(type => type.value === applicationFamily.value) || appTypes[0]);
 const nodeRuntimeHref = computed(() => router.resolve('/runtime/node').href);
 const pythonRuntimeHref = computed(() => router.resolve('/runtime/python').href);
 
@@ -534,6 +562,32 @@ const pythonRuntimeError = ref('');
 let pythonRuntimeRequest = 0;
 let pythonRuntimeRefreshQueued = false;
 
+const goRuntime = ref<GoRuntimeStatus | null>(null);
+const goRuntimeLoading = ref(false);
+let goRuntimeRequest = 0;
+const goReady = computed(() => goRuntime.value?.toolchain_ready === true && dbEngines.value.includes('postgres'));
+const laravelLanguages = computed(() => [
+  { label: 'PHP', value: 'laravel', disabled: false, hint: '' },
+  { label: 'Rust', value: 'laravel-rust', disabled: true, hint: 'Coming soon' },
+  { label: 'Go', value: 'laravel-go', disabled: !goReady.value, hint: goReady.value ? '' : 'Check Go setup' },
+]);
+
+async function refreshGoRuntime() {
+  const request = ++goRuntimeRequest;
+  goRuntimeLoading.value = true;
+  try {
+    const result = await apiClient.get('/api/v1/server/go/info', { useCache: false, bypassCache: true });
+    if (request === goRuntimeRequest) goRuntime.value = result;
+  } catch {
+    if (request === goRuntimeRequest) goRuntime.value = null;
+  } finally {
+    if (request === goRuntimeRequest) goRuntimeLoading.value = false;
+  }
+}
+
+const goCreationBlocked = computed(() => form.value.app_type === 'laravel-go' &&
+  (!goReady.value || goRuntimeLoading.value || !form.value.repository || !selectedAccountId.value || !form.value.app_port));
+
 const nodeCreationBlocked = computed(() => {
   return form.value.app_type === 'node' && (nodeRuntimeLoading.value || !nodeRuntime.value?.toolchain_ready);
 });
@@ -550,7 +604,7 @@ const databaseSelectionIncomplete = computed(() => {
     || !selectedDbCredentials.value.password;
 });
 
-const siteCreationBlocked = computed(() => nodeCreationBlocked.value || pythonCreationBlocked.value || databaseSelectionIncomplete.value || classifyingSiteDomain.value);
+const siteCreationBlocked = computed(() => nodeCreationBlocked.value || pythonCreationBlocked.value || goCreationBlocked.value || databaseSelectionIncomplete.value || classifyingSiteDomain.value);
 const normalizedSiteDomain = computed(() => form.value.domain.trim().toLowerCase());
 const effectiveWWWRedirect = computed<WWWRedirectBehavior>(() =>
   normalizedSiteDomain.value.startsWith('www.') || siteDomainIsSubdomain.value
@@ -750,12 +804,33 @@ const selectableDbs = computed(() => filteredDbs.value.filter((db: any) => !Numb
 
 const selectableDbEngines = computed(() => {
   if (form.value.app_type === 'wordpress') return dbEngines.value.filter(engine => engine === 'mysql');
+  if (form.value.app_type === 'laravel-go') return dbEngines.value.filter(engine => engine === 'postgres');
   return dbEngines.value;
 });
 
-const supportsDatabase = computed(() => ['laravel', 'php', 'wordpress', 'python'].includes(form.value.app_type));
+const supportsDatabase = computed(() => ['laravel', 'laravel-go', 'php', 'wordpress', 'python'].includes(form.value.app_type));
 
 watch(() => form.value.app_type, (newType, oldType) => {
+  if (oldType === 'laravel-go' || newType === 'laravel-go') {
+    selectedDb.value = '';
+    selectedDbCredentials.value = { database: '', user: '', password: '' };
+    clearDatabaseSecrets();
+    form.value.repository = '';
+    form.value.branch = 'main';
+    branches.value = [];
+  }
+  if (newType === 'laravel-go') {
+    setZddEnabled(false);
+    connectDb.value = true;
+    form.value.db_engine = 'postgres';
+    form.value.app_port = 8080;
+  } else if (oldType === 'laravel-go') {
+    setZddEnabled(true);
+    connectDb.value = false;
+    form.value.db_engine = dbEngines.value[0] || '';
+    form.value.app_port = 3000;
+    form.value.php_version = preferredPHPVersion.value;
+  }
   if (newType === 'wordpress') {
     setZddEnabled(false);
     connectDb.value = true;
@@ -769,7 +844,7 @@ watch(() => form.value.app_type, (newType, oldType) => {
   } else {
     onZddToggle();
   }
-  if (newType === 'laravel' || newType === 'wordpress') {
+  if (newType === 'laravel' || newType === 'laravel-go' || newType === 'wordpress') {
     form.value.web_root = '/public';
   } else if (newType === 'node') {
     form.value.web_root = '/';
@@ -788,7 +863,7 @@ watch(() => form.value.app_type, (newType, oldType) => {
     form.value.web_root = '/';
   }
 
-  if (!['laravel', 'php', 'wordpress', 'python'].includes(newType)) {
+  if (!['laravel', 'laravel-go', 'php', 'wordpress', 'python'].includes(newType)) {
     connectDb.value = false;
     selectedDb.value = '';
     selectedDbCredentials.value = { database: '', user: '', password: '' };
@@ -852,6 +927,9 @@ const resetSiteCreationForm = () => {
   nodeRuntimeRefreshQueued = false;
   pythonRuntimeRequest++;
   pythonRuntimeRefreshQueued = false;
+  goRuntimeRequest++;
+  goRuntimeLoading.value = false;
+  goRuntime.value = null;
   form.value = {
     ...initialSiteForm(),
     php_version: preferredPHPVersion.value,
@@ -972,6 +1050,7 @@ const refreshAvailableDatabases = async () => {
 
 watch(visible, (isOpen) => {
   if (isOpen) {
+    void refreshGoRuntime();
     void refreshAvailableDatabases();
     if (selectedAccountId.value) void onAccountChange();
     if (form.value.app_type === 'node') void refreshNodeRuntime();
@@ -1014,7 +1093,8 @@ const fetchVersionsAndRepos = async () => {
     const engines = await apiClient.getDatabaseEngines();
     dbEngines.value = (engines || []).filter((e: string) => e === 'mysql' || e === 'postgres');
     if (dbEngines.value.length > 0) {
-      form.value.db_engine = form.value.app_type === 'wordpress' && dbEngines.value.includes('mysql') ? 'mysql' : dbEngines.value[0];
+      form.value.db_engine = form.value.app_type === 'laravel-go' ? 'postgres'
+        : form.value.app_type === 'wordpress' && dbEngines.value.includes('mysql') ? 'mysql' : dbEngines.value[0];
     }
   } catch(e) { console.error(e); }
 
@@ -1083,6 +1163,10 @@ const submit = () => {
     error.value = 'Install or repair Python application support before creating this site';
     return;
   }
+  if (goCreationBlocked.value) {
+    error.value = 'Laravel Go needs compatible build tools, PostgreSQL, a source repository, and an application port.';
+    return;
+  }
   if (zddEnabled.value && !form.value.repository) {
     error.value = 'Zero-downtime deployment requires a repository';
     return;
@@ -1136,7 +1220,12 @@ const submit = () => {
     delete payload.php_version;
     delete payload.install_composer;
   } else {
-    delete payload.app_port;
+    if (payload.app_type === 'laravel-go') {
+      delete payload.php_version;
+      delete payload.install_composer;
+    } else {
+      delete payload.app_port;
+    }
     delete payload.node_preset;
     delete payload.node_mode;
     delete payload.package_manager;
