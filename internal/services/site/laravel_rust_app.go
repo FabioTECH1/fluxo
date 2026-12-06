@@ -53,7 +53,9 @@ func (app *LaravelRustApp) initialEnvironment(root *os.Root, req ProvisionReques
 		return "", err
 	}
 	if originalKey != "" && finalKey != originalKey {
-		if strings.ContainsRune(originalKey, '\'') {
+		// dotenvy's line collector would escape the closing single quote.
+		trailingBackslashes := len(originalKey) - len(strings.TrimRight(originalKey, "\\"))
+		if strings.ContainsRune(originalKey, '\'') || trailingBackslashes%2 != 0 {
 			return "", fmt.Errorf("use a literal APP_KEY to preserve it independently of production settings")
 		}
 		content, err = mergeRustDotEnvValues(content, map[string]string{"APP_KEY": quoteDotEnvValue(originalKey)})
