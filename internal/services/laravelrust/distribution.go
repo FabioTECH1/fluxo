@@ -10,6 +10,7 @@ import (
 	_ "crypto/sha512"
 	_ "embed"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -145,6 +146,9 @@ func signatureEnvelope(signature []byte) error {
 }
 
 func verifySignaturePacket(keys openpgp.EntityList, data io.Reader, raw []byte, now time.Time) error {
+	if !completeSignaturePacket(raw) {
+		return errors.New("invalid or incomplete Rust detached signature packet")
+	}
 	reader := bytes.NewReader(raw)
 	value, err := packet.Read(reader)
 	if err != nil {
@@ -177,6 +181,87 @@ func verifySignaturePacket(keys openpgp.EntityList, data io.Reader, raw []byte, 
 		return fmt.Errorf("Rust release signature verification failed: %w", err)
 	}
 	return nil
+}
+
+// The OpenPGP reader buffers a packet before parsing its MPIs. Checking its
+// outer reader afterward cannot establish consumption inside the packet body.
+func completeSignaturePacket(raw []byte) bool {
+	const signatureTag = 2
+	if len(raw) < 2 || raw[0]&0x80 == 0 {
+		return false
+	}
+	tag := raw[0]
+	body := raw[1:]
+	var length int64
+	if tag&0x40 == 0 {
+		if (tag>>2)&15 != signatureTag || tag&3 == 3 {
+			return false
+		}
+		lengthBytes := 1 << (tag & 3)
+		if len(body) < lengthBytes {
+			return false
+		}
+		for _, octet := range body[:lengthBytes] {
+			length = length<<8 | int64(octet)
+		}
+		body = body[lengthBytes:]
+	} else {
+		if tag&63 != signatureTag {
+			return false
+		}
+		first := body[0]
+		body = body[1:]
+		switch {
+		case first < 192:
+			length = int64(first)
+		case first < 224 && len(body) >= 1:
+			length = (int64(first)-192)<<8 + int64(body[0]) + 192
+			body = body[1:]
+		case first == 255 && len(body) >= 4:
+			length = int64(binary.BigEndian.Uint32(body))
+			body = body[4:]
+		default:
+			return false
+		}
+	}
+	if length != int64(len(body)) || len(body) < 4 || body[0] != 4 {
+		return false
+	}
+	count := 1
+	switch packet.PublicKeyAlgorithm(body[2]) {
+	case packet.PubKeyAlgoRSA, packet.PubKeyAlgoRSASignOnly:
+	case packet.PubKeyAlgoDSA, packet.PubKeyAlgoECDSA:
+		count = 2
+	default:
+		return false
+	}
+	body = body[4:]
+	for range 2 {
+		if len(body) < 2 {
+			return false
+		}
+		size := int(binary.BigEndian.Uint16(body))
+		if size > len(body)-2 {
+			return false
+		}
+		body = body[2+size:]
+	}
+	if len(body) < 2 {
+		return false
+	}
+	body = body[2:] // signed hash prefix
+	for range count {
+		if len(body) < 2 {
+			return false
+		}
+		bitLength := int(binary.BigEndian.Uint16(body))
+		size := (bitLength + 7) / 8
+		if size == 0 || size > len(body)-2 {
+			return false
+		}
+		body = body[2+size:]
+	}
+	return len(body) == 0
 }
 
 func expired(now, start time.Time, lifetime *uint32) bool {

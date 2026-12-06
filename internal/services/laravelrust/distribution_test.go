@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,36 @@ func TestRustReleaseMetadataBindsHostVersionComponentsAndDigests(t *testing.T) {
 	otherHost := strings.Replace(content, distHost, "https://example.test/dist/", 1)
 	if _, err := parseManifest([]byte(otherHost), "stable"); err == nil {
 		t.Fatal("unapproved archive source accepted")
+	}
+}
+
+func TestRustTarGNUNameHasNoHiddenMetadata(t *testing.T) {
+	name := strings.Repeat("d", 140)
+	var archive bytes.Buffer
+	w := tar.NewWriter(&archive)
+	if err := w.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Format: tar.FormatGNU}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	valid := archive.Bytes()
+	if valid[156] != tar.TypeGNULongName {
+		t.Fatalf("expected a physical GNU long name, got type %d", valid[156])
+	}
+	check := func(raw []byte) error {
+		_, err := io.Copy(io.Discard, &physicalTarStream{source: bytes.NewReader(raw)})
+		return err
+	}
+	if err := check(valid); err != nil {
+		t.Fatal(err)
+	}
+	for _, offset := range []int{512 + 4, 512 + len(name)} {
+		invalid := append([]byte(nil), valid...)
+		invalid[offset] ^= 'd'
+		if err := check(invalid); err == nil {
+			t.Fatalf("ambiguous physical GNU path body accepted at data offset %d", offset-512)
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ package cron
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"fluxo/internal/database"
 	"fluxo/internal/safeinput"
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/maintenancetask"
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/processlog"
@@ -18,8 +20,8 @@ import (
 
 var ErrRustSchedulerOwned = errors.New("use the site's Rust Scheduler control for this job")
 
-// GuardGenericMutation protects the reserved ID even if the intent points to
-// a cron owned by the wrong site. Only the exact owned operation can proceed.
+// GuardGenericMutation checks both the SQL reservation and its generated or
+// retained contract. Display names grant no authority.
 func GuardGenericMutation(ctx context.Context, cronID int) error {
 	var owned bool
 	err := database.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM rust_site_schedulers WHERE cron_id=?)", cronID).Scan(&owned)
@@ -27,6 +29,22 @@ func GuardGenericMutation(ctx context.Context, cronID int) error {
 		return err
 	}
 	if owned {
+		return ErrRustSchedulerOwned
+	}
+	var directory, command string
+	err = database.DB.QueryRowContext(ctx, `SELECT s.path,c.command FROM crons c JOIN sites s ON s.id=c.site_id
+		WHERE c.id=? AND s.app_type=? AND c.expression='* * * * *' AND c.user='fluxo'`, cronID, laravelrust.AppType).Scan(&directory, &command)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil && command == laravelrust.SchedulerCommand(directory) {
+		return ErrRustSchedulerOwned
+	}
+	ids, err := maintenancetask.RustSchedulerRegistrations(ctx, cronID, 0)
+	if err != nil {
+		return err
+	}
+	if len(ids) != 0 {
 		return ErrRustSchedulerOwned
 	}
 	return nil

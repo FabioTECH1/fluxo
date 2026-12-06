@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"fluxo/internal/database"
@@ -51,6 +53,87 @@ func TestRustSchedulerOwnsIDAndLeavesSameNamedCron(t *testing.T) {
 	var cmd string
 	if err := database.DB.QueryRow("SELECT command FROM crons WHERE id=5").Scan(&cmd); err != nil || cmd != "echo independent" {
 		t.Fatal("same-named independent cron changed")
+	}
+}
+
+func TestRustSiteTeardownChecksRetainedIdentityBeforePendingDeploys(t *testing.T) {
+	oldDB := database.DB
+	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	oldCheck := checkRustScheduleWithdrawal
+	t.Cleanup(func() {
+		database.DB.Close()
+		database.DB, checkRustScheduleWithdrawal = oldDB, oldCheck
+	})
+	const path = "/home/fluxo/rust.test"
+	if _, err := database.DB.Exec(`INSERT INTO sites(id,domain,path,app_type,app_port)
+		VALUES(1,'rust.test',?,'laravel-rust',8081);
+		INSERT INTO deployments(id,site_id,status) VALUES(1,1,'pending')`, path); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := reserveRustScheduler(t.Context(), 1, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retainedID := uuid.NewString()
+	checked := false
+	checkRustScheduleWithdrawal = func(_ context.Context, contract maintenancetask.Contract, _, id string) error {
+		checked = true
+		if contract != intent.contract || id != intent.identity || id == retainedID {
+			t.Fatal("fixture did not present the exact SQL-to-journal mismatch")
+		}
+		return errors.New("retained Scheduler identity changed")
+	}
+	r := httptest.NewRequest("DELETE", "/", nil)
+	r.SetPathValue("id", "1")
+	w := httptest.NewRecorder()
+	(&Server{}).handleDeleteSite()(w, r)
+	if !checked || w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "retained Scheduler identity changed") {
+		t.Fatalf("teardown did not refuse through the journal preflight: %d %s", w.Code, w.Body)
+	}
+	var status, deletion string
+	if err := database.DB.QueryRow(`SELECT d.status,COALESCE(s.deletion_status,'')
+		FROM deployments d JOIN sites s ON s.id=d.site_id WHERE d.id=1`).Scan(&status, &deletion); err != nil || status != "pending" || deletion != "" {
+		t.Fatalf("failed preflight changed site/deployment state: %q %q %v", deletion, status, err)
+	}
+}
+
+func TestSiteTeardownRefusesMidIterationProcessFaults(t *testing.T) {
+	for _, input := range []struct {
+		name, insert, query string
+	}{
+		{"daemons", "INSERT INTO daemons(id,site_id,command,directory) VALUES(1,1,'one','/home/fluxo/rust.test'),(2,1,'two','/home/fluxo/rust.test')", "SELECT CASE id WHEN 2 THEN abs(-9223372036854775808) ELSE id END AS id,site_id,managed_kind,status FROM saved_daemons"},
+		{"crons", "INSERT INTO crons(id,site_id,expression,command,user) VALUES(1,1,'* * * * *','one','fluxo'),(2,1,'* * * * *','two','fluxo')", "SELECT CASE id WHEN 2 THEN abs(-9223372036854775808) ELSE id END AS id,site_id FROM saved_crons"},
+	} {
+		t.Run(input.name, func(t *testing.T) {
+			oldDB := database.DB
+			if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { database.DB.Close(); database.DB = oldDB })
+			if _, err := database.DB.Exec(`INSERT INTO sites(id,domain,path) VALUES(1,'rust.test','/home/fluxo/rust.test')`); err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range []string{input.insert, "ALTER TABLE " + input.name + " RENAME TO saved_" + input.name,
+				"CREATE VIEW " + input.name + " AS " + input.query} {
+				if _, err := database.DB.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rows, err := database.DB.Query("SELECT id FROM "+input.name+" WHERE site_id=?", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !rows.Next() || rows.Next() || rows.Err() == nil {
+				t.Fatalf("fixture did not deliver a row before the fault: %v", rows.Err())
+			}
+			rows.Close()
+			daemons, crons, err := siteTeardownProcesses(t.Context(), 1, 0)
+			if err == nil || len(daemons)+len(crons) != 0 {
+				t.Fatalf("incomplete %s enumeration conferred cleanup authority: %v %v %v", input.name, daemons, crons, err)
+			}
+		})
 	}
 }
 
@@ -104,6 +187,25 @@ func TestRustSchedulerMispairRefusesBeforeExternalRetirement(t *testing.T) {
 				t.Fatalf("generic delete returned %d %s", w.Code, w.Body)
 			}
 		})
+	}
+	for _, path := range []string{"", "1"} {
+		for _, method := range []string{"DELETE", "POST"} {
+			req := httptest.NewRequest(method, "/", nil)
+			req.SetPathValue("cron_id", "11")
+			req.SetPathValue("id", path)
+			w := httptest.NewRecorder()
+			if method == "DELETE" {
+				s.handleDeleteCron()(w, req)
+			} else {
+				s.handleRunCron()(w, req)
+			}
+			if w.Code != http.StatusConflict {
+				t.Fatalf("unreferenced original cron: %s / %q returned %d %s", method, path, w.Code, w.Body)
+			}
+		}
+	}
+	if err := syncSiteCrons(1); err == nil || !strings.Contains(err.Error(), "Rust Scheduler ownership changed") {
+		t.Fatalf("generic recreation accepted the original cron with a misdirected intent: %v", err)
 	}
 	req := httptest.NewRequest("POST", "/", nil)
 	req.SetPathValue("cron_id", "22")

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"fluxo/internal/services/laravelrust"
 )
 
 func absent() (bool, error) {
@@ -111,6 +113,43 @@ func Registered(ctx context.Context, id int) (bool, error) {
 	}
 	_, ok := j.Entries[id]
 	return ok, nil
+}
+
+func retainedRustScheduler(c Contract) bool {
+	return c.Kind == ApplicationJob && c.SiteID > 0 && c.Expression == "* * * * *" &&
+		c.User == "fluxo" && c.Command == laravelrust.SchedulerCommand(c.Directory)
+}
+
+// RustSchedulerRegistrations exposes only the protected ownership needed by
+// generic cron mutations and site teardown. A disabled ID remains reserved
+// but a retired registration does not keep a site from being deleted.
+func RustSchedulerRegistrations(ctx context.Context, id, siteID int) ([]int, error) {
+	empty, err := absent()
+	if err != nil || empty {
+		return nil, err
+	}
+	unlock, err := gate(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	j, err := read()
+	if err != nil {
+		return nil, err
+	}
+	if id > 0 {
+		if r, ok := j.Entries[id]; ok && retainedRustScheduler(r.Contract) {
+			return []int{id}, nil
+		}
+		return nil, nil
+	}
+	var ids []int
+	for id, r := range j.Entries {
+		if r.Enabled && r.Contract.SiteID == siteID && retainedRustScheduler(r.Contract) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 func ConfigurationState(ctx context.Context, c Contract, dbPath string) string {

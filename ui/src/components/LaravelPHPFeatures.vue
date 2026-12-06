@@ -1,5 +1,5 @@
 <template>
-  <LaravelFeaturesCard v-if="showLaravelFeatures" :features="controls" @toggle="controller.toggleFeature" />
+  <LaravelFeaturesCard v-if="showLaravelFeatures" title="Laravel (PHP) Features" :features="controls" @toggle="controller.toggleFeature" />
     <QueueWorkerModal v-model="showQueueWorkerModal" :site-id="controller.siteId()" :enabled="queueWorkerEnabled"
       :config="savedQueueWorkerConfig" :custom-queue-workers="customQueueWorkers" @saved="onQueueWorkerSaved" />
 

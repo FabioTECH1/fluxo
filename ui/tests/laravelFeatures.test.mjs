@@ -7,6 +7,7 @@ import { load, component, host, box, settle } from './helpers/componentHarness.m
 import { loadVue } from './helpers/loadVue.mjs';
 
 const source = await readFile(new URL('../src/composables/useLaravelPHPFeatures.ts', import.meta.url), 'utf8');
+const goCompilerFixture = JSON.parse(await readFile(new URL('./fixtures/go-toolchain.json', import.meta.url)));
 const core = () => ({ laravel_detected: true, laravel_version: 'v12.2.0', scheduler_available: true,
   queue_worker_available: true, maintenance_available: true, scheduler_enabled: false,
   queue_worker_enabled: false, in_maintenance: false, nightwatch_enabled: false,
@@ -221,11 +222,11 @@ test('actual overview uses the extracted PHP controller and resets it when switc
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/sites/:id/overview', component: Overview }] });
   await router.push('/sites/4/overview'); const h = host();
   const app = h.renderer.createApp({ setup: () => () => vue.h(RouterView) }); app.use(router); app.mount(h.root); t.after(() => app.unmount());
-  await settle(); assert.match(h.text(), /Laravel v12.2.0/); assert.match(h.text(), /Laravel Features/);
+  await settle(); assert.match(h.text(), /Laravel v12.2.0/); assert.match(h.text(), /Laravel \(PHP\) Features/);
   const scheduler = h.find(n => n.props.role === 'switch' && n.props['aria-checked'] === false);
   scheduler.props.onClick(); await settle(); assert.deepEqual(f.calls.find(row => row[0] === 'Scheduler'), ['Scheduler', '4', true]);
   await router.push('/sites/5/overview'); await settle();
-  assert.doesNotMatch(h.text(), /Laravel Features|Laravel v12.2.0/);
+  assert.doesNotMatch(h.text(), /Laravel \(PHP\) Features|Laravel v12.2.0/);
 });
 
 async function goFixture(t, initial = core(), rust = false) {
@@ -277,7 +278,9 @@ test('Go and PHP render identical core feature rows without routine helper text'
   const go=await goFixture(t);
   const PHP=await component('components/LaravelPHPFeatures.vue',{'./LaravelFeaturesCard.vue':go.Card,'./QueueWorkerModal.vue':box});
   const h=host(),app=h.renderer.createApp(PHP,{controller:php.flow});app.mount(h.root);t.after(()=>app.unmount());await settle();
-  assert.equal(go.h.text(),h.text());
+  assert.match(go.h.text(), /Laravel \(Go\) Features/);
+  assert.match(h.text(), /Laravel \(PHP\) Features/);
+  assert.equal(go.h.text().replace('Laravel (Go) Features', ''),h.text().replace('Laravel (PHP) Features', ''));
   assert.doesNotMatch(go.h.text(),/Run scheduled tasks|Run one worker|Show a maintenance page|Deploy the app/);
   const rows=render=>render.all().filter(n=>n.props.role==='switch').map(n=>({
     label:n.props['aria-label'],value:n.props['aria-checked'],disabled:n.props.disabled,
@@ -349,7 +352,7 @@ test('site creation keeps PHP defaults, enables Go after readiness, and clears G
       '../composables/useRustCompiler': { useRustCompiler: () => ({ status: vue.ref(null), error: vue.ref(''), refresh: async () => {} }) },
       '../composables/useConfirm': { useConfirm: () => ({ confirm: async () => true }) },
     '../api/client': { apiClient: {
-      get: () => readiness.promise,
+      get: url => url === '/api/v1/server/go/updates' ? Promise.resolve(goCompilerFixture.status) : readiness.promise,
       getSites: async () => [],
       getDatabases: async () => [],
       getDatabaseEngines: async () => ['mysql', 'postgres'],
@@ -391,6 +394,8 @@ test('site creation keeps PHP defaults, enables Go after readiness, and clears G
   await settle();
   assert.equal(radio('laravel-go').checked, true);
   assert.match(h.text(), /Application Port/);
+  const version=h.find(node => node.props.id === 'create-site-go-version');
+  assert.equal(version.options[version.selectedIndex].value, 'go1.27.3');
   assert.doesNotMatch(h.text(), /Laravel Go database|Select or create a PostgreSQL database/);
   assert.doesNotMatch(h.text(), /PHP Version|Install Composer dependencies/);
   assert.equal(h.find(node => node.props.value === 'postgres' && node.props.type === 'radio'), undefined, 'database connection starts off');
@@ -398,11 +403,12 @@ test('site creation keeps PHP defaults, enables Go after readiness, and clears G
   await settle();
   assert.equal(radio('laravel').checked, true);
   assert.match(h.text(), /PHP Version/);
+  assert.equal(h.find(node => node.props.id === 'create-site-go-version'), undefined);
   assert.doesNotMatch(h.text(), /Laravel Go database/);
 });
 
-for (const [engines, attach] of [[[],false], [['mysql'],false], [['postgres'],false], [['mysql','postgres'],false], [['mysql'],true], [['postgres'],true]]) {
-  test(`Go creation ${attach ? 'connects' : 'does not require'} a database: ${engines.join(',') || 'none'}`, async t => {
+for (const [engines, attach, external] of [[[],false], [['mysql'],false], [['postgres'],false], [['mysql','postgres'],false], [['mysql'],true], [['postgres'],true], [[],false,true]]) {
+  test(`Go creation ${attach ? 'connects' : 'does not require'} a database: ${engines.join(',') || 'none'}${external ? ' with configured default' : ''}`, async t => {
     const oldWindow=globalThis.window, oldDocument=globalThis.document;
     globalThis.window={addEventListener(){},removeEventListener(){}};
     globalThis.document={addEventListener(){},removeEventListener(){}};
@@ -419,7 +425,7 @@ for (const [engines, attach] of [[[],false], [['mysql'],false], [['postgres'],fa
       '../composables/useRustCompiler': { useRustCompiler: () => ({ status: vue.ref(null), error: vue.ref(''), refresh: async () => {} }) },
       '../composables/useConfirm': { useConfirm: () => ({ confirm: async () => true }) },
       '../api/client':{apiClient:{
-        get:async()=>({enabled:true,compiler_ready:true,frontend_ready:false,toolchain_ready:false}),
+        get:async url=>url === '/api/v1/server/go/updates' ? {...structuredClone(goCompilerFixture.status),...(external?{installed:[],default_source:'configured'}:{})} : {enabled:true,compiler_ready:true,frontend_ready:false,toolchain_ready:false},
         getSites:async()=>[],
         getDatabases:async()=>engines.flatMap(engine=>[{engine,name:'app_db',site_id:0,username:'app_user'},{engine,name:'taken',site_id:99}]),
         getDatabaseEngines:async()=>engines,getPhpVersions:async()=>['8.4'],getSettings:async()=>({default_php:'8.4'}),
@@ -438,6 +444,9 @@ for (const [engines, attach] of [[[],false], [['mysql'],false], [['postgres'],fa
     const assign=(node,value)=>{assert.ok(node);node[Object.getOwnPropertySymbols(node).find(key=>key.description==='_assign')](value);};
     const go=h.find(n=>n.props.name==='create-site-laravel-language'&&n.props.value==='laravel-go');
     assert.equal(go.props.disabled,false);assign(go,'laravel-go');await settle();
+    const version=h.find(n=>n.props.id==='create-site-go-version');
+    assert.equal(version.options[version.selectedIndex].value,'go1.27.3','the server default is preselected');
+    if(!engines.length&&!external) assign(version,'go1.27.2');
     assign(h.find(n=>n.props.placeholder==='example.com'),'go.example.test');
     h.find(n=>n.props.placeholder==='Select a repository').props.onInput({target:{value:'owner/app'}});await settle();
     const submit=()=>h.find(n=>n.type==='form').props.onSubmit({preventDefault(){}});
@@ -462,6 +471,7 @@ for (const [engines, attach] of [[[],false], [['mysql'],false], [['postgres'],fa
         assert.equal(emitted[0].database_name,'app_db');
         assert.equal(emitted[0].database_user,'app_user');
         assert.equal(emitted[0].database_password,'test_password');
+        assert.equal(emitted[0].go_version,'go1.27.3');
         return;
       }
       connect().props.onClick();await settle();
@@ -469,6 +479,8 @@ for (const [engines, attach] of [[[],false], [['mysql'],false], [['postgres'],fa
     submit();await settle();
     assert.equal(emitted.length,1);
     assert.equal(emitted[0].app_type,'laravel-go');
+    if(external) assert.equal(Object.hasOwn(emitted[0],'go_version'),false,'the configured default keeps its existing source');
+    else assert.equal(emitted[0].go_version,engines.length?'go1.27.3':'go1.27.2');
     assert.equal(emitted[0].repository,'owner/app');
     for(const field of ['database_name','database_user','database_password','db_engine']) assert.equal(field in emitted[0],false,field);
   });
@@ -482,7 +494,7 @@ test('Python and Node setup use plain Runtime and Check again links and retain r
   const Modal=await component('components/CreateSiteModal.vue',{
       '../composables/useRustCompiler': { useRustCompiler: () => ({ status: vue.ref(null), error: vue.ref(''), refresh: async () => {} }) },
       '../composables/useConfirm': { useConfirm: () => ({ confirm: async () => true }) },
-    '../api/client':{apiClient:{get:async path=>{reads.push(path);const kind=path.includes('/python/')?'python':path.includes('/go/')?'go':'node';if(failing===kind)throw Error('Temporary setup check failure');return {toolchain_ready:readiness[kind],missing:[kind==='python'?'uv':'npm']};},invalidate(){},
+    '../api/client':{apiClient:{get:async path=>{reads.push(path);const kind=path.includes('/python/')?'python':path.includes('/go/')?'go':'node';if(failing===kind)throw Error('Temporary setup check failure');if(path==='/api/v1/server/go/updates')return structuredClone(goCompilerFixture.status);return {toolchain_ready:readiness[kind],missing:[kind==='python'?'uv':'npm']};},invalidate(){},
       getSites:async()=>[],getDatabases:async()=>[],getDatabaseEngines:async()=>['mysql'],getPhpVersions:async()=>['8.4'],getSettings:async()=>({}),getGithubAccounts:async()=>[]}},
     '../types/domain':{classifyWWWDomain:async()=>({isSubdomain:false}),wwwRedirectSummary:()=>''},
     '../composables/useToast':{useToast:()=>({addToast(){}})},
@@ -537,32 +549,37 @@ test('Python and Node setup use plain Runtime and Check again links and retain r
 
 });
 
-test('Rust one-core selection can be declined without discarding site fields', async t => {
+test('Rust one-core selection preserves fields and preselects the default while allowing another installed version', async t => {
   const oldWindow=globalThis.window, oldDocument=globalThis.document;
   globalThis.window={addEventListener(){},removeEventListener(){}};
   globalThis.document={addEventListener(){},removeEventListener(){}};
   let app;
   t.after(()=>{app?.unmount();globalThis.window=oldWindow;globalThis.document=oldDocument;});
   const confirmations=[];
+  const emitted=[];
   let accepted=false;
-  const status=vue.ref({ready:true,cpus:1,installed:[{version:'1.100.1',ready:true,default:true}]});
+  const installed=[{version:'1.100.1',ready:true,default:true},{version:'1.99.0',ready:true,default:false},{version:'1.98.0',ready:false,default:false}];
+  const status=vue.ref({ready:true,cpus:1,default_version:'1.100.1',installed});
   const Modal=await component('components/CreateSiteModal.vue',{
     '../composables/useRustCompiler':{useRustCompiler:()=>({status,error:vue.ref(''),refresh:async()=>{}})},
     '../composables/useConfirm':{useConfirm:()=>({confirm:async options=>{confirmations.push(options);return accepted;}})},
     '../api/client':{apiClient:{
-      get:async()=>({compiler_ready:true}),getSites:async()=>[],getDatabases:async()=>[],
+      get:async url=>url === '/api/v1/server/go/updates' ? structuredClone(goCompilerFixture.status) : {compiler_ready:true},getSites:async()=>[],getDatabases:async()=>[],
       getDatabaseEngines:async()=>[],getPhpVersions:async()=>['8.4'],
-      getSettings:async()=>({default_php:'8.4'}),getGithubAccounts:async()=>[],
+      getSettings:async()=>({default_php:'8.4'}),getGithubAccounts:async()=>[{id:1,name:'Owner'}],
+      getGithubRepos:async()=>[{full_name:'owner/app'}],getGithubBranches:async()=>[{name:'main'}],
     }},
     '../types/domain':{classifyWWWDomain:async()=>({isSubdomain:false}),wwwRedirectSummary:()=>''},
     '../composables/useToast':{useToast:()=>({addToast(){}})},
     './BaseModal.vue':box,'./AppButton.vue':box,'./ErrorAlert.vue':box,
     './FormGroup.vue':{props:['label'],setup:(p,{slots})=>()=>vue.h('section',[p.label,slots.default?.()])},
-    './SearchSelect.vue':box,'./ToggleSwitch.vue':box,'./AppTypeIcon.vue':box,'./DomainConfigurationModal.vue':box,
+    './SearchSelect.vue':{props:['modelValue','placeholder'],emits:['update:modelValue'],setup:(p,{emit})=>()=>vue.h('input',{
+      placeholder:p.placeholder,value:p.modelValue,onInput:event=>emit('update:modelValue',event.target.value),
+    })},'./ToggleSwitch.vue':box,'./AppTypeIcon.vue':box,'./DomainConfigurationModal.vue':box,
   });
   const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:box},{path:'/runtime/go',component:box},{path:'/runtime/rust',component:box}]});
   await router.push('/');
-  const h=host();app=h.renderer.createApp(Modal,{modelValue:true});app.use(router);app.mount(h.root);
+  const h=host();app=h.renderer.createApp(Modal,{modelValue:true,'onSubmit-create':payload=>emitted.push(payload)});app.use(router);app.mount(h.root);
   await settle();
   const domain=h.find(n=>n.props.placeholder==='example.com');
   domain[Object.getOwnPropertySymbols(domain).find(key=>key.description==='_assign')]('saved.example.test');
@@ -582,6 +599,21 @@ test('Rust one-core selection can be declined without discarding site fields', a
   assert.match(h.text(),/Rust version/);
   assert.match(h.text(),/Application Port/);
   assert.doesNotMatch(h.text(),/PHP Version/);
+  const version=()=>h.find(n=>n.props.id==='create-site-rust-version');
+  assert.equal(version().options[version().selectedIndex].value,'1.100.1','the server default is preselected');
+  assert.equal(version().children.some(n=>n.props.value==='1.98.0'),false,'unready versions cannot be selected');
+  status.value={...status.value,installed:[]};
+  await settle();assert.equal(rust.props.disabled,true);
+  status.value={...status.value,installed};
+  await settle();assert.equal(rust.props.disabled,false);
+  version()[Object.getOwnPropertySymbols(version()).find(key=>key.description==='_assign')]('1.99.0');
+  h.find(n=>n.props.placeholder==='Select a repository').props.onInput({target:{value:'owner/app'}});
+  await settle();
+  h.find(n=>n.type==='form').props.onSubmit({preventDefault(){}});await settle();
+  assert.equal(emitted.length,1);
+  assert.equal(emitted[0].app_type,'laravel-rust');
+  assert.equal(emitted[0].rust_version,'1.99.0','creation honors the chosen installed version');
+  assert.equal(Object.hasOwn(emitted[0],'go_version'),false);
 });
 
 test('Rust operation notifications reattach after sign-in and ignore an older session response', async t => {
@@ -639,6 +671,7 @@ test('global Rust completion updates one site pin and deduplicates an already di
 
 test('Rust Scheduler pending intent stays on and can be cancelled', async t => {
   const f = await goFixture(t, { scheduler_available: true, scheduler_configured: true, scheduler_enabled: false, scheduler_state: 'pending_loader' }, true);
+  assert.match(f.h.text(), /Laravel \(Rust\) Features/);
   assert.equal(f.switches()[0].props['aria-checked'], true);
   assert.match(f.h.text(), /Waiting for cron to load the scheduled job/);
   f.api.toggleSiteScheduler = async (...args) => {

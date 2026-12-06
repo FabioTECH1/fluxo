@@ -73,6 +73,9 @@ func withDatabase(ctx context.Context, r registration, checkPending bool) error 
 		if err = queryAdmission(ctx, db, r.Contract); err != nil {
 			return err
 		}
+		if err := checkRustApplicationIntent(ctx, db, r); err != nil {
+			return err
+		}
 		pending, err := scheduler.Pending()
 		if err != nil {
 			return err
@@ -95,6 +98,19 @@ func withDatabase(ctx context.Context, r registration, checkPending bool) error 
 		return err
 	}
 	return matchDatabaseContract(ctx, db, r.Contract, id, site, expr, cmd, user)
+}
+
+func checkRustApplicationIntent(ctx context.Context, db *sql.DB, r registration) error {
+	if !retainedRustScheduler(r.Contract) {
+		return nil
+	}
+	var owned bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rust_site_schedulers
+		WHERE site_id=? AND cron_id=? AND registration_id=?)`, r.Contract.SiteID, r.Contract.ID, r.Identity).Scan(&owned)
+	if err != nil || !owned {
+		return errors.Join(errors.New("Rust Scheduler invocation no longer has its exact site intent"), err)
+	}
+	return nil
 }
 
 func matchDatabaseContract(ctx context.Context, db *sql.DB, c Contract, id, site int, expression, command, username string) error {

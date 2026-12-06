@@ -32,13 +32,11 @@ ln -s "$FLUXO_SITE_PATH/.env" "$FLUXO_ARTIFACT_PATH/.env"
 ln -s "$FLUXO_SITE_PATH/storage" "$FLUXO_ARTIFACT_PATH/storage"
 
 fluxo_rust_plan() (
-  cd "$FLUXO_SITE_PATH"
-  "$FLUXO_RUST_BIN/cargo" metadata --format-version 1 --locked --quiet --filter-platform "$FLUXO_RUST_TARGET" |
-    "$FLUXO_RUST_HELPER" laravel-rust-build-plan "$FLUXO_RUST_VERSION" "$FLUXO_SITE_PATH"
+  "$FLUXO_RUST_HELPER" laravel-rust-build-plan "$FLUXO_RUST_VERSION" "$FLUXO_SITE_PATH"
 )
 fluxo_rust_check_features() (
   cd "$FLUXO_SITE_PATH"
-  "$FLUXO_RUST_BIN/cargo" tree --locked --quiet --target "$FLUXO_RUST_TARGET" --package "$FLUXO_RUST_PACKAGE" --edges normal --depth 1 --prefix none --format '{p}|{f}' |
+  "$FLUXO_RUST_BIN/cargo" tree --locked --quiet --target "$FLUXO_RUST_TARGET" --package "$FLUXO_RUST_PACKAGE" --edges normal --depth 1 --prefix depth --format '{p}|{f}' |
     "$FLUXO_RUST_HELPER" laravel-rust-validate-features "$1" "$FLUXO_RUST_DATABASE_FEATURE"
 )
 plan="$(fluxo_rust_plan)"

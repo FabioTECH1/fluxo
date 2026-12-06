@@ -45,6 +45,9 @@ func rustDeploymentTarget(db *sql.DB, siteID int, deploymentID int64) (rustDeplo
 		target.compiler = rollbackCompiler
 		return target, nil
 	}
+	if trigger != "manual" && trigger != "github_webhook" {
+		return target, errors.New("unknown Laravel Rust deployment trigger")
+	}
 	if sourceID != 0 || target.commit != "" {
 		return target, errors.New("ordinary Rust deployment unexpectedly has a rollback target")
 	}

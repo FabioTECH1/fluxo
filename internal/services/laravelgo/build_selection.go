@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"fluxo/internal/services/gotoolchain"
+	"fluxo/internal/services/packages"
 )
 
 // Selection binds the exact root-owned executable and observed version. An
@@ -168,6 +170,60 @@ func PinSite(ctx context.Context, db *sql.DB, siteID int, sitePath string) (Sele
 	return selected, err
 }
 
+// PinNewSite selects and verifies a compiler before provisioning. The shared
+// build lock prevents the default or its managed receipt changing before the
+// site's reference is durable.
+func PinNewSite(ctx context.Context, db *sql.DB, siteID int, version string) error {
+	return pinNewSite(ctx, db, siteID, version, packages.GoBuild, readyNewSiteCompiler)
+}
+
+func readyNewSiteCompiler(ctx context.Context, db *sql.DB, version string) (Selection, error) {
+	var selected Selection
+	var err error
+	if version == "" {
+		selected, err = DefaultSelection(ctx, db)
+	} else {
+		selected, err = ManagedSelection(version)
+	}
+	if err != nil {
+		return Selection{}, err
+	}
+	if _, err := selected.BuildPath(ctx); err != nil {
+		return Selection{}, err
+	}
+	return selected, nil
+}
+
+func pinNewSite(ctx context.Context, db *sql.DB, siteID int, version string,
+	lock func(context.Context) (func(), error), ready func(context.Context, *sql.DB, string) (Selection, error),
+) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	unlock, err := lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if version != "" && !gotoolchain.CompatibleVersion(version) {
+		return errors.New("choose an exact supported Go patch version")
+	}
+	selected, err := ready(ctx, db, version)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := saveInitialSelection(ctx, db, siteID, selected); err != nil {
+		return err
+	}
+	saved, _, err := ReadSiteSelection(db, siteID)
+	if err == nil && saved != selected {
+		return errors.New("the site already has a different Go compiler selection")
+	}
+	return err
+}
+
 func ExistingSelection(selected Selection, sitePath string) Selection {
 	if deployed := ArtifactCompiler(filepath.Join(RuntimePath(sitePath), "app")); deployed != "" && deployed != selected.Version {
 		// For records from before compiler pinning, the live build is evidence
@@ -181,11 +237,15 @@ func ExistingSelection(selected Selection, sitePath string) Selection {
 }
 
 func SaveInitialSelection(db *sql.DB, siteID int, selected Selection) error {
+	return saveInitialSelection(context.Background(), db, siteID, selected)
+}
+
+func saveInitialSelection(ctx context.Context, db *sql.DB, siteID int, selected Selection) error {
 	raw, err := json.Marshal(selected)
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec("INSERT INTO go_site_compilers(site_id,selection) VALUES(?,?) ON CONFLICT(site_id) DO NOTHING", siteID, string(raw))
+	_, err = db.ExecContext(ctx, "INSERT INTO go_site_compilers(site_id,selection) VALUES(?,?) ON CONFLICT(site_id) DO NOTHING", siteID, string(raw))
 	return err
 }
 

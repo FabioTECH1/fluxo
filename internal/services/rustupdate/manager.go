@@ -21,6 +21,7 @@ import (
 	"fluxo/internal/database"
 	"fluxo/internal/safeinput"
 	"fluxo/internal/services/laravelrust"
+	"fluxo/internal/services/maintenancetask"
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/scheduler"
 	"fluxo/internal/services/siteexecution"
@@ -474,6 +475,9 @@ func (m *Manager) Apply(ctx context.Context, planID, requestID string) (Operatio
 	phase := "claimed"
 	var worker *packageReview
 	if len(plan.linker.Packages) != 0 {
+		if err := maintenancetask.RequireRustPackageCustody(ctx); err != nil {
+			return fail(err)
+		}
 		if err := requirePackageUnitIdle(ctx); err != nil {
 			return fail(err)
 		}
@@ -529,7 +533,13 @@ func (m *Manager) Apply(ctx context.Context, planID, requestID string) (Operatio
 				log.Printf("Rust operation %s still needs recovery: %v", op.ID, recoverErr)
 				go retryRecovery()
 			}
-		} else if err := finish(op.ID, nil); err != nil {
+			return
+		}
+		err := requireInstalledPanel(runCtx)
+		if err == nil {
+			err = finish(op.ID, nil)
+		}
+		if err != nil {
 			log.Printf("Rust operation %s completion needs recovery: %v", op.ID, err)
 			go retryRecovery()
 		}
@@ -598,12 +608,12 @@ func applyPlan(ctx context.Context, plan Plan, operation string) error {
 		if err := unix.Renameat2(unix.AT_FDCWD, from, unix.AT_FDCWD, retired, unix.RENAME_NOREPLACE); err != nil {
 			return err
 		}
-		return finishRetirement(ctx, operation, plan.retirement, "claimed")
+		return finishRetirement(ctx, operation, plan.Version, plan.retirement, "claimed")
 	}
 	return errors.New("unknown Rust compiler operation")
 }
 
-func finishRetirement(ctx context.Context, id string, expected laravelrust.Retirement, phase string) error {
+func finishRetirement(ctx context.Context, id, version string, expected laravelrust.Retirement, phase string) error {
 	if len(expected.Children) == 0 {
 		return errors.New("retired Rust tree has no durable reviewed inventory")
 	}
@@ -616,14 +626,22 @@ func finishRetirement(ctx context.Context, id string, expected laravelrust.Retir
 			if err := requireInstalledPanel(ctx); err != nil {
 				return err
 			}
+			if used, err := laravelrust.Referenced(database.DB, version); err != nil || used {
+				return errors.Join(errors.New("Rust compiler retirement references changed"), err)
+			}
 			_, err := database.DB.Exec("UPDATE rust_toolchain_operations SET phase='retired' WHERE id=?", id)
 			return err
 		},
 		func() error {
-			if err := requireInstalledPanel(ctx); err != nil {
-				return err
-			}
-			return laravelrust.RemoveRetiredPayload(ctx, id, expected)
+			return laravelrust.RemoveRetiredPayload(ctx, id, expected, func() error {
+				if err := requireInstalledPanel(ctx); err != nil {
+					return err
+				}
+				if used, err := laravelrust.Referenced(database.DB, version); err != nil || used {
+					return errors.Join(errors.New("Rust compiler retirement references changed"), err)
+				}
+				return nil
+			})
 		})
 }
 
@@ -792,7 +810,15 @@ func recoverOperation(ctx context.Context, id string, failure error) error {
 	switch op.Action {
 	case "install":
 		if reviewed.Worker != nil {
-			if err := recoverPackageUnit(ctx, id, phase, *reviewed.Worker); err != nil {
+			if err := recoverPackageUnit(ctx, id, phase); err != nil {
+				if errors.Is(err, errPackageOutcomeUncertain) {
+					if authorityErr := requireInstalledPanel(ctx); authorityErr != nil {
+						return errors.Join(err, authorityErr)
+					}
+					_, persistErr := database.DB.ExecContext(ctx, `UPDATE rust_toolchain_operations SET message=?
+						WHERE id=? AND status='running' AND phase='package_setup' AND message!=?`, err.Error(), id, err.Error())
+					return errors.Join(err, persistErr)
+				}
 				return err
 			}
 		} else if phase == "package_setup" {
@@ -843,7 +869,7 @@ func recoverOperation(ctx context.Context, id string, failure error) error {
 	case "remove":
 		_, err := os.Lstat(filepath.Join(laravelrust.CompilerRoot, op.Version))
 		if os.IsNotExist(err) {
-			if err := finishRetirement(ctx, id, expected, phase); err != nil {
+			if err := finishRetirement(ctx, id, op.Version, expected, phase); err != nil {
 				return err
 			}
 			failure = nil

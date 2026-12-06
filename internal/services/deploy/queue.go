@@ -28,6 +28,8 @@ import (
 // Broadcaster is a global interface hook set by server package to stream logs to WebSockets.
 var Broadcaster LogBroadcaster
 
+var queueLifecycle = packages.Lifecycle
+
 type SiteQueue struct {
 	mu      sync.Mutex
 	ch      chan struct{}
@@ -127,7 +129,7 @@ func (q *SiteQueue) workerLoop(siteID int) {
 		// Try to grab the oldest pending deployment
 		var deployID int64
 		var appType string
-		err := database.DB.QueryRow(`SELECT d.id,s.app_type FROM deployments d
+		err := database.DB.QueryRow(`SELECT d.id,COALESCE(s.app_type,'') FROM deployments d
 			JOIN sites s ON s.id = d.site_id
 			WHERE d.site_id = ? AND d.status = 'pending' AND COALESCE(s.deletion_status, '') = ''
 			ORDER BY d.id ASC LIMIT 1`, siteID).Scan(&deployID, &appType)
@@ -143,11 +145,12 @@ func (q *SiteQueue) workerLoop(siteID int) {
 			time.Sleep(1 * time.Second)
 			continue
 		}
+		parent := context.Background()
+		var finish func()
 		if appType == laravelrust.AppType {
-			rustQueue.Lock()
-			stopped := rustQueue.ctx.Err() != nil
-			rustQueue.Unlock()
-			if stopped {
+			parent, finish = admitRustDeployment()
+			if parent.Err() != nil {
+				finish()
 				q.mu.Lock()
 				q.running = false
 				q.mu.Unlock()
@@ -156,22 +159,42 @@ func (q *SiteQueue) workerLoop(siteID int) {
 		}
 
 		// Process this deployment
-		processDeployment(deployID, siteID)
+		processDeploymentWithRunners(parent, deployID, siteID, RunScript, runProtectedGoBuild, runProtectedRustBuild)
+		if finish != nil {
+			finish()
+		}
 	}
 }
 
 // processDeployment runs a single deployment: updates status, executes script, records result.
 func processDeployment(deployID int64, siteID int) {
-	processDeploymentWithRunners(deployID, siteID, RunScript, runProtectedGoBuild, runProtectedRustBuild)
+	processDeploymentWithServiceContext(deployID, siteID, RunScript, runProtectedGoBuild, runProtectedRustBuild)
 }
 
 type deploymentScriptRunner func(context.Context, int, int64, string, string, string, map[string]string, LogBroadcaster) (string, error)
 
 func processDeploymentWithRunner(deployID int64, siteID int, runScript deploymentScriptRunner) {
-	processDeploymentWithRunners(deployID, siteID, runScript, runScript, runScript)
+	processDeploymentWithServiceContext(deployID, siteID, runScript, runScript, runScript)
 }
 
-func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBuild deploymentScriptRunner, rustBuild ...deploymentScriptRunner) {
+func processDeploymentWithServiceContext(deployID int64, siteID int, runScript, runGoBuild, runRustBuild deploymentScriptRunner) {
+	parent := context.Background()
+	var appType string
+	if err := database.DB.QueryRow("SELECT COALESCE(app_type,'') FROM sites WHERE id=?", siteID).Scan(&appType); err != nil {
+		return
+	}
+	if appType == laravelrust.AppType {
+		var finish func()
+		parent, finish = admitRustDeployment()
+		defer finish()
+	}
+	processDeploymentWithRunners(parent, deployID, siteID, runScript, runGoBuild, runRustBuild)
+}
+
+func processDeploymentWithRunners(parent context.Context, deployID int64, siteID int, runScript, runGoBuild deploymentScriptRunner, rustBuild ...deploymentScriptRunner) {
+	if parent.Err() != nil {
+		return
+	}
 	releaseSite, admitted := siteexecution.Write(siteID)
 	if !admitted {
 		time.Sleep(time.Second)
@@ -179,11 +202,13 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 	}
 	defer releaseSite()
 	if os.Getenv("FLUXO_ENV") == "prod" {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 		defer cancel()
-		unlock, err := packages.Lifecycle(ctx, true)
+		unlock, err := queueLifecycle(ctx, true)
 		if err != nil {
-			time.Sleep(time.Second)
+			if parent.Err() == nil {
+				time.Sleep(time.Second)
+			}
 			return
 		}
 		defer unlock()
@@ -197,9 +222,11 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 	// 1. Transition status to running. Pending Octane enable/cleanup owns this
 	// site's runtime configuration; check atomically with the claim so queued
 	// deployments cannot rewrite the files needed for safe cleanup.
-	claimed, err := database.ClaimPendingDeployment(deployID, siteID)
+	claimed, err := database.ClaimPendingDeploymentContext(parent, deployID, siteID)
 	if err != nil {
-		log.Printf("Failed to update status to running for deployment %d: %v", deployID, err)
+		if parent.Err() == nil {
+			log.Printf("Failed to update status to running for deployment %d: %v", deployID, err)
+		}
 		return
 	}
 	if !claimed {
@@ -304,11 +331,7 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 
 	var targetCommitHash string
 	var rustInputs rustDeploymentInputs
-	parent := context.Background()
 	if appType == laravelrust.AppType {
-		var endRustDeployment func()
-		parent, endRustDeployment = admitRustDeployment()
-		defer endRustDeployment()
 		if parent.Err() != nil {
 			failDeployment(deployID, "The panel stopped before the Rust deployment could start.", "")
 			return

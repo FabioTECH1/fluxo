@@ -125,7 +125,22 @@ def index_records(path, reviewed_size, reviewed_hash, expected):
         raise RuntimeError("Ubuntu Packages index does not match its signed release")
 
 
-def ubuntu_sources(candidates):
+def ubuntu_host_series():
+    raw = protected_bytes("/usr/lib/os-release", 16 << 10).decode("utf-8")
+    fields = {}
+    for line in raw.splitlines():
+        key, equals, value = line.partition("=")
+        if equals and key in {"ID", "VERSION_CODENAME"}:
+            if key in fields:
+                raise RuntimeError("Ubuntu host profile has duplicate identity fields")
+            fields[key] = value.strip('"')
+    codename = fields.get("VERSION_CODENAME")
+    if fields.get("ID") != "ubuntu" or codename not in RELEASE:
+        raise RuntimeError("Rust linker setup requires an activated, supported Ubuntu host series")
+    return codename
+
+
+def ubuntu_sources(candidates, host_series):
     indexes = {}
     releases = {}
     for candidate, record in candidates:
@@ -142,7 +157,7 @@ def ubuntu_sources(candidates):
             for compression in (".lz4", ".gz", ".xz"):
                 filename = filename.removesuffix(compression)
             prefix = filename.removesuffix(suffix)
-            if (codename not in RELEASE or suite not in {codename, codename + "-updates", codename + "-security"}
+            if (codename != host_series or suite not in {codename, codename + "-updates", codename + "-security"}
                     or source.origin != "Ubuntu" or source.label != "Ubuntu" or source.codename != codename
                     or source.index_type != "Debian Package Index" or arch not in {"amd64", "arm64"}
                     or component not in {"main", "universe", "restricted", "multiverse"}

@@ -74,6 +74,16 @@ var ownedWithdrawalArchive = readRegular
 // its task gate. Only positively new publication without any invocation or
 // predecessor history can be withdrawn before acknowledgement.
 func WithdrawOwnedApplication(ctx context.Context, c Contract, database, identity string) error {
+	return withdrawOwnedApplication(ctx, c, database, identity, true)
+}
+
+// CheckOwnedApplicationWithdrawal attests the same authority without
+// changing the task, trigger or journal. Actual withdrawal rechecks it.
+func CheckOwnedApplicationWithdrawal(ctx context.Context, c Contract, database, identity string) error {
+	return withdrawOwnedApplication(ctx, c, database, identity, false)
+}
+
+func withdrawOwnedApplication(ctx context.Context, c Contract, database, identity string, commit bool) error {
 	if c.Kind != ApplicationJob || c.SiteID <= 0 || !validOwnedIdentity(identity) {
 		return errors.New("invalid application Scheduler ownership")
 	}
@@ -119,6 +129,19 @@ func WithdrawOwnedApplication(ctx context.Context, c Contract, database, identit
 		return err
 	}
 	if !r.Enabled || r.Received {
+		if !commit {
+			if r.Enabled {
+				if err := verifyRegistrationFiles(r); err != nil {
+					return err
+				}
+				return readyBackend(ctx, r)
+			}
+			raw, err := readRegular(cronPath(c.ID), 1<<20)
+			if os.IsNotExist(err) || err == nil && string(raw) == cronContent(r) {
+				return nil
+			}
+			return errors.Join(errors.New("retired application Scheduler trigger changed"), err)
+		}
 		return retireLocked(ctx, j, r)
 	}
 	if !withdrawalCandidate(r, j) {
@@ -138,6 +161,9 @@ func WithdrawOwnedApplication(ctx context.Context, c Contract, database, identit
 	missing := os.IsNotExist(err)
 	if (!missing && (err != nil || string(raw) != cronContent(r))) || (missing && r.Published) {
 		return errors.New("pending application Scheduler trigger changed")
+	}
+	if !commit {
+		return nil
 	}
 	r.Enabled = false
 	j.Entries[c.ID] = r

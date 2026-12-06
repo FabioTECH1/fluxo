@@ -26,6 +26,8 @@ type rustSchedulerQuery interface {
 
 var observeRustSchedule = maintenancetask.ApplicationRegistrationState
 var retireRustSchedule = cron.RetireOwnedGuardedApplication
+var checkRustScheduleWithdrawal = maintenancetask.CheckOwnedApplicationWithdrawal
+var retainedRustSchedule = maintenancetask.RustSchedulerRegistrations
 
 func loadRustScheduler(ctx context.Context, db rustSchedulerQuery, siteID int, path string) (rustSchedulerIntent, error) {
 	var intent rustSchedulerIntent
@@ -65,7 +67,14 @@ func rustSchedulerForTeardown(ctx context.Context, siteID int) (rustSchedulerInt
 	if foreign != 0 || ours > 1 {
 		return rustSchedulerIntent{}, errors.New("Rust Scheduler ownership needs review before site deletion")
 	}
+	ids, err := retainedRustSchedule(ctx, 0, siteID)
+	if err != nil {
+		return rustSchedulerIntent{}, err
+	}
 	if ours == 0 {
+		if len(ids) != 0 {
+			return rustSchedulerIntent{}, errors.New("Rust Scheduler registration has no owned site intent")
+		}
 		return rustSchedulerIntent{}, nil
 	}
 	config, err := laravelgoruntime.Load(siteID)
@@ -75,7 +84,21 @@ func rustSchedulerForTeardown(ctx context.Context, siteID int) (rustSchedulerInt
 	if config.AppType != laravelrust.AppType {
 		return rustSchedulerIntent{}, errors.New("Rust Scheduler has the wrong site application")
 	}
-	return loadRustScheduler(ctx, database.DB, siteID, config.Path)
+	intent, err := loadRustScheduler(ctx, database.DB, siteID, config.Path)
+	if err != nil {
+		return rustSchedulerIntent{}, err
+	}
+	if len(ids) > 1 || len(ids) == 1 && ids[0] != intent.contract.ID {
+		return rustSchedulerIntent{}, errors.New("Rust Scheduler registration has a different site intent")
+	}
+	dbPath, err := cron.PanelDatabasePath()
+	if err != nil {
+		return rustSchedulerIntent{}, err
+	}
+	if err := checkRustScheduleWithdrawal(ctx, intent.contract, dbPath, intent.identity); err != nil {
+		return rustSchedulerIntent{}, err
+	}
+	return intent, nil
 }
 
 func removeOwnedRustScheduler(ctx context.Context, intent rustSchedulerIntent, attest func() (rustSchedulerIntent, error)) error {
@@ -105,6 +128,10 @@ func rustSchedulerStatus(ctx context.Context, siteID int, path string) (configur
 }
 
 func reserveRustScheduler(ctx context.Context, siteID int, path string) (rustSchedulerIntent, error) {
+	ids, retainedErr := retainedRustSchedule(ctx, 0, siteID)
+	if retainedErr != nil {
+		return rustSchedulerIntent{}, retainedErr
+	}
 	tx, err := database.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return rustSchedulerIntent{}, err
@@ -113,6 +140,15 @@ func reserveRustScheduler(ctx context.Context, siteID int, path string) (rustSch
 	intent, err := loadRustScheduler(ctx, tx, siteID, path)
 	if err == nil || !errors.Is(err, sql.ErrNoRows) {
 		return intent, err
+	}
+	var orphaned bool
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM crons WHERE site_id=? AND command=? AND expression='* * * * *' AND user='fluxo')",
+		siteID, laravelrust.SchedulerCommand(path)).Scan(&orphaned)
+	if err != nil {
+		return intent, err
+	}
+	if orphaned || len(ids) != 0 {
+		return intent, errors.New("an existing Rust Scheduler job requires ownership review")
 	}
 	result, err := tx.ExecContext(ctx, "INSERT INTO crons(site_id,name,expression,command,user) VALUES(?,?,'* * * * *',?,'fluxo')",
 		siteID, laravelrust.SchedulerName, laravelrust.SchedulerCommand(path))

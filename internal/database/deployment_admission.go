@@ -6,8 +6,12 @@ import "context"
 // Octane enable claim. SQLite evaluates the pending-runtime check in the same
 // write statement that changes the deployment state.
 func ClaimPendingDeployment(deployID int64, siteID int) (bool, error) {
+	return ClaimPendingDeploymentContext(context.Background(), deployID, siteID)
+}
+
+func ClaimPendingDeploymentContext(ctx context.Context, deployID int64, siteID int) (bool, error) {
 	networkClause := ""
-	absent, err := absentSiteNetworkSchema(context.Background(), DB)
+	absent, err := absentSiteNetworkSchema(ctx, DB)
 	if err != nil {
 		return false, err
 	}
@@ -18,7 +22,7 @@ func ClaimPendingDeployment(deployID int64, siteID int) (bool, error) {
 	if !absent {
 		args = append(args, siteID)
 	}
-	result, err := DB.Exec(`UPDATE deployments
+	result, err := DB.ExecContext(ctx, `UPDATE deployments
 		SET status = 'running', started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = CURRENT_TIMESTAMP
 		WHERE id = ? AND site_id = ? AND status = 'pending'
 		AND EXISTS (SELECT 1 FROM sites WHERE id = ? AND COALESCE(deletion_status, '') = '')

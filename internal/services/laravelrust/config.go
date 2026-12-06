@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -21,6 +23,8 @@ const (
 )
 
 var releaseID = regexp.MustCompile(`^[0-9]{14}-[1-9][0-9]*$`)
+
+func IsRole(kind string) bool { return kind == AppKind || kind == QueueKind }
 
 func RuntimePath(path string) string { return filepath.Join(path, ReleaseDirectory, "current") }
 
@@ -97,19 +101,165 @@ func EnvValue(path, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		key, value, found := strings.Cut(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "export ")), "=")
-		if !found || strings.TrimSpace(key) != name {
+	return dotenvValue(data, name)
+}
+
+type dotenvAssignment struct {
+	value      string
+	unresolved bool
+}
+
+var dotenvKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
+
+// Match the pinned framework's dotenv assignments and first-value lookup.
+// Managed release inputs may expand earlier file assignments. The panel does
+// not borrow its own process environment to guess the service's inputs.
+func dotenvValue(data []byte, name string) (string, error) {
+	if !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
+		return "", errors.New("invalid Laravel Rust .env encoding")
+	}
+	earlier := make(map[string]dotenvAssignment)
+	var wanted dotenvAssignment
+	found := false
+	total := 0
+	lines := strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n")
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		value = strings.TrimSpace(value)
-		if len(value) > 1 && (value[0] == '\'' || value[0] == '"') {
-			if end := strings.IndexByte(value[1:], value[0]); end >= 0 {
-				return value[1 : end+1], nil
-			}
+		number := i + 1
+		key, raw, ok := strings.Cut(line, "=")
+		key = strings.TrimSpace(key)
+		if prefix, rest := dotenvWord(key); prefix == "export" && rest != "" {
+			key = rest
 		}
-		value, _, _ = strings.Cut(value, " #")
-		return strings.TrimSpace(value), nil
+		if !ok || !dotenvKey.MatchString(key) {
+			return "", fmt.Errorf("invalid Laravel Rust .env assignment on line %d", number)
+		}
+		raw = strings.TrimLeftFunc(raw, unicode.IsSpace)
+		var assignment dotenvAssignment
+		for {
+			var more bool
+			assignment, more, ok = parseDotenvValue(raw, earlier)
+			if !more || i+1 == len(lines) {
+				break
+			}
+			i++
+			// The file is size bounded, but avoid repeatedly parsing a large
+			// multiline value one line at a time.
+			if i-number >= 64 || len(raw)+len(lines[i]) > 64<<10 {
+				return "", fmt.Errorf("Laravel Rust .env assignment on line %d is too large", number)
+			}
+			raw += "\n" + lines[i]
+		}
+		if !ok {
+			return "", fmt.Errorf("invalid Laravel Rust .env value on line %d", number)
+		}
+		total += len(assignment.value)
+		if total > 4<<20 {
+			return "", errors.New("expanded Laravel Rust .env exceeds its size limit")
+		}
+		if key == name && !found {
+			wanted, found = assignment, true
+		}
+		earlier[key] = assignment
 	}
-	return "", nil
+	if wanted.unresolved {
+		return "", fmt.Errorf("%s must use literal values or earlier .env assignments", name)
+	}
+	value := wanted.value
+	if len(value) >= 2 && (value[0] == '\'' || value[0] == '"') && value[0] == value[len(value)-1] {
+		value = value[1 : len(value)-1]
+	}
+	switch strings.ToLower(value) {
+	case "null", "(null)", "empty", "(empty)":
+		return "", nil
+	}
+	return value, nil
+}
+
+func dotenvWord(s string) (string, string) {
+	if end := strings.IndexFunc(s, unicode.IsSpace); end >= 0 {
+		return s[:end], strings.TrimSpace(s[end:])
+	}
+	return s, ""
+}
+
+func parseDotenvValue(input string, earlier map[string]dotenvAssignment) (dotenvAssignment, bool, bool) {
+	input = strings.TrimRightFunc(input, unicode.IsSpace)
+	if strings.HasPrefix(input, "#") {
+		return dotenvAssignment{}, false, true
+	}
+	var out strings.Builder
+	unresolved := false
+	var quote rune
+	for len(input) != 0 {
+		r, size := utf8.DecodeRuneInString(input)
+		input = input[size:]
+		switch {
+		case r == quote:
+			quote = 0
+		case quote == '\'':
+			out.WriteRune(r)
+		case r == '\\':
+			if input == "" {
+				return dotenvAssignment{}, true, false
+			}
+			escaped, size := utf8.DecodeRuneInString(input)
+			input = input[size:]
+			switch escaped {
+			case '\\', '\'', '"', '$', ' ':
+				out.WriteRune(escaped)
+			case 'n':
+				out.WriteByte('\n')
+			default:
+				return dotenvAssignment{}, false, false
+			}
+		case r == '$':
+			var key string
+			var delimiter rune
+			if rest, braced := strings.CutPrefix(input, "{"); braced {
+				var closed bool
+				key, input, closed = strings.Cut(rest, "}")
+				if !closed {
+					return dotenvAssignment{}, false, false
+				}
+			} else {
+				end := strings.IndexFunc(input, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+				if end < 0 {
+					end = len(input)
+				}
+				key, input = input[:end], input[end:]
+				// dotenvy emits the delimiter after an unbraced expansion.
+				// Refuse quote/escape delimiters instead of guessing a value.
+				if strings.HasPrefix(input, "\"") || strings.HasPrefix(input, "'") || strings.HasPrefix(input, "\\") {
+					return dotenvAssignment{}, false, false
+				}
+				if input != "" && !strings.HasPrefix(input, "$") {
+					delimiter, size = utf8.DecodeRuneInString(input)
+					input = input[size:]
+				}
+			}
+			assignment, found := earlier[key]
+			unresolved = unresolved || key != "" && (!found || assignment.unresolved)
+			out.WriteString(assignment.value)
+			if delimiter != 0 {
+				out.WriteRune(delimiter)
+			}
+		case quote == '"':
+			out.WriteRune(r)
+		case r == '"' || r == '\'':
+			quote = r
+		case r == ' ' || r == '\t':
+			remainder := strings.TrimLeft(input, " \t")
+			return dotenvAssignment{out.String(), unresolved}, false, remainder == "" || strings.HasPrefix(remainder, "#")
+		default:
+			out.WriteRune(r)
+		}
+		if out.Len() > 64<<10 {
+			return dotenvAssignment{}, false, false
+		}
+	}
+	return dotenvAssignment{out.String(), unresolved}, quote != 0, quote == 0
 }

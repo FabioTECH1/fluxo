@@ -39,16 +39,6 @@ func installRustToolchain(args []string) error {
 		return err
 	}
 	defer release()
-	admission, err := bridge.BaseInspect(ctx, "/var/lib/fluxo")
-	if err != nil {
-		return err
-	}
-	if admission.Mode != "fresh-pending" {
-		return errors.New("Rust bootstrap requires a pending fresh Fluxo installation")
-	}
-	if err := bridge.BaseValidateFreshImage("/var/lib/fluxo", version); err != nil {
-		return err
-	}
 	unlock, err := packages.GoBuild(ctx)
 	if err != nil {
 		return err
@@ -57,8 +47,29 @@ func installRustToolchain(args []string) error {
 	if err := packages.GoBuildIdle(); err != nil {
 		return err
 	}
+	const dataDir = "/var/lib/fluxo"
+	admission, err := bridge.BaseInspect(ctx, dataDir)
+	if err != nil {
+		return err
+	}
+	intent, err := bridge.BaseFreshStatus(dataDir)
+	if err != nil {
+		return err
+	}
+	provision, err := rustBootstrapProvisioning(admission.Mode, intent)
+	if err != nil {
+		return err
+	}
+	if err := bridge.BaseValidateFreshImage(dataDir, version); err != nil {
+		return err
+	}
 	if err := laravelrust.NativeLinkerReady(ctx); err != nil {
 		return err
+	}
+	if !provision {
+		// A fresh installer may resume after its activation has started.
+		// Its original toolchain must already be selected and verified.
+		return laravelrust.VerifyBootstrap(ctx, installerRustVersion)
 	}
 	distribution, err := laravelrust.SignedManifest(ctx, installerRustVersion)
 	if err != nil {
@@ -75,6 +86,18 @@ func installRustToolchain(args []string) error {
 	}
 	fmt.Println("Verified Laravel Rust compiler", installerRustVersion)
 	return nil
+}
+
+func rustBootstrapProvisioning(mode string, intent *bridge.BaseFreshIntent) (bool, error) {
+	if mode == "fresh-pending" && intent != nil {
+		switch intent.Phase {
+		case "pending":
+			return true, nil
+		case "activating", "complete":
+			return false, nil
+		}
+	}
+	return false, errors.New("Rust bootstrap requires the authenticated pending fresh Fluxo installation")
 }
 
 func rustInstallerCandidatePath(path string) bool {

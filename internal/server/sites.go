@@ -24,6 +24,7 @@ import (
 	"fluxo/internal/services/daemon"
 	"fluxo/internal/services/deploy"
 	"fluxo/internal/services/git"
+	"fluxo/internal/services/gotoolchain"
 	"fluxo/internal/services/laravelgo"
 	"fluxo/internal/services/laravelgoruntime"
 	"fluxo/internal/services/laravelrust"
@@ -36,31 +37,46 @@ import (
 )
 
 type CreateSiteRequest struct {
-	RustVersion        string `json:"rust_version,omitempty"`
-	Domain             string `json:"domain"`
-	WWWRedirect        string `json:"www_redirect"`
-	PHPVersion         string `json:"php_version"`
-	WebRoot            string `json:"web_root"`
-	Repository         string `json:"repository"`
-	Branch             string `json:"branch"`
-	DeploymentStrategy string `json:"deployment_strategy"`
-	AppType            string `json:"app_type"`
-	AppPort            int    `json:"app_port"`
-	NodePreset         string `json:"node_preset"`
-	NodeMode           string `json:"node_mode"`
-	PythonPreset       string `json:"python_preset"`
-	PythonEntrypoint   string `json:"python_entrypoint"`
-	AppDirectory       string `json:"app_directory"`
-	PackageManager     string `json:"package_manager"`
-	BuildCommand       string `json:"build_command"`
-	StartCommand       string `json:"start_command"`
-	StaticOutputDir    string `json:"static_output_dir"`
-	DatabaseName       string `json:"database_name"`
-	DatabaseUser       string `json:"database_user"`
-	DatabasePassword   string `json:"database_password"`
-	DBEngine           string `json:"db_engine"`
-	InstallComposer    bool   `json:"install_composer"`
-	GitHubAccountID    int    `json:"github_account_id"`
+	GoVersion          json.RawMessage `json:"go_version,omitempty"`
+	RustVersion        json.RawMessage `json:"rust_version,omitempty"`
+	Domain             string          `json:"domain"`
+	WWWRedirect        string          `json:"www_redirect"`
+	PHPVersion         string          `json:"php_version"`
+	WebRoot            string          `json:"web_root"`
+	Repository         string          `json:"repository"`
+	Branch             string          `json:"branch"`
+	DeploymentStrategy string          `json:"deployment_strategy"`
+	AppType            string          `json:"app_type"`
+	AppPort            int             `json:"app_port"`
+	NodePreset         string          `json:"node_preset"`
+	NodeMode           string          `json:"node_mode"`
+	PythonPreset       string          `json:"python_preset"`
+	PythonEntrypoint   string          `json:"python_entrypoint"`
+	AppDirectory       string          `json:"app_directory"`
+	PackageManager     string          `json:"package_manager"`
+	BuildCommand       string          `json:"build_command"`
+	StartCommand       string          `json:"start_command"`
+	StaticOutputDir    string          `json:"static_output_dir"`
+	DatabaseName       string          `json:"database_name"`
+	DatabaseUser       string          `json:"database_user"`
+	DatabasePassword   string          `json:"database_password"`
+	DBEngine           string          `json:"db_engine"`
+	InstallComposer    bool            `json:"install_composer"`
+	GitHubAccountID    int             `json:"github_account_id"`
+}
+
+func siteCreationCompiler(raw json.RawMessage, field, appType, owner string, valid func(string) bool) (string, error) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+	if appType != owner {
+		return "", fmt.Errorf("%s is only allowed for %s sites", field, owner)
+	}
+	var version string
+	if err := json.Unmarshal(raw, &version); err != nil || !valid(version) {
+		return "", fmt.Errorf("%s must be an exact supported compiler version", field)
+	}
+	return version, nil
 }
 
 var domainRegex = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$`)
@@ -1192,6 +1208,16 @@ func (s *Server) handleCreateSite() http.HandlerFunc {
 			http.Error(w, "Invalid app type", http.StatusBadRequest)
 			return
 		}
+		goVersion, err := siteCreationCompiler(req.GoVersion, "go_version", req.AppType, laravelgo.AppType, gotoolchain.CompatibleVersion)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		rustVersion, err := siteCreationCompiler(req.RustVersion, "rust_version", req.AppType, laravelrust.AppType, laravelrust.ValidVersion)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		if req.AppType == "node" {
 			nodeSiteLifecycleMu.Lock()
 			defer nodeSiteLifecycleMu.Unlock()
@@ -1319,8 +1345,8 @@ func (s *Server) handleCreateSite() http.HandlerFunc {
 				return
 			}
 		}
-		if req.AppType == laravelrust.AppType && ((req.RustVersion != "" && !laravelrust.ValidVersion(req.RustVersion)) || (req.WebRoot != "" && req.WebRoot != "/public")) {
-			http.Error(w, "Choose an exact Rust version and use the managed public directory", http.StatusBadRequest)
+		if req.AppType == laravelrust.AppType && req.WebRoot != "" && req.WebRoot != "/public" {
+			http.Error(w, "Laravel Rust uses the managed public directory", http.StatusBadRequest)
 			return
 		}
 		if isCompiledLaravel(req.AppType) && (req.BuildCommand != "" || req.StartCommand != "" || req.PackageManager != "" || req.AppDirectory != "" || req.NodeMode != "" || req.NodePreset != "" || req.PythonPreset != "" || req.PythonEntrypoint != "" || req.StaticOutputDir != "") {
@@ -1331,7 +1357,7 @@ func (s *Server) handleCreateSite() http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if req.AppType == laravelgo.AppType {
+		if req.AppType == laravelgo.AppType && goVersion == "" {
 			if err := laravelgo.ValidateBuildTools(r.Context(), database.DB); err != nil {
 				http.Error(w, err.Error(), http.StatusConflict)
 				return
@@ -1536,14 +1562,14 @@ func (s *Server) handleCreateSite() http.HandlerFunc {
 			return
 		}
 		if req.AppType == laravelrust.AppType {
-			if err := laravelrust.PinNewSite(ctx, database.DB, int(id), strings.TrimSpace(req.RustVersion)); err != nil {
+			if err := laravelrust.PinNewSite(ctx, database.DB, int(id), rustVersion); err != nil {
 				_ = deleteIncompleteSiteRecord(id, req.Domain)
 				http.Error(w, "Could not pin this site's Rust compiler: "+err.Error(), http.StatusConflict)
 				return
 			}
 		}
 		if req.AppType == laravelgo.AppType {
-			if _, err := laravelgo.PinSite(ctx, database.DB, int(id), sitePath); err != nil {
+			if err := laravelgo.PinNewSite(ctx, database.DB, int(id), goVersion); err != nil {
 				_ = deleteIncompleteSiteRecord(id, req.Domain)
 				http.Error(w, "Could not pin this site's Go compiler: "+err.Error(), http.StatusConflict)
 				return
@@ -1779,16 +1805,9 @@ func (s *Server) handleDeleteSite() http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
-		var workerID int
-		var workerStatus string
-		err = database.DB.QueryRowContext(r.Context(), "SELECT id,status FROM daemons WHERE site_id=? AND managed_kind=?", id, laravelrust.QueueKind).Scan(&workerID, &workerStatus)
-		if err == nil {
-			if err := laravelgoruntime.CheckRustWorkerUnit(r.Context(), id, workerID, workerStatus); err != nil && !errors.Is(err, laravelgoruntime.ErrRustWorkerUnitAbsent) {
-				http.Error(w, err.Error(), http.StatusConflict)
-				return
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			http.Error(w, "Could not inspect the Rust queue worker", http.StatusInternalServerError)
+		daemons, crons, err := siteTeardownProcesses(r.Context(), id, rustScheduler.contract.ID)
+		if err != nil {
+			http.Error(w, "Could not verify site processes before deletion: "+err.Error(), http.StatusConflict)
 			return
 		}
 		if owned, err := wordpressCronOwned("site_id", id); err != nil {
@@ -2036,34 +2055,9 @@ func (s *Server) handleDeleteSite() http.HandlerFunc {
 			}
 		}
 		LogActivity(id, "site_deletion", "Removing daemons")
-		daemonRows, err := database.DB.Query("SELECT id,COALESCE(managed_kind,''),status FROM daemons WHERE site_id = ?", id)
-		if err != nil {
-			http.Error(w, "Failed to load site daemons", http.StatusInternalServerError)
-			return
-		}
-		var daemonIDs []int
-		for daemonRows.Next() {
-			var daemonID int
-			var kind, status string
-			if err := daemonRows.Scan(&daemonID, &kind, &status); err != nil {
-				daemonRows.Close()
-				http.Error(w, "Failed to read site daemons", http.StatusInternalServerError)
-				return
-			}
-			if kind == laravelrust.QueueKind && (daemonID != workerID || status != workerStatus) {
-				daemonRows.Close()
-				http.Error(w, "Rust queue worker changed during site deletion", http.StatusConflict)
-				return
-			}
-			daemonIDs = append(daemonIDs, daemonID)
-		}
-		if err := daemonRows.Close(); err != nil {
-			http.Error(w, "Failed to finish reading site daemons", http.StatusInternalServerError)
-			return
-		}
-		for _, daemonID := range daemonIDs {
-			if daemonID == workerID {
-				if err := laravelgoruntime.CheckRustWorkerUnit(ctx, id, workerID, workerStatus); err != nil {
+		for _, process := range daemons {
+			if laravelrust.IsRole(process.kind) {
+				if err := laravelgoruntime.CheckRustRoleUnit(ctx, id, process.id, process.kind, process.status); err != nil {
 					if errors.Is(err, laravelgoruntime.ErrRustWorkerUnitAbsent) {
 						continue
 					}
@@ -2071,34 +2065,15 @@ func (s *Server) handleDeleteSite() http.HandlerFunc {
 					return
 				}
 			}
-			if err := daemon.Delete(ctx, daemonID); err != nil {
+			if err := daemon.Delete(ctx, process.id); err != nil {
 				http.Error(w, "Failed to remove a site daemon: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
-			_ = os.Remove(filepath.Join("/var/log/fluxo", fmt.Sprintf("fluxo-daemon-%d.log", daemonID)))
+			_ = os.Remove(filepath.Join("/var/log/fluxo", fmt.Sprintf("fluxo-daemon-%d.log", process.id)))
 		}
 
 		LogActivity(id, "site_deletion", "Removing cron jobs")
-		cronRows, err := database.DB.Query("SELECT id FROM crons WHERE site_id = ?", id)
-		if err != nil {
-			http.Error(w, "Failed to load site cron jobs", http.StatusInternalServerError)
-			return
-		}
-		var cronIDs []int
-		for cronRows.Next() {
-			var cronID int
-			if err := cronRows.Scan(&cronID); err != nil {
-				cronRows.Close()
-				http.Error(w, "Failed to read site cron jobs", http.StatusInternalServerError)
-				return
-			}
-			cronIDs = append(cronIDs, cronID)
-		}
-		if err := cronRows.Close(); err != nil {
-			http.Error(w, "Failed to finish reading site cron jobs", http.StatusInternalServerError)
-			return
-		}
-		for _, cronID := range cronIDs {
+		for _, cronID := range crons {
 			if err := cron.Delete(cronID); err != nil && !os.IsNotExist(err) {
 				http.Error(w, "Failed to remove a site cron job: "+err.Error(), http.StatusInternalServerError)
 				return
@@ -2191,4 +2166,59 @@ func (s *Server) handleDeleteSite() http.HandlerFunc {
 		LogActivity(id, "site_deleted", "Site "+domain+" was deleted")
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+type teardownDaemon struct {
+	id           int
+	kind, status string
+}
+
+func siteTeardownProcesses(ctx context.Context, siteID, schedulerID int) ([]teardownDaemon, []int, error) {
+	daemonRows, err := database.DB.QueryContext(ctx, "SELECT id,COALESCE(managed_kind,''),status FROM daemons WHERE site_id=?", siteID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer daemonRows.Close()
+	var daemons []teardownDaemon
+	for daemonRows.Next() {
+		var d teardownDaemon
+		if err := daemonRows.Scan(&d.id, &d.kind, &d.status); err != nil {
+			return nil, nil, err
+		}
+		daemons = append(daemons, d)
+	}
+	if err := errors.Join(daemonRows.Err(), daemonRows.Close()); err != nil {
+		return nil, nil, err
+	}
+	cronRows, err := database.DB.QueryContext(ctx, "SELECT id FROM crons WHERE site_id=?", siteID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer cronRows.Close()
+	var crons []int
+	for cronRows.Next() {
+		var id int
+		if err := cronRows.Scan(&id); err != nil {
+			return nil, nil, err
+		}
+		if id != schedulerID {
+			crons = append(crons, id)
+		}
+	}
+	if err := errors.Join(cronRows.Err(), cronRows.Close()); err != nil {
+		return nil, nil, err
+	}
+	for _, d := range daemons {
+		if laravelrust.IsRole(d.kind) {
+			if err := laravelgoruntime.CheckRustRoleUnit(ctx, siteID, d.id, d.kind, d.status); err != nil && !errors.Is(err, laravelgoruntime.ErrRustWorkerUnitAbsent) {
+				return nil, nil, err
+			}
+		}
+	}
+	for _, id := range crons {
+		if err := cron.GuardGenericMutation(ctx, id); err != nil {
+			return nil, nil, err
+		}
+	}
+	return daemons, crons, nil
 }

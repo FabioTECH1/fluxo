@@ -41,7 +41,6 @@ export const siteRuntimeLabel = (site: SitePresentation) => {
   const typeLabel = siteTypeLabel(site);
   const phpVersion = String(site.php_version || '').trim();
 
-  if (appType === 'laravel-rust' && site.rust_version) return `Laravel (Rust ${site.rust_version})`;
   if (appType === 'laravel' && !phpVersion) return 'Laravel (PHP)';
   if (!phpVersion || !['laravel', 'php', 'wordpress'].includes(appType)) return typeLabel;
   if (appType === 'php') return `PHP ${phpVersion}`;

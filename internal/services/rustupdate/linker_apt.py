@@ -30,17 +30,38 @@ def protected(package, provides):
 def dpkg_status():
     fields = ("${Package}\\t${Architecture}\\t${Version}\\t${db:Status-Status}\\t"
               "${db:Status-Eflag}\\t${Provides}\\t${Triggers-Pending}\\t${Triggers-Awaited}\\n")
-    process = subprocess.Popen([QUERY, "-W", "-f=" + fields], stdout=subprocess.PIPE, text=True)
+    with subprocess.Popen([QUERY, "-W", "-f=" + fields], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+        deadline = time.monotonic() + 8
+        raw = bytearray()
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise RuntimeError("Timed out reading native dpkg state")
+                    require_preparation_time()
+                    if not selector.select(min(left, 0.25)):
+                        continue
+                    block = os.read(process.stdout.fileno(), min(65536, (8 << 20) + 1 - len(raw)))
+                    if not block:
+                        break
+                    raw.extend(block)
+                    if len(raw) > 8 << 20:
+                        raise RuntimeError("Native dpkg state exceeds its size limit")
+            if process.wait(timeout=max(0, deadline - time.monotonic())):
+                raise RuntimeError("Could not read native dpkg state")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
     entries = {}
-    with process.stdout:
-        for line in process.stdout:
-            name, arch, version, state, error, provides, pending, awaited = line.rstrip("\n").split("\t")
-            key = package_id(name, arch)
-            if key in entries or len(entries) >= 100000:
-                raise RuntimeError("Cannot verify the native package inventory")
-            entries[key] = (version, state, error, provides, pending, awaited)
-    if process.wait():
-        raise RuntimeError("Could not read native dpkg state")
+    for line in raw.decode("utf-8").splitlines():
+        name, arch, version, state, error, provides, pending, awaited = line.split("\t")
+        key = package_id(name, arch)
+        if key in entries or len(entries) >= 100000:
+            raise RuntimeError("Cannot verify the native package inventory")
+        entries[key] = (version, state, error, provides, pending, awaited)
     return entries
 
 
@@ -108,8 +129,9 @@ def resolve(cache, state, hooks):
         raise RuntimeError("Rust linker package download exceeds its size limit")
     triggers = {key: values[0] for key, values in state.items()
                 if key.split(":")[0] in TRIGGER_PACKAGES and values[1] == "installed"}
+    starting = {item["id"]: list(state[item["id"]]) for item in result if item["id"] in state}
     return dict(packages=result, triggers=triggers, protected=protected_now,
-                sources=ubuntu_sources(candidates), hooks=hooks)
+                sources=ubuntu_sources(candidates, ubuntu_host_series()), hooks=hooks, starting=starting)
 
 
 def archive_identity(path, limit, destination=None):
@@ -173,8 +195,11 @@ def verify_actions(stream, plan, verify=verify_archive):
         raise RuntimeError("APT action protocol configuration exceeds its limit")
     packages = {entry["id"]: entry for entry in plan["packages"]}
     unpack, configure = set(), set()
-    for index, line in enumerate(stream):
-        if index >= 2 * len(packages) or len(line) > 8192:
+    for index in range(2 * len(packages) + 1):
+        line = stream.readline(8193)
+        if not line:
+            break
+        if index >= 2 * len(packages) or len(line) > 8192 or not line.endswith("\n"):
             raise RuntimeError("APT action list exceeds the reviewed plan")
         fields = line.rstrip("\n").split(" ", 8)
         if len(fields) != 9:
@@ -194,7 +219,7 @@ def verify_actions(stream, plan, verify=verify_archive):
         raise RuntimeError("APT did not bind every reviewed unpack and configure action")
 
 
-def qualified_dpkg(plan, arguments, state, archives=None):
+def qualified_dpkg(plan, arguments, state, archives=None, actions=None):
     _, pending = check_state(state, plan, True)
     packages = {entry["id"]: entry for entry in plan["packages"]}
     options = []
@@ -225,18 +250,30 @@ def qualified_dpkg(plan, arguments, state, archives=None):
             raise RuntimeError("dpkg did not supply a reviewed archive")
         approved_archives = {item["sha256"] + ".deb": item for item in packages.values()}
         retained = []
+        identities = []
         for archive in operands:
             verified = (archives or {}).get(archive)
             if verified is None or os.path.basename(verified) not in approved_archives:
                 raise RuntimeError("dpkg would unpack an unreviewed archive")
-            verify_archive(verified, approved_archives[os.path.basename(verified)])
+            package = approved_archives[os.path.basename(verified)]
+            identity = package["id"]
+            current = list(state[identity]) if identity in state else None
+            if (identity in identities or current != plan.get("starting", {}).get(identity)
+                    or current is not None and current[1] not in {"not-installed", "config-files"}):
+                raise RuntimeError("dpkg would repeat an unpack or change its reviewed starting state")
+            verify_archive(verified, package)
+            identities.append(identity)
             retained.append(verified)
+        if actions is not None:
+            actions.extend("unpack-" + item for item in identities)
         return options + ["--no-triggers", action] + retained
     if action == "--configure":
         exact = [resolve_operand(operand, packages) for operand in operands]
-        if any(state[item][0] != packages[item]["version"] or state[item][1] not in {"unpacked", "half-configured"}
+        if len(set(exact)) != len(exact) or any(state[item][0] != packages[item]["version"] or state[item][1] != "unpacked"
                for item in exact if item in state) or any(item not in state for item in exact):
             raise RuntimeError("dpkg would configure a package outside its reviewed state")
+        if actions is not None:
+            actions.extend("configure-" + item for item in exact)
         return options + ["--no-triggers", action] + operands
     if action == "--triggers-only":
         if operands != ["--pending"]:
@@ -416,6 +453,26 @@ def verify_installed(plan, cache):
             raise RuntimeError("A reviewed Rust linker package did not finish configuring")
 
 
+def qualify_native_execution(config):
+    # Authenticate exclusion and helper selection before invoking libapt.
+    if config.find_b("Debug::NoLocking", False):
+        raise RuntimeError("Rust linker setup requires real native APT locking")
+    for key, expected in (
+        ("Dir::Bin::Methods", "/usr/lib/apt/methods"),
+        ("Dir::Bin::Solvers", "/usr/lib/apt/solvers"),
+        ("Dir::Bin::Planners", "/usr/lib/apt/planners"),
+    ):
+        if config.find_dir(key, expected).rstrip("/") != expected:
+            raise RuntimeError("Rust linker setup does not support alternate APT helpers: " + key)
+    for key in ("APT::Solver", "APT::Planner"):
+        if config.find(key, "internal") not in ("", "internal"):
+            raise RuntimeError("Rust linker setup requires the native internal resolver: " + key)
+    for key in config.keys():
+        normalized = key.lower().replace("-", "")
+        if normalized.startswith("acquire::") and "proxyautodetect" in normalized and config.find(key):
+            raise RuntimeError("Rust linker setup does not support proxy detection commands")
+
+
 def run(request):
     global PREPARATION_DEADLINE, NATIVE_HANDOFF, CANCEL_FILE, NATIVE_STARTED
     seconds = request["prepare_seconds"]
@@ -424,6 +481,7 @@ def run(request):
     PREPARATION_DEADLINE = time.monotonic() + seconds
     CANCEL_FILE = request.get("cancel_file")
     apt_pkg.init()
+    qualify_native_execution(apt_pkg.config)
     if (apt_pkg.config.find_file("Dir::State::status") != "/var/lib/dpkg/status"
             or apt_pkg.config.find_dir("Dir::Cache::archives").rstrip("/") != "/var/cache/apt/archives"
             or apt_pkg.config.find("DPkg::Chroot-Directory", "/") != "/"):
@@ -457,6 +515,7 @@ def run(request):
                 NATIVE_STARTED = os.path.lexists(NATIVE_HANDOFF)
             cache.open(apt.progress.base.OpProgress())
             verify_installed(plan, cache)
+            verify_consumed_actions(directory, plan)
         return {}
 
 
@@ -478,7 +537,45 @@ def execute_dpkg(checked):
     subprocess.run([DPKG] + checked, check=True, pass_fds=fds)
 
 
-def drain_named_triggers(plan, checked, current=dpkg_status, run=execute_dpkg):
+def action_path(directory, phase, action):
+    return os.path.join(directory, phase + "-" + action)
+
+
+def record_action(directory, phase, action):
+    try:
+        with open(action_path(directory, phase, action), "xb") as marker:
+            os.fchmod(marker.fileno(), 0o600)
+            os.fsync(marker.fileno())
+    except FileExistsError:
+        raise RuntimeError("Ubuntu package or hook action was already admitted") from None
+    parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
+def admit_actions(directory, actions):
+    for action in actions:
+        name = action.removeprefix("configure-")
+        if name != action and not os.path.isfile(action_path(directory, "done", "unpack-" + name)):
+            raise RuntimeError("Ubuntu configure lacks its completed reviewed unpack")
+    for action in actions:
+        record_action(directory, "begun", action)
+
+
+def verify_consumed_actions(directory, plan):
+    expected = [prefix + item["id"] for item in plan["packages"] for prefix in ("unpack-", "configure-")]
+    for path, hook in (("/etc/apt/apt.conf.d/70debconf", "debconf"),
+                       ("/etc/apt/apt.conf.d/99needrestart", "--needrestart"),
+                       ("/etc/apt/apt.conf.d/99update-notifier", "--notify")):
+        if path in plan["hooks"]:
+            expected.append(hook)
+    if any(not os.path.isfile(action_path(directory, "done", action)) for action in expected):
+        raise RuntimeError("Ubuntu package transaction did not acknowledge every reviewed action and hook")
+
+
+def drain_named_triggers(plan, checked, current=dpkg_status, run=execute_dpkg, directory=None):
     action = checked.index("--triggers-only")
     prefix = checked[:action + 1]
     seen = set()
@@ -492,7 +589,12 @@ def drain_named_triggers(plan, checked, current=dpkg_status, run=execute_dpkg):
         if key in seen:
             raise RuntimeError("Ubuntu named triggers did not converge")
         seen.add(key)
+        action = "trigger-" + hashlib.sha256(json.dumps(key).encode()).hexdigest()
+        if directory is not None:
+            admit_actions(directory, [action])
         run(prefix + [name])
+        if directory is not None:
+            record_action(directory, "done", action)
     raise RuntimeError("Ubuntu named triggers exceeded their reviewed action budget")
 
 
@@ -528,10 +630,12 @@ def guard_main():
             if any(plan["hooks"].get(path) != digest for path, digest in approved_hook_inputs(DEBCONF).items()):
                 raise RuntimeError("Ubuntu debconf hook identity changed after review")
             mark_native_started()
+            admit_actions(directory, ["debconf"])
             # Keep the stock hook exit contract and its input order. The
             # archives are now root-private and byte-for-byte verified.
             subprocess.run(["/usr/sbin/dpkg-preconfigure", "--apt"],
                            input="".join(path + "\n" for path in approved.values()), text=True, check=False)
+            record_action(directory, "done", "debconf")
     elif arguments in (["--print-architecture"], ["--print-foreign-architectures"], ["--version"], ["--assert-multi-arch"]):
         os.execv(DPKG, [DPKG] + arguments)
     elif arguments in (["--needrestart"], ["--notify"]):
@@ -539,18 +643,24 @@ def guard_main():
             hook = NEEDRESTART if arguments == ["--needrestart"] else UPDATE_NOTIFIER
             if any(plan["hooks"].get(path) != digest for path, digest in approved_hook_inputs(hook).items()):
                 raise RuntimeError("Ubuntu post-install hook changed after review")
+            admit_actions(directory, arguments)
             subprocess.run(["/bin/sh", "-c", hook], check=True)
+            record_action(directory, "done", arguments[0])
     else:
         with open(archive_record, encoding="utf-8") as stream:
             archives = json.load(stream)
-        checked = qualified_dpkg(plan, arguments, dpkg_status(), archives)
+        actions = []
+        checked = qualified_dpkg(plan, arguments, dpkg_status(), archives, actions)
         if checked:
             mark_native_started()
+            admit_actions(directory, actions)
             if "--triggers-only" in checked:
-                drain_named_triggers(plan, checked)
+                drain_named_triggers(plan, checked, directory=directory)
             else:
                 execute_dpkg(checked)
                 check_state(dpkg_status(), plan, True)
+            for action in actions:
+                record_action(directory, "done", action)
 
 
 if __name__ == "__main__":

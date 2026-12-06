@@ -147,6 +147,25 @@ func TestRustReleaseSignatureTimeAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Reframe the valid packet with one extra byte inside the declared
+	// body. The pinned parser reads ahead across the unused byte.
+	body := packetBytes[1:]
+	switch {
+	case body[0] < 192:
+		body = body[1:]
+	case body[0] < 224:
+		body = body[2:]
+	case body[0] == 255:
+		body = body[5:]
+	default:
+		t.Fatal("unexpected fixture packet header")
+	}
+	padded := []byte{0xc2, 255, 0, 0, byte((len(body) + 1) >> 8), byte(len(body) + 1)}
+	padded = append(padded, body...)
+	padded = append(padded, 0)
+	if err := verifySignaturePacket(keys, strings.NewReader(data), padded, now); err == nil {
+		t.Fatal("unused byte inside an otherwise valid OpenPGP signature packet was accepted")
+	}
 	var extended bytes.Buffer
 	writer, err := armor.Encode(&extended, "PGP SIGNATURE", nil)
 	if err != nil {
@@ -254,7 +273,7 @@ func TestRetiredRustInventorySurvivesUnknownContentsAndPartialCleanup(t *testing
 	}
 	approved := Retirement{Identity: Identity{Device: uint64(st.Dev), Inode: st.Ino}, Children: entries}
 	remove := func(sync func(*os.File) error) error {
-		return removeReviewedTree(t.Context(), parent, "retired", approved, uid, sync)
+		return removeReviewedTree(t.Context(), parent, "retired", approved, uid, sync, func() error { return nil })
 	}
 	assetFile(t, retired, "operator.txt", "unreviewed")
 	if err := remove((*os.File).Sync); err == nil {

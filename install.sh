@@ -3545,7 +3545,11 @@ def run_apt(args):
         old_term = signal.signal(signal.SIGTERM, lambda *_: None)
         old_int = signal.signal(signal.SIGINT, lambda *_: None)
         try:
-            result = subprocess.run(["/usr/bin/apt-get"] + args, check=False)
+            # Share the locked open file description with apt itself. Its
+            # ExecFork path preserves APT::Keep-Fds for launched processes.
+            # The parent still waits and returns the original status.
+            result = subprocess.run(["/usr/bin/apt-get", "-o", "APT::Keep-Fds::=" + str(lock)] + args,
+                                    check=False, pass_fds=(lock,))
             return 128 - result.returncode if result.returncode < 0 else result.returncode
         finally:
             signal.signal(signal.SIGTERM, old_term)

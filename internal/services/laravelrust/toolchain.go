@@ -33,6 +33,14 @@ func DefaultVersion(db *sql.DB) (string, error) {
 	return version, err
 }
 
+func VerifyBootstrap(ctx context.Context, version string) error {
+	selected, err := bootstrapVersion()
+	if err != nil || selected != version {
+		return errors.Join(errors.New("fresh activation recovery requires its previously verified Rust compiler"), err)
+	}
+	return Ready(ctx, version)
+}
+
 func Referenced(db *sql.DB, version string) (bool, error) {
 	bootstrap, err := bootstrapVersion()
 	if err != nil {
@@ -42,10 +50,11 @@ func Referenced(db *sql.DB, version string) (bool, error) {
 		return true, nil
 	}
 	var used bool
-	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM rust_site_compilers p JOIN sites s ON s.id=p.site_id
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM rust_toolchain_default WHERE singleton=1 AND version=?)
+		OR EXISTS(SELECT 1 FROM rust_site_compilers p JOIN sites s ON s.id=p.site_id
 		WHERE p.version=? OR p.previous_version=?)
 		OR EXISTS(SELECT 1 FROM rust_deployment_compilers p JOIN deployments d ON d.id=p.deployment_id
-		WHERE p.version=? AND d.status IN ('running','success'))`, version, version, version).Scan(&used)
+		WHERE p.version=? AND d.status IN ('running','success'))`, version, version, version, version).Scan(&used)
 	if err != nil || used {
 		return used, err
 	}

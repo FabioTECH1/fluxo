@@ -15,6 +15,7 @@ import (
 
 	"fluxo/internal/database"
 	"fluxo/internal/safeinput"
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/processlog"
 	"fluxo/internal/syscmd"
 )
@@ -125,8 +126,8 @@ func NodeServiceDefinition(id int, command, directory string) string {
 	return renderServiceFile(id, 1, 1, "fluxo", directory, "", command, 1, 15, "SIGTERM")
 }
 
-// ObserveRustWorker verifies an exact generated unit before recovery performs
-// any operation on it. A row alone cannot authorize changes to a reused unit.
+// ObserveRustWorker verifies the exact generated single-unit contract for
+// either Rust role before the runtime controls it.
 func ObserveRustWorker(ctx context.Context, id int, command, directory string) (present, active, enabled bool, err error) {
 	name := daemonServiceName(id, 1)
 	installed, err := installedDaemonServiceNames(id)
@@ -134,14 +135,14 @@ func ObserveRustWorker(ctx context.Context, id int, command, directory string) (
 		return false, false, false, err
 	}
 	if len(installed) > 1 || len(installed) == 1 && installed[0] != name {
-		return false, false, false, errors.New("Rust queue worker has unexpected systemd units")
+		return false, false, false, errors.New("Rust service has unexpected systemd units")
 	}
 	path := filepath.Join("/etc/systemd/system", name)
 	info, statErr := os.Lstat(path)
 	if statErr == nil {
 		attrs, ok := info.Sys().(*syscall.Stat_t)
 		if !ok || attrs.Uid != 0 || attrs.Nlink != 1 || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 16<<10 {
-			return false, false, false, errors.New("Rust queue worker unit needs ownership review")
+			return false, false, false, errors.New("Rust service unit needs ownership review")
 		}
 		want := renderServiceFile(id, 1, 1, "fluxo", directory, "", command, 1, 60, "SIGTERM")
 		unit, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -152,13 +153,13 @@ func ObserveRustWorker(ctx context.Context, id int, command, directory string) (
 		raw, readErr := io.ReadAll(io.LimitReader(unit, (16<<10)+1))
 		closeErr := unit.Close()
 		if inspectErr != nil || !os.SameFile(info, observed) || errors.Join(readErr, closeErr) != nil || string(raw) != want {
-			return false, false, false, errors.New("Rust queue worker unit no longer matches its saved configuration")
+			return false, false, false, errors.New("Rust service unit no longer matches its saved configuration")
 		}
 		present = true
 	} else if !os.IsNotExist(statErr) {
 		return false, false, false, statErr
 	}
-	out, err := syscmd.Run(ctx, 5*time.Second, "/usr/bin/systemctl", "show", name, "--property=LoadState,FragmentPath,DropInPaths,ActiveState,UnitFileState")
+	out, err := syscmd.Run(ctx, 5*time.Second, "/usr/bin/systemctl", "show", name, "--property=LoadState,FragmentPath,DropInPaths,ActiveState,UnitFileState,NeedDaemonReload")
 	if err != nil {
 		return false, false, false, err
 	}
@@ -172,8 +173,8 @@ func ObserveRustWorker(ctx context.Context, id int, command, directory string) (
 	if state["LoadState"] == "not-found" && state["FragmentPath"] == "" && state["DropInPaths"] == "" && state["ActiveState"] == "inactive" {
 		return present, false, false, nil
 	}
-	if !present || state["LoadState"] != "loaded" || state["FragmentPath"] != path || state["DropInPaths"] != "" {
-		return false, false, false, errors.New("Rust queue worker has a different active unit registration")
+	if !present || state["LoadState"] != "loaded" || state["FragmentPath"] != path || state["DropInPaths"] != "" || state["NeedDaemonReload"] != "no" {
+		return false, false, false, errors.New("Rust service has a different active unit registration")
 	}
 	return present, state["ActiveState"] == "active", state["UnitFileState"] == "enabled", nil
 }
@@ -317,6 +318,11 @@ func ReconcileServiceFiles(ctx context.Context) (int, error) {
 	reconciled := 0
 	var reconcileErrors []string
 	for _, item := range records {
+		// Rust's exact role reconciliation owns both unit identities. Group
+		// expansion must not adopt a reserved ID or remove unexpected units.
+		if laravelrust.IsRole(item.managedKind) {
+			continue
+		}
 		installed, err := installedDaemonServiceNames(item.id)
 		if err != nil {
 			reconcileErrors = append(reconcileErrors, fmt.Sprintf("daemon %d: inspect service files: %v", item.id, err))

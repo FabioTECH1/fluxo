@@ -173,7 +173,7 @@ directory = "vendor"
 	if err := BuildPlan(bytes.NewReader(metadata), &plan, "1.100.1"); err != nil || plan.String() != "web\nweb\n0.2.0\nweb\n" {
 		t.Fatalf("selected wrong nonvirtual workspace member: %q, %v", plan.String(), err)
 	}
-	tree := run("tree", "--locked", "--offline", "--quiet", "--target", target, "--package", "web", "--edges", "normal", "--depth", "1", "--prefix", "none", "--format", "{p}|{f}")
+	tree := run("tree", "--locked", "--offline", "--quiet", "--target", target, "--package", "web", "--edges", "normal", "--depth", "1", "--prefix", "depth", "--format", "{p}|{f}")
 	// Cargo's directory-source replacement annotates display paths. The
 	// production parser requires the exact crates.io identity from metadata.
 	lines := strings.ReplaceAll(string(tree), " ("+filepath.Join(root, "vendor/laravel-rust")+")", "")
@@ -290,6 +290,38 @@ default = []
 	}
 	if current, err := os.ReadFile(filepath.Join(root, "Cargo.lock")); err != nil || !bytes.Equal(current, lockfile) {
 		t.Fatal("selection changed the repository lockfile")
+	}
+	// Only web is selected. Non-default other activates web's optional
+	// framework in whole-workspace metadata, but not in web's actual build.
+	assetFile(t, root, "Cargo.toml", strings.Replace(header+"1.99"+dependencies, `default-members = ["web", "other"]`, `default-members = ["web"]`, 1))
+	assetFile(t, root, "web/Cargo.toml", `[package]
+name = "web"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+backend = { package = "laravel-rust", version = "0.2", optional = true }
+[features]
+framework = ["dep:backend"]
+`)
+	assetFile(t, root, "other/Cargo.toml", `[package]
+name = "other"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+web = { path = "../web", features = ["framework"] }
+`)
+	assetFile(t, root, "web/src/lib.rs", "")
+	generate()
+	if _, err := inspect(); err == nil || !strings.Contains(err.Error(), "no default Cargo application") {
+		t.Fatalf("workspace-union framework activation passed selected-package review: %v", err)
+	}
+	web, err := os.ReadFile(filepath.Join(root, "web/Cargo.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assetFile(t, root, "web/Cargo.toml", string(web)+"default = ['framework']\n")
+	if _, err := inspect(); err != nil {
+		t.Fatalf("web's native active framework refused: %v", err)
 	}
 }
 

@@ -41,6 +41,8 @@ func createGuardedApplication(ctx context.Context, id, siteID int, dir, expressi
 		if err := confirm(); err != nil {
 			return err
 		}
+	} else if err := GuardGenericMutation(ctx, id); err != nil {
+		return err
 	}
 	c, ok := maintenancetask.QualifyApplication(id, siteID, dir, expression, command, "fluxo")
 	if !ok {

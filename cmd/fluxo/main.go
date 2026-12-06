@@ -82,7 +82,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Rust build inspection must run without root privileges")
 			os.Exit(1)
 		}
-		if err := laravelrust.BuildPlan(os.Stdin, os.Stdout, os.Args[2], os.Args[3]); err != nil {
+		if err := laravelrust.ManagedBuildPlan(os.Args[3], os.Args[2], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

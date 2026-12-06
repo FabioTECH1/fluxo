@@ -46,6 +46,9 @@ function track(next: RustOperation, generation: number, toast?: number) {
     tracked = { id: next.id, toast: toast ?? showToast({ type: 'loading', title: progressTitle(next), action: destination }) };
   }
   if (next.status === 'running' && tracked?.id === next.id && toast !== undefined && toast !== tracked.toast) removeToast(toast);
+  if (next.status === 'running' && tracked?.id === next.id) {
+    updateToast(tracked.toast, { description: next.message || null });
+  }
   if (next.status !== 'running') {
     if (next.status === 'completed' && next.action === 'select' && next.site_id) {
       apiClient.rememberRustCompiler(next.site_id, next.version);
@@ -104,8 +107,7 @@ async function poll() {
     const next: RustOperation = await apiClient.get(rustUpdatesEndpoint + '/operations/' + encodeURIComponent(id), { useCache: false });
     if (generation !== session || tracked?.id !== id) return;
     track(next, generation);
-    if (next.status === 'running') updateToast(toast, { description: null });
-    else await refresh(true);
+    if (next.status !== 'running') await refresh(true);
   } catch (cause) {
     if (generation !== session || tracked?.id !== id) return;
     if (cause instanceof APIError && (cause.status === 404 || cause.status === 403)) {

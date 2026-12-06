@@ -38,6 +38,7 @@ type linkerPlan struct {
 	Protected map[string][]string `json:"protected"`
 	Sources   map[string]string   `json:"sources"`
 	Hooks     map[string]string   `json:"hooks"`
+	Starting  map[string][]string `json:"starting"`
 }
 
 func (p linkerPlan) display() []string {

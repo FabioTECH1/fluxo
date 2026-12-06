@@ -161,6 +161,18 @@ func TestRustRollbackDoesNotFallBackToBranchOnMissingBindingOrReadFailure(t *tes
 	if target, err := rustDeploymentTarget(db, 1, 3); target.commit != "" || target.compiler != "1.101.0" || err != nil {
 		t.Fatalf("ordinary deploy = %+v, %v", target, err)
 	}
+	if _, err := db.Exec("INSERT INTO deployments(id,site_id,trigger_source,status) VALUES(4,1,'unexpected','pending')"); err != nil {
+		t.Fatal(err)
+	}
+	processDeploymentWithRunner(4, 1, func(context.Context, int, int64, string, string, string, map[string]string, LogBroadcaster) (string, error) {
+		t.Fatal("an unknown trigger started checkout")
+		return "", nil
+	})
+	var invalidReason string
+	if err := db.QueryRow("SELECT failure_reason FROM deployments WHERE id=4 AND status='failed'").Scan(&invalidReason); err != nil ||
+		!strings.Contains(invalidReason, "unknown Laravel Rust deployment trigger") {
+		t.Fatalf("unknown trigger was not refused before checkout: %q %v", invalidReason, err)
+	}
 	if _, err := db.Exec("DROP TABLE rust_rollback_targets"); err != nil {
 		t.Fatal(err)
 	}

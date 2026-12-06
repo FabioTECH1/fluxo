@@ -1,5 +1,5 @@
 <template>
-  <LaravelFeaturesCard v-if="controls.length" :features="controls" @toggle="toggle" />
+  <LaravelFeaturesCard v-if="controls.length" :title="rust ? 'Laravel (Rust) Features' : 'Laravel (Go) Features'" :features="controls" @toggle="toggle" />
 </template>
 
 <script setup lang="ts">

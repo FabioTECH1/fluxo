@@ -33,6 +33,17 @@ func (r *physicalTarStream) Read(p []byte) (int, error) {
 		return n, nil
 	}
 	if r.remaining > 0 {
+		if r.longName {
+			name := make([]byte, r.remaining)
+			if _, err := io.ReadFull(r.source, name); err != nil {
+				return 0, err
+			}
+			if len(name) < 2 || bytes.IndexByte(name, 0) != len(name)-1 {
+				return 0, errors.New("Rust archive GNU name is not exactly NUL terminated")
+			}
+			r.buffer, r.remaining = name, 0
+			return r.Read(p)
+		}
 		n, err := io.ReadFull(r.source, p[:min(int64(len(p)), r.remaining)])
 		r.remaining -= int64(n)
 		return n, err

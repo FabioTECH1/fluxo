@@ -182,9 +182,17 @@ func (s *Server) handleDeleteDaemon() http.HandlerFunc {
 		daemonID, _ := strconv.Atoi(r.PathValue("daemon_id"))
 
 		var name, managedKind, command string
-		if err := database.DB.QueryRow("SELECT COALESCE(name,''), COALESCE(managed_kind, ''), command FROM daemons WHERE id = ?", daemonID).Scan(&name, &managedKind, &command); err != nil {
+		var siteID int
+		if err := database.DB.QueryRow("SELECT COALESCE(name,''), COALESCE(managed_kind, ''), command,COALESCE(site_id,0) FROM daemons WHERE id = ?", daemonID).Scan(&name, &managedKind, &command, &siteID); err != nil {
 			http.Error(w, "Daemon not found", http.StatusNotFound)
 			return
+		}
+		if raw := r.PathValue("id"); raw != "" {
+			want, err := strconv.Atoi(raw)
+			if err != nil || want <= 0 || want != siteID {
+				http.Error(w, "Daemon not found", http.StatusNotFound)
+				return
+			}
 		}
 		if managedKind != "" {
 			http.Error(w, "Managed processes must be disabled from their feature control", http.StatusConflict)
@@ -359,7 +367,7 @@ func (s *Server) admitDaemonControl(w http.ResponseWriter, r *http.Request, id i
 			return nil, false
 		}
 	}
-	if kind != laravelrust.QueueKind {
+	if !laravelrust.IsRole(kind) {
 		return func() {}, true
 	}
 	releaseSite := func() {}
@@ -377,7 +385,7 @@ func (s *Server) admitDaemonControl(w http.ResponseWriter, r *http.Request, id i
 		writeGitHubSiteLockError(w, err)
 		return nil, false
 	}
-	if err := laravelgoruntime.CheckRustWorkerUnit(r.Context(), siteID, id, status); err != nil {
+	if err := laravelgoruntime.CheckRustRoleUnit(r.Context(), siteID, id, kind, status); err != nil {
 		unlock()
 		releaseSite()
 		http.Error(w, err.Error(), http.StatusConflict)

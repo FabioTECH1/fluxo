@@ -233,6 +233,7 @@ func syncSiteCrons(siteID int) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	var generic []cronRecord
 	for _, record := range records {
 		if err := cron.GuardGenericMutation(context.Background(), record.id); errors.Is(err, cron.ErrRustSchedulerOwned) {
 			intent, err := loadRustScheduler(context.Background(), database.DB, siteID, workingDirectory)
@@ -245,6 +246,9 @@ func syncSiteCrons(siteID int) error {
 		} else if err != nil {
 			return err
 		}
+		generic = append(generic, record)
+	}
+	for _, record := range generic {
 		if err := cron.Create(record.id, workingDirectory, record.expression, record.command, record.user, siteID); err != nil {
 			return fmt.Errorf("recreate cron %d: %w", record.id, err)
 		}

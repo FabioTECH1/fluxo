@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 	"golang.org/x/mod/semver"
@@ -24,6 +25,8 @@ import (
 var exactVersion = regexp.MustCompile(`^1\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$`)
 var minimumVersion = regexp.MustCompile(`^1\.(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4}))?$`)
 var targetName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$`)
+
+const BuildTimeout = 50 * time.Minute
 
 func ValidVersion(v string) bool { return exactVersion.MatchString(v) }
 
@@ -132,6 +135,10 @@ func BuildPlan(input io.Reader, output io.Writer, version string, checkout ...st
 	if err != nil {
 		return err
 	}
+	return writeBuildPlan(m, output, version, nil, checkout...)
+}
+
+func writeBuildPlan(m cargoMetadata, output io.Writer, version string, active func(string, string) (bool, error), checkout ...string) error {
 	nodes := make(map[string]cargoNode, len(m.Resolve.Nodes))
 	for _, node := range m.Resolve.Nodes {
 		nodes[node.ID] = node
@@ -140,6 +147,7 @@ func BuildPlan(input io.Reader, output io.Writer, version string, checkout ...st
 	for _, p := range m.Packages {
 		packages[p.ID] = p
 	}
+	var graphErr error
 	candidate, bin, framework, err := selectCargoApplication(m, version, func(p cargoPackage) string {
 		for _, edge := range nodes[p.ID].Deps {
 			dependency := packages[edge.Pkg]
@@ -148,12 +156,34 @@ func BuildPlan(input io.Reader, output io.Writer, version string, checkout ...st
 			}
 			for _, kind := range edge.Kinds {
 				if kind.Kind == "" || kind.Kind == "normal" {
-					return dependency.Version
+					if active == nil {
+						return dependency.Version
+					}
+					// Cargo's display name loses source identity. A second
+					// dependency with the same name/version cannot attest it.
+					for _, other := range nodes[p.ID].Deps {
+						item := packages[other.Pkg]
+						if item.ID != dependency.ID && item.Name == dependency.Name && item.Version == dependency.Version {
+							graphErr = errors.New("ambiguous Cargo framework package identity")
+							return ""
+						}
+					}
+					present, err := active(p.Name, dependency.Version)
+					if err != nil {
+						graphErr = err
+						return ""
+					}
+					if present {
+						return dependency.Version
+					}
 				}
 			}
 		}
 		return ""
 	})
+	if graphErr != nil {
+		return graphErr
+	}
 	if err != nil {
 		return err
 	}
@@ -268,26 +298,80 @@ func OfflineSelection(path, version string) (string, error) {
 }
 
 func inspectOfflineSelection(path, version, target, cargo, rustc string) (string, error) {
-	cmd := exec.Command(cargo, "metadata", "--offline", "--locked", "--format-version", "1", "--filter-platform", target)
-	cmd.Dir = path
-	cmd.Env = []string{"HOME=/home/fluxo", "PATH=" + filepath.Dir(cargo) + ":/usr/bin:/bin", "RUSTC=" + rustc,
+	env := []string{"HOME=/home/fluxo", "PATH=" + filepath.Dir(cargo) + ":/usr/bin:/bin", "RUSTC=" + rustc,
 		"CARGO_HOME=" + filepath.Join(path, ReleaseDirectory, "cargo"),
 		"RUSTC_WRAPPER=", "RUSTC_WORKSPACE_WRAPPER=", "CARGO_NET_OFFLINE=true"}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", err
-	}
-	if err := cmd.Start(); err != nil {
-		return "", err
-	}
 	var plan strings.Builder
-	parseErr := BuildPlan(out, &plan, version, path)
-	out.Close()
-	if err := errors.Join(parseErr, cmd.Wait()); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := resolvedBuildPlan(ctx, path, version, target, cargo, env, true, &plan); err != nil {
 		return "", fmt.Errorf("could not resolve the selected Cargo workspace from its locked offline cache: %w", err)
 	}
 	lines := strings.Split(strings.TrimSuffix(plan.String(), "\n"), "\n")
 	return lines[4], nil
+}
+
+// ManagedBuildPlan uses the same selected native Cargo graph as offline
+// compiler review. Its caller is the unprivileged deployment helper.
+func ManagedBuildPlan(path, version string, output io.Writer) error {
+	if os.Geteuid() == 0 || !ValidVersion(version) {
+		return errors.New("invalid Rust workspace inspection")
+	}
+	target, _, err := HostTarget()
+	if err != nil {
+		return err
+	}
+	bin := CompilerBin(version)
+	env := append(os.Environ(), "RUSTC="+filepath.Join(bin, "rustc"), "RUSTC_WRAPPER=", "RUSTC_WORKSPACE_WRAPPER=")
+	// The protected deployment scope already owns the build deadline and
+	// process tree. This local bound also applies to direct helper calls.
+	ctx, cancel := context.WithTimeout(context.Background(), BuildTimeout)
+	defer cancel()
+	return resolvedBuildPlan(ctx, path, version, target, filepath.Join(bin, "cargo"), env, false, output)
+}
+
+func resolvedBuildPlan(ctx context.Context, path, version, target, cargo string, env []string, offline bool, output io.Writer) error {
+	run := func(read func(io.Reader) error, args ...string) error {
+		args = append(args, "--locked", "--quiet")
+		if offline {
+			args = append(args, "--offline")
+		}
+		cmd := exec.CommandContext(ctx, cargo, args...)
+		cmd.Dir, cmd.Env, cmd.WaitDelay = path, env, time.Second
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		stop := context.AfterFunc(ctx, func() { out.Close() })
+		defer stop()
+		parseErr := read(out)
+		out.Close()
+		return errors.Join(parseErr, cmd.Wait())
+	}
+	var m cargoMetadata
+	if err := run(func(input io.Reader) error {
+		var err error
+		m, err = readCargoMetadata(input)
+		return err
+	}, "metadata", "--format-version", "1", "--filter-platform", target); err != nil {
+		return err
+	}
+	return writeBuildPlan(m, output, version, func(name, framework string) (bool, error) {
+		if !targetName.MatchString(name) {
+			return false, errors.New("unsupported Cargo application package name")
+		}
+		var found bool
+		err := run(func(input io.Reader) error {
+			var err error
+			found, err = selectedFramework(input, framework, "")
+			return err
+		}, "tree", "--target", target, "--package", name, "--edges", "normal", "--depth", "1", "--prefix", "depth", "--format", "{p}|{f}")
+		return found, err
+	}, path)
 }
 
 func workspaceDigest(path string, m cargoMetadata, member cargoPackage, bin string) (string, error) {
@@ -437,24 +521,45 @@ func ArtifactDigest(ctx context.Context, path string) (string, error) {
 }
 
 func ValidateSelectedFeatures(input io.Reader, framework, driver string) error {
-	scanner := bufio.NewScanner(io.LimitReader(input, 1<<20))
-	for scanner.Scan() {
-		name, features, found := strings.Cut(scanner.Text(), "|")
-		if !found || name != "laravel-rust v"+framework {
-			continue
-		}
-		if driver == "" {
-			return nil
-		}
-		for _, feature := range strings.Split(features, ",") {
-			if feature == "database-"+driver {
-				return nil
-			}
-		}
-		return fmt.Errorf("the selected Rust application needs Cargo feature database-%s for its DATABASE_URL", driver)
-	}
-	if err := scanner.Err(); err != nil {
+	found, err := selectedFramework(input, framework, driver)
+	if err != nil {
 		return err
 	}
-	return errors.New("the selected application has no native Laravel Rust runtime dependency")
+	if !found {
+		return errors.New("the selected application has no native Laravel Rust runtime dependency")
+	}
+	return nil
+}
+
+func selectedFramework(input io.Reader, framework, driver string) (bool, error) {
+	const limit = 1 << 20
+	bounded := &io.LimitedReader{R: input, N: limit + 1}
+	scanner := bufio.NewScanner(bounded)
+	var found, driverFound bool
+	for scanner.Scan() {
+		name, features, ok := strings.Cut(scanner.Text(), "|")
+		if !ok || !strings.HasPrefix(name, "1") {
+			continue
+		}
+		display, _, _ := strings.Cut(name[1:], " (")
+		if display != "laravel-rust v"+framework {
+			continue
+		}
+		found = true
+		for _, feature := range strings.Split(features, ",") {
+			if feature == "database-"+driver {
+				driverFound = true
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return false, err
+	}
+	if bounded.N == 0 {
+		return false, errors.New("Cargo dependency tree exceeded its read limit")
+	}
+	if found && driver != "" && !driverFound {
+		return false, fmt.Errorf("the selected Rust application needs Cargo feature database-%s for its DATABASE_URL", driver)
+	}
+	return found, nil
 }

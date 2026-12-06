@@ -41,14 +41,17 @@ var findRole = lookupRole
 func deleteNewRustRole(id, siteID int, kind string, original error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if kind == laravelrust.QueueKind {
-		var command, path, status string
-		err := database.DB.QueryRowContext(ctx, "SELECT command,directory,status FROM daemons WHERE id=? AND site_id=? AND managed_kind=?", id, siteID, kind).
-			Scan(&command, &path, &status)
+	if laravelrust.IsRole(kind) {
+		var status string
+		err := database.DB.QueryRowContext(ctx, "SELECT status FROM daemons WHERE id=? AND site_id=? AND managed_kind=?", id, siteID, kind).Scan(&status)
 		if err != nil || status != "rust_setup_pending" && status != "rust_setup_failed" {
+			return errors.Join(original, errors.New("Rust service cleanup requires an owned pending setup"), err)
+		}
+		config, err := Load(siteID)
+		if err != nil {
 			return errors.Join(original, err)
 		}
-		if _, _, _, err := observeRustWorker(ctx, id, command, path); err != nil {
+		if _, _, _, err := checkRustRole(ctx, siteID, config, id, kind, status, true); err != nil {
 			return errors.Join(original, err)
 		}
 	}
@@ -56,7 +59,7 @@ func deleteNewRustRole(id, siteID int, kind string, original error) error {
 		_, persistErr := database.DB.Exec("UPDATE daemons SET status='rust_setup_failed' WHERE id=? AND site_id=? AND managed_kind=?", id, siteID, kind)
 		return errors.Join(original, cleanup, persistErr)
 	}
-	result, err := database.DB.Exec("DELETE FROM daemons WHERE id=? AND site_id=? AND managed_kind=? AND (managed_kind!='laravel_rust_queue' OR status IN ('rust_setup_pending','rust_setup_failed'))", id, siteID, kind)
+	result, err := database.DB.Exec("DELETE FROM daemons WHERE id=? AND site_id=? AND managed_kind=? AND status IN ('rust_setup_pending','rust_setup_failed')", id, siteID, kind)
 	if err != nil {
 		return errors.Join(original, err)
 	}
@@ -125,7 +128,7 @@ func (s Site) ArtifactPath() string {
 
 func roleIDs(siteID int, config Site) ([]int, error) {
 	app, worker := config.Kinds()
-	rows, err := database.DB.Query("SELECT id FROM daemons WHERE site_id=? AND managed_kind IN (?,?) AND (managed_kind!='laravel_rust_queue' OR status NOT IN ('rust_setup_reserved','rust_setup_pending','rust_setup_failed')) ORDER BY CASE managed_kind WHEN ? THEN 0 ELSE 1 END", siteID, app, worker, app)
+	rows, err := database.DB.Query("SELECT id FROM daemons WHERE site_id=? AND managed_kind IN (?,?) AND (managed_kind NOT IN ('laravel_rust_app','laravel_rust_queue') OR status NOT IN ('rust_setup_reserved','rust_setup_pending','rust_setup_failed')) ORDER BY CASE managed_kind WHEN ? THEN 0 ELSE 1 END", siteID, app, worker, app)
 	if err != nil {
 		return nil, err
 	}
@@ -153,33 +156,103 @@ func WorkerSetupState(siteID int) string {
 	return ""
 }
 
-// CheckRustWorkerUnit protects generic service controls from adopting a
-// reserved or replaced systemd unit. Feature recovery owns transitional rows.
-var ErrRustWorkerUnitAbsent = errors.New("the owned Rust queue worker unit is missing")
+var ErrRustWorkerUnitAbsent = errors.New("the owned Rust service unit is missing")
 
-func CheckRustWorkerUnit(ctx context.Context, siteID, unitID int, status string) error {
-	if status == "rust_setup_reserved" || status == "rust_setup_pending" || status == "rust_setup_failed" {
-		return errors.New("Rust queue worker setup needs recovery from the feature control")
-	}
+// CheckRustRoleUnit protects generic controls from adopting a reserved or
+// replaced unit. Feature recovery owns transitional rows.
+func CheckRustRoleUnit(ctx context.Context, siteID, unitID int, kind, status string) error {
 	config, err := Load(siteID)
 	if err != nil {
 		return err
 	}
-	if config.AppType != laravelrust.AppType {
-		return errors.New("Rust queue worker has the wrong site owner")
+	if config.AppType != laravelrust.AppType || !laravelrust.IsRole(kind) {
+		return errors.New("Rust service has the wrong site owner")
 	}
-	var command, directory, user string
-	if err := database.DB.QueryRowContext(ctx, "SELECT command,directory,user FROM daemons WHERE id=? AND site_id=? AND managed_kind=? AND status=?", unitID, siteID, laravelrust.QueueKind, status).Scan(&command, &directory, &user); err != nil {
-		return err
-	}
-	if command != laravelrust.Command(config.Path, config.Port, true) || directory != config.ArtifactPath() || user != "fluxo" {
-		return errors.New("Rust queue worker no longer matches its owned configuration")
-	}
-	present, _, _, err := observeRustWorker(ctx, unitID, command, directory)
+	present, _, _, err := checkRustRole(ctx, siteID, config, unitID, kind, status, false)
 	if err == nil && !present {
 		return ErrRustWorkerUnitAbsent
 	}
 	return err
+}
+
+func rustRolePending(status string) bool {
+	return status == "rust_setup_reserved" || status == "rust_setup_pending" || status == "rust_setup_failed"
+}
+
+func checkRustRole(ctx context.Context, siteID int, config Site, id int, kind, status string, recovery bool) (bool, bool, bool, error) {
+	if rustRolePending(status) && !recovery {
+		return false, false, false, errors.New("Rust service setup needs recovery from the feature control")
+	}
+	var command, directory, user, signal string
+	var instances, start, stop, restart, count int
+	if err := database.DB.QueryRowContext(ctx, `SELECT command,directory,user,instances,start_seconds,stop_seconds,stop_signal,restart_on_deploy,
+		(SELECT count(*) FROM daemons WHERE site_id=? AND managed_kind=?)
+		FROM daemons WHERE id=? AND site_id=? AND managed_kind=? AND status=?`,
+		siteID, kind, id, siteID, kind, status).Scan(&command, &directory, &user, &instances, &start, &stop, &signal, &restart, &count); err != nil {
+		return false, false, false, err
+	}
+	if count != 1 || command != laravelrust.Command(config.Path, config.Port, kind == laravelrust.QueueKind) ||
+		directory != config.ArtifactPath() || user != "fluxo" || instances != 1 || start != 1 || stop != 60 || signal != "SIGTERM" || restart != 1 {
+		return false, false, false, errors.New("Rust service no longer matches its owned configuration")
+	}
+	return observeRustWorker(ctx, id, command, directory)
+}
+
+type rustRole struct {
+	id                       int
+	kind, status             string
+	present, active, enabled bool
+}
+
+func checkedRustRoles(ctx context.Context, siteID int, config Site) ([]rustRole, error) {
+	rows, err := database.DB.QueryContext(ctx, "SELECT id,managed_kind,status FROM daemons WHERE site_id=? AND managed_kind IN (?,?) ORDER BY managed_kind", siteID, laravelrust.AppKind, laravelrust.QueueKind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var roles []rustRole
+	for rows.Next() {
+		var role rustRole
+		if err := rows.Scan(&role.id, &role.kind, &role.status); err != nil {
+			return nil, err
+		}
+		roles = append(roles, role)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for i := range roles {
+		role := &roles[i]
+		role.present, role.active, role.enabled, err = checkRustRole(ctx, siteID, config, role.id, role.kind, role.status, true)
+		if err != nil {
+			return nil, err
+		}
+		if role.status == "rust_setup_reserved" && (role.present || role.active || role.enabled) {
+			return nil, errors.New("Rust service reservation conflicts with an existing unit")
+		}
+	}
+	return roles, nil
+}
+
+func groupRoleIDs(ctx context.Context, siteID int, config Site) ([]int, error) {
+	if config.AppType != laravelrust.AppType {
+		return roleIDs(siteID, config)
+	}
+	roles, err := checkedRustRoles(ctx, siteID, config)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int
+	for _, role := range roles {
+		if !role.present || rustRolePending(role.status) {
+			return nil, errors.New("Rust service group needs ownership recovery before it can be controlled")
+		}
+		ids = append(ids, role.id)
+	}
+	return ids, nil
 }
 
 func ReconcileRustWorker(ctx context.Context, siteID int) error {
@@ -196,41 +269,42 @@ func reconcileRustWorker(ctx context.Context, siteID int, config Site) error {
 	if config.AppType != laravelrust.AppType {
 		return nil
 	}
-	var id, count int
-	var status, command, dir, user, signal string
-	var instances, start, stop int
-	err := database.DB.QueryRowContext(ctx, `SELECT id,status,command,directory,user,instances,start_seconds,stop_seconds,stop_signal,
-		(SELECT count(*) FROM daemons WHERE site_id=? AND managed_kind=?)
-		FROM daemons WHERE site_id=? AND managed_kind=? AND status IN ('rust_setup_reserved','rust_setup_pending','rust_setup_failed')`,
-		siteID, laravelrust.QueueKind, siteID, laravelrust.QueueKind).Scan(&id, &status, &command, &dir, &user, &instances, &start, &stop, &signal, &count)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
+	roles, err := checkedRustRoles(ctx, siteID, config)
 	if err != nil {
 		return err
 	}
-	if count != 1 || command != laravelrust.Command(config.Path, config.Port, true) || dir != config.ArtifactPath() ||
-		user != "fluxo" || instances != 1 || start != 1 || stop != 60 || signal != "SIGTERM" {
-		return errors.New("Rust queue worker recovery requires its exact saved configuration")
+	for _, role := range roles {
+		switch {
+		case role.status == "rust_setup_reserved":
+			result, err := database.DB.ExecContext(ctx, "DELETE FROM daemons WHERE id=? AND site_id=? AND managed_kind=? AND status='rust_setup_reserved'", role.id, siteID, role.kind)
+			if err := oneRustRole(result, err); err != nil {
+				return err
+			}
+		case role.kind == laravelrust.QueueKind && role.status == "rust_setup_pending" && role.active && role.enabled:
+			if err := waitRoleHealthy(ctx, role.id); err != nil {
+				return err
+			}
+			if err := promoteRustWorker(ctx, role.id, siteID); err != nil {
+				return err
+			}
+		case rustRolePending(role.status):
+			if err := deleteNewRustRole(role.id, siteID, role.kind, nil); err != nil {
+				return err
+			}
+		}
 	}
-	present, active, enabled, err := observeRustWorker(ctx, id, command, dir)
+	return nil
+}
+
+func oneRustRole(result sql.Result, err error) error {
 	if err != nil {
 		return err
 	}
-	if status == "rust_setup_reserved" {
-		if present || active || enabled {
-			return errors.New("Rust queue worker reservation conflicts with an existing unit")
-		}
-		_, err := database.DB.ExecContext(ctx, "DELETE FROM daemons WHERE id=? AND site_id=? AND managed_kind=? AND status='rust_setup_reserved'", id, siteID, laravelrust.QueueKind)
-		return err
+	count, err := result.RowsAffected()
+	if err != nil || count != 1 {
+		return errors.Join(errors.New("Rust service ownership changed"), err)
 	}
-	if status == "rust_setup_pending" && active && enabled {
-		if err := waitRoleHealthy(ctx, id); err != nil {
-			return err
-		}
-		return promoteRustWorker(ctx, id, siteID)
-	}
-	return deleteNewRustRole(id, siteID, laravelrust.QueueKind, nil)
+	return nil
 }
 
 func promoteRustWorker(ctx context.Context, id, siteID int) error {
@@ -268,7 +342,7 @@ func ensureRole(ctx context.Context, siteID int, config Site, worker bool) (int,
 	created := false
 	if count == 0 {
 		status := "stopped"
-		if kind == laravelrust.QueueKind {
+		if laravelrust.IsRole(kind) {
 			status = "rust_setup_reserved"
 		}
 		result, err := database.DB.Exec(`INSERT INTO daemons(site_id,name,managed_kind,command,directory,user,instances,status,start_seconds,stop_seconds,stop_signal,restart_on_deploy)
@@ -288,22 +362,25 @@ VALUES(?,?,?,?,?,'fluxo',1,?,1,60,'SIGTERM',1)`, siteID, name, kind, command, di
 		}
 		return 0, false, err
 	}
-	if kind == laravelrust.QueueKind {
-		present, _, _, err := observeRustWorker(ctx, id, command, directory)
+	if laravelrust.IsRole(kind) {
+		var status string
+		if err := database.DB.QueryRowContext(ctx, "SELECT status FROM daemons WHERE id=?", id).Scan(&status); err != nil {
+			return 0, false, err
+		}
+		present, active, enabled, err := checkRustRole(ctx, siteID, config, id, kind, status, created)
 		if err != nil {
 			return 0, false, err
 		}
 		if created {
-			if present {
-				return 0, false, errors.New("Rust queue worker reservation conflicts with an existing unit")
+			if present || active || enabled {
+				return 0, false, errors.New("Rust service reservation conflicts with an existing unit")
 			}
 			result, err := database.DB.ExecContext(ctx, "UPDATE daemons SET status='rust_setup_pending' WHERE id=? AND site_id=? AND managed_kind=? AND status='rust_setup_reserved'", id, siteID, kind)
-			if err != nil {
+			if err := oneRustRole(result, err); err != nil {
 				return 0, false, err
 			}
-			if affected, err := result.RowsAffected(); err != nil || affected != 1 {
-				return 0, false, errors.New("Rust queue worker reservation changed")
-			}
+		} else if present {
+			return id, false, nil
 		}
 	}
 	if _, err := database.DB.Exec(`UPDATE daemons SET command=?,directory=?,user='fluxo',instances=1,
@@ -319,6 +396,12 @@ start_seconds=1,stop_seconds=60,stop_signal='SIGTERM',restart_on_deploy=1 WHERE 
 	if err := reloadRoleUnits(ctx); err != nil {
 		return fail(err)
 	}
+	if created && kind == laravelrust.AppKind {
+		result, err := database.DB.ExecContext(ctx, "UPDATE daemons SET status='stopped' WHERE id=? AND site_id=? AND managed_kind=? AND status='rust_setup_pending'", id, siteID, kind)
+		if err := oneRustRole(result, err); err != nil {
+			return fail(err)
+		}
+	}
 
 	return id, created, nil
 }
@@ -329,7 +412,9 @@ func StartRoles(ctx context.Context, siteID int) error {
 		return err
 	}
 	if config.AppType == laravelrust.AppType {
-		if err := ReconcileRustWorker(ctx, siteID); err != nil {
+		runtimeMu.Lock()
+		defer runtimeMu.Unlock()
+		if err := reconcileRustWorker(ctx, siteID, config); err != nil {
 			return err
 		}
 	}
@@ -338,7 +423,7 @@ func StartRoles(ctx context.Context, siteID int) error {
 	if err := database.DB.QueryRow("SELECT id FROM daemons WHERE site_id=? AND managed_kind=?", siteID, app).Scan(&appID); err != nil {
 		return err
 	}
-	ids, err := roleIDs(siteID, config)
+	ids, err := groupRoleIDs(ctx, siteID, config)
 	if err != nil {
 		return err
 	}
@@ -367,11 +452,13 @@ func StopRoles(ctx context.Context, siteID int) error {
 		return err
 	}
 	if config.AppType == laravelrust.AppType {
-		if err := ReconcileRustWorker(ctx, siteID); err != nil {
+		runtimeMu.Lock()
+		defer runtimeMu.Unlock()
+		if err := reconcileRustWorker(ctx, siteID, config); err != nil {
 			return err
 		}
 	}
-	ids, err := roleIDs(siteID, config)
+	ids, err := groupRoleIDs(ctx, siteID, config)
 	if err != nil {
 		return err
 	}
@@ -393,11 +480,13 @@ func DisableRoles(ctx context.Context, siteID int) error {
 		return err
 	}
 	if config.AppType == laravelrust.AppType {
-		if err := ReconcileRustWorker(ctx, siteID); err != nil {
+		runtimeMu.Lock()
+		defer runtimeMu.Unlock()
+		if err := reconcileRustWorker(ctx, siteID, config); err != nil {
 			return err
 		}
 	}
-	ids, err := roleIDs(siteID, config)
+	ids, err := groupRoleIDs(ctx, siteID, config)
 	if err != nil {
 		return err
 	}

@@ -346,7 +346,7 @@ func verifySSRBundle(root *os.File, path string) error {
 }
 
 func SSREnabled(value string) (bool, error) {
-	switch strings.ToLower(strings.TrimSpace(value)) {
+	switch strings.ToLower(value) {
 	case "true", "1", "yes", "on", "(true)":
 		return true, nil
 	case "", "false", "0", "no", "off", "(false)", "null", "(null)", "empty", "(empty)":

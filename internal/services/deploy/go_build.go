@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/packages"
 )
 
@@ -53,7 +54,7 @@ func newGoBuildBudget(available int64) (goBuildBudget, error) {
 	return goBuildBudget{maxBytes: maxBytes}, nil
 }
 
-const rustBuildDeadline = 50 * time.Minute
+const rustBuildDeadline = laravelrust.BuildTimeout
 
 func newRustBuildBudget(available int64) (goBuildBudget, error) {
 	const minimum, ceiling = 1280, 1536

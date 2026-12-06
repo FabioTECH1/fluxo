@@ -1033,7 +1033,7 @@ func repairManagedCronLogs() {
 func repairManagedDaemonLogs() {
 	rows, err := database.DB.Query(`SELECT d.id, d.command, d.directory, d.user, d.start_seconds,
 		d.stop_seconds, d.stop_signal, COALESCE(s.app_type, ''), COALESCE(s.path, '')
-		FROM daemons d LEFT JOIN sites s ON s.id = d.site_id WHERE COALESCE(d.managed_kind,'') != ?`, laravelrust.QueueKind)
+		FROM daemons d LEFT JOIN sites s ON s.id = d.site_id WHERE COALESCE(d.managed_kind,'') NOT IN (?,?)`, laravelrust.AppKind, laravelrust.QueueKind)
 	if err != nil {
 		log.Printf("Warning: could not inspect managed daemon logs: %v", err)
 		return

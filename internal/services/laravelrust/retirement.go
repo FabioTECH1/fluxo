@@ -67,11 +67,11 @@ func CheckRetiredPayload(ctx context.Context, operation string, expected Retirem
 	return nil
 }
 
-func RemoveRetiredPayload(ctx context.Context, operation string, expected Retirement) error {
+func RemoveRetiredPayload(ctx context.Context, operation string, expected Retirement, admit func() error) error {
 	if uuid.Validate(operation) != nil {
 		return errors.New("invalid Rust retirement operation")
 	}
-	return removeReviewedTree(ctx, CompilerRoot, ".removed-"+operation, expected, 0, (*os.File).Sync)
+	return removeReviewedTree(ctx, CompilerRoot, ".removed-"+operation, expected, 0, (*os.File).Sync, admit)
 }
 
 func openReviewedTree(root, name string, expected Identity) (*os.File, *os.File, error) {
@@ -198,7 +198,7 @@ func retirementEntry(ctx context.Context, f *os.File, path string, uid uint32) (
 	return entry, nil
 }
 
-func removeReviewedTree(ctx context.Context, root, name string, expected Retirement, uid uint32, syncParent func(*os.File) error) error {
+func removeReviewedTree(ctx context.Context, root, name string, expected Retirement, uid uint32, syncParent func(*os.File) error, admit func() error) error {
 	dir, parent, err := openReviewedTree(root, name, expected.Identity)
 	if os.IsNotExist(err) {
 		// An earlier unlink may have succeeded before parent fsync failed.
@@ -207,6 +207,9 @@ func removeReviewedTree(ctx context.Context, root, name string, expected Retirem
 			return err
 		}
 		defer parent.Close()
+		if err := admit(); err != nil {
+			return err
+		}
 		return syncParent(parent)
 	}
 	if err != nil {
@@ -226,6 +229,9 @@ func removeReviewedTree(ctx context.Context, root, name string, expected Retirem
 		if entry != approved[entry.Path] {
 			return fmt.Errorf("unreviewed entry in retired Rust compiler: %s", entry.Path)
 		}
+	}
+	if err := admit(); err != nil {
+		return err
 	}
 	// Reverse pathname order removes children before their directories.
 	for i := len(current) - 1; i >= 0; i-- {

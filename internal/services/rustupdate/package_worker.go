@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"fluxo/internal/database"
 	"fluxo/internal/services/laravelrust"
+	"fluxo/internal/services/maintenancetask"
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/scheduler"
 	"fluxo/internal/syscmd"
@@ -38,8 +40,34 @@ type packageCustody struct {
 }
 
 var inspectPackageUnit = func(ctx context.Context) (string, error) {
-	return syscmd.Run(ctx, 5*time.Second, "/usr/bin/systemctl", "show", "--all", packages.RustPackageUnit,
-		"--property=Id,LoadState,ActiveState,SubState,MainPID,ControlPID,ControlGroup,InvocationID,Transient,FragmentPath,DropInPaths,ExecStart,ExecStartPre,ExecStartPost,ExecStop,ExecStopPost,Type,Restart,KillMode,SendSIGKILL,TimeoutStopUSec,User,Group,Delegate,RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,PrivateMounts")
+	return packageObservation(ctx, "/usr/bin/systemctl", "show", "--all", packages.RustPackageUnit,
+		"--property=Id,LoadState,ActiveState,SubState,MainPID,ControlPID,ControlGroup,InvocationID,Transient,FragmentPath,DropInPaths,ExecStart,Type,Restart,KillMode,KillSignal,SendSIGHUP,SendSIGKILL,TimeoutStopUSec,TimeoutStopFailureMode,FinalKillSignal,WatchdogUSec,RuntimeMaxUSec,CollectMode,Environment,User,Group,Delegate,RootDirectory,RootImage,PrivateMounts")
+}
+
+// systemctl show omits empty structured properties even with --all. Read
+// their typed counts directly, so unsupported properties and empty replies
+// cannot stand in for an authenticated empty list.
+var inspectPackageUnitArrays = func(ctx context.Context) (string, error) {
+	return packageObservation(ctx, "/usr/bin/busctl", "--system", "--no-pager", "get-property", "org.freedesktop.systemd1",
+		"/org/freedesktop/systemd1/unit/fluxo_2drust_2dpackages_2eservice", "org.freedesktop.systemd1.Service",
+		"EnvironmentFiles", "PassEnvironment", "UnsetEnvironment", "ExecStartPre", "ExecStartPost", "ExecStop", "ExecStopPost", "BindPaths", "BindReadOnlyPaths")
+}
+
+const emptyPackageUnitArrays = "a(sb) 0\nas 0\nas 0\na(sasbttttuii) 0\na(sasbttttuii) 0\na(sasbttttuii) 0\na(sasbttttuii) 0\na(ssbt) 0\na(ssbt) 0"
+
+func packageObservation(ctx context.Context, command string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
+	cmd.WaitDelay = time.Second
+	var out cappedAPTOutput
+	cmd.Stdout = &out
+	err := cmd.Run()
+	if out.exceeded {
+		err = errors.Join(err, errors.New("Rust package supervisor output exceeded its observation limit"))
+	}
+	return out.content.String(), err
 }
 
 var packageDomainPresent = packages.RustPackageDomainPresent
@@ -97,19 +125,29 @@ func currentPackageCustody(ctx context.Context, id string) (packageCustody, erro
 		"MainPID": strconv.Itoa(os.Getpid()), "ControlPID": "0", "ControlGroup": packages.RustPackageGroup,
 		"Transient": "yes", "FragmentPath": "/run/systemd/transient/" + packages.RustPackageUnit,
 		"Type": "exec", "Restart": "no", "KillMode": "mixed", "SendSIGKILL": "no", "TimeoutStopUSec": "infinity",
-		"User": "root", "Group": "", "Delegate": "no", "DropInPaths": "", "ExecStartPre": "", "ExecStartPost": "",
-		"ExecStop": "", "ExecStopPost": "",
-		"RootDirectory": "", "RootImage": "", "BindPaths": "", "BindReadOnlyPaths": "", "PrivateMounts": "no",
+		"KillSignal": "15", "SendSIGHUP": "no", "FinalKillSignal": "9", "TimeoutStopFailureMode": "terminate",
+		"WatchdogUSec": "0", "RuntimeMaxUSec": "infinity", "CollectMode": "inactive-or-failed",
+		"User": "root", "Group": "", "Delegate": "no", "DropInPaths": "",
+		"RootDirectory": "", "RootImage": "", "PrivateMounts": "no",
 	} {
 		if actual, present := p[key]; !present || actual != expected {
 			return custody, fmt.Errorf("unexpected Rust package supervisor %s", key)
 		}
+	}
+	env := strings.Fields(p["Environment"])
+	if len(env) != 2 || !(env[0] == "FLUXO_ENV=prod" && env[1] == "FLUXO_DATA_DIR=/var/lib/fluxo" ||
+		env[1] == "FLUXO_ENV=prod" && env[0] == "FLUXO_DATA_DIR=/var/lib/fluxo") {
+		return custody, errors.New("unexpected Rust package supervisor environment")
 	}
 	command := "{ path=" + packageWorkerBinary + " ; argv[]=" + packageWorkerBinary + " " + packageWorkerCommand + " " + id + " ; ignore_errors=no ;"
 	decoded, invocationErr := hex.DecodeString(p["InvocationID"])
 	if !strings.HasPrefix(p["ExecStart"], command) || strings.Count(p["ExecStart"], "{ path=") != 1 ||
 		invocationErr != nil || len(decoded) != 16 || os.Getenv("INVOCATION_ID") != p["InvocationID"] {
 		return custody, errors.New("invalid Rust package supervisor command or invocation")
+	}
+	arrays, err := inspectPackageUnitArrays(ctx)
+	if err != nil || strings.TrimSpace(arrays) != emptyPackageUnitArrays {
+		return custody, errors.Join(errors.New("Rust package supervisor has unqualified environment, commands or mounts"), err)
 	}
 	raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
@@ -128,13 +166,18 @@ func launchPackageUnit(ctx context.Context, id string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	var out strings.Builder
-	return syscmd.RunMaintenance(ctx, "", &out, nil, "/usr/bin/systemd-run", "--quiet", "--collect",
+	var out cappedAPTOutput
+	err := syscmd.RunMaintenance(ctx, "", &out, nil, "/usr/bin/systemd-run", "--quiet", "--collect",
 		"--unit="+packages.RustPackageUnit, "--slice=system.slice",
 		"--property=User=root", "--property=Type=exec", "--property=Restart=no", "--property=KillMode=mixed",
-		"--property=SendSIGKILL=no", "--property=TimeoutStopSec=infinity",
+		"--property=KillSignal=SIGTERM", "--property=SendSIGKILL=no", "--property=TimeoutStopSec=infinity",
+		"--property=WatchdogSec=0", "--property=RuntimeMaxSec=infinity",
 		"--setenv=FLUXO_ENV=prod", "--setenv=FLUXO_DATA_DIR=/var/lib/fluxo",
 		"--", packageWorkerBinary, packageWorkerCommand, id)
+	if out.exceeded {
+		return errors.Join(err, errors.New("Rust package supervisor launch reply exceeded its limit"))
+	}
+	return err
 }
 
 func validateWorkerID(id string) error {
@@ -288,6 +331,9 @@ func RunPackageWorker(ctx context.Context, id string) error {
 	if err := checkHostMaintenance(); err != nil {
 		return err
 	}
+	if err := maintenancetask.RequireRustPackageCustody(ctx); err != nil {
+		return err
+	}
 	version, manifest, phase, review, err := workerReview(ctx, id)
 	if err != nil || phase != "package_queued" {
 		return errors.Join(errors.New("Rust package generation is no longer queued"), err)
@@ -353,11 +399,14 @@ func RunPackageWorker(ctx context.Context, id string) error {
 	return finish(id, nil)
 }
 
-func recoverPackageUnit(ctx context.Context, id, phase string, review packageReview) error {
+var observePackageCustody = readPackageCustody
+var errPackageOutcomeUncertain = errors.New("Rust package handoff outcome is uncertain. Retain custody and review native actions and post-install hooks.")
+
+func recoverPackageUnit(ctx context.Context, id, phase string) error {
 	if err := requirePackageUnitIdle(ctx); err != nil {
 		return err
 	}
-	custody, err := readPackageCustody()
+	custody, err := observePackageCustody()
 	if errors.Is(err, os.ErrNotExist) && phase != "package_setup" {
 		return nil
 	}
@@ -366,17 +415,9 @@ func recoverPackageUnit(ctx context.Context, id, phase string, review packageRev
 	}
 	switch phase {
 	case "package_setup":
-		// Only a verified complete, clean exact result settles an ambiguous
-		// handoff. Never replay any package transaction here.
-		if _, err := runLinkerAPT(ctx, "observe", review.Linker); err != nil {
-			return err
-		}
-		if err := requireInstalledPanel(ctx); err != nil {
-			return err
-		}
-		if err := advancePackagePhase(ctx, id, phase, "packages_ready", time.Time{}); err != nil {
-			return err
-		}
+		// Installed packages cannot prove the reviewed post hooks finished.
+		// Preserve the hold for manual reconciliation after ambiguous death.
+		return errPackageOutcomeUncertain
 	case "package_preparing", "packages_ready", "package_refused":
 		// Preparation has not handed work to APT. The latter phases already
 		// recorded the positive native outcome before removing the hold.

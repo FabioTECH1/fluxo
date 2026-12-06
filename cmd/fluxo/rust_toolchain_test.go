@@ -1,6 +1,32 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"fluxo/internal/bridge"
+)
+
+func TestRustBootstrapAdmissionKeepsFreshActivationRetryReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		mode, phase        string
+		provision, allowed bool
+	}{
+		{"fresh-pending", "pending", true, true},
+		{"fresh-pending", "activating", false, true},
+		{"fresh-pending", "complete", false, true},
+		{"base", "complete", false, false},
+		{"base-recovery", "activating", false, false},
+		{"fresh", "", false, false},
+	} {
+		provision, err := rustBootstrapProvisioning(tc.mode, &bridge.BaseFreshIntent{Phase: tc.phase})
+		if provision != tc.provision || (err == nil) != tc.allowed {
+			t.Errorf("%s/%s: provision=%v, err=%v", tc.mode, tc.phase, provision, err)
+		}
+	}
+	if _, err := rustBootstrapProvisioning("fresh-pending", nil); err == nil {
+		t.Fatal("fresh classifier without exact installer origin authorized Rust bootstrap")
+	}
+}
 
 func TestRustBootstrapRequiresAnInstallerCandidatePath(t *testing.T) {
 	if !rustInstallerCandidatePath("/usr/local/bin/.fluxo-install.a123Z9") {

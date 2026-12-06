@@ -12,7 +12,47 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"fluxo/internal/services/laravelrust"
 )
+
+func TestRustEstablishedRolesAreVerifiedTogetherBeforeControl(t *testing.T) {
+	oldDB := database.DB
+	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	oldObserve := observeRustWorker
+	t.Cleanup(func() {
+		database.DB.Close()
+		database.DB, observeRustWorker = oldDB, oldObserve
+	})
+	const path = "/home/fluxo/rust.test"
+	if _, err := database.DB.Exec("INSERT INTO sites(id,domain,path,app_type,app_port) VALUES(1,'rust.test',?,'laravel-rust',8081)", path); err != nil {
+		t.Fatal(err)
+	}
+	for i, kind := range []string{laravelrust.AppKind, laravelrust.QueueKind} {
+		if _, err := database.DB.Exec(`INSERT INTO daemons(id,site_id,managed_kind,command,directory,user,instances,status,start_seconds,stop_seconds,stop_signal,restart_on_deploy)
+			VALUES(?,1,?,?,?,'fluxo',1,'active',1,60,'SIGTERM',1)`, i+31, kind, laravelrust.Command(path, 8081, i == 1), laravelrust.RuntimePath(path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unknown := errors.New("unit bytes do not match the managed Rust role")
+	for _, replaced := range []int{31, 32} {
+		observeRustWorker = func(_ context.Context, id int, _, _ string) (bool, bool, bool, error) {
+			if id == replaced {
+				return false, false, false, unknown
+			}
+			return true, true, true, nil
+		}
+		for name, mutate := range map[string]func(context.Context, int) error{
+			"start": StartRoles, "stop": StopRoles, "disable": DisableRoles, "ensure application": EnsureApp,
+		} {
+			if err := mutate(t.Context(), 1); !errors.Is(err, unknown) {
+				t.Errorf("%s reached mutation with replaced role %d: %v", name, replaced, err)
+			}
+		}
+	}
+}
 
 func TestHealthRequiresActualSuccessfulResponse(t *testing.T) {
 	for _, status := range []int{200, 302, 503} {

@@ -16,6 +16,7 @@
     </div>
     <p v-if="status?.catalog_warning" class="mb-3 text-sm text-amber-700 dark:text-amber-400">{{ status.catalog_warning }}</p>
     <ErrorAlert v-if="error" class="mb-3" :message="error" />
+    <ErrorAlert v-if="operation?.status === 'running' && operation.message" class="mb-3" :message="operation.message" />
     <AppButton v-if="error" variant="secondary" class="mb-3" :disabled="busy" @click="reload">Try again</AppButton>
     <p v-if="status?.build_tools_error" class="mb-3 text-sm text-amber-700 dark:text-amber-400">{{ status.build_tools_error }}</p>
     <div class="max-h-[300px] overflow-y-auto">
@@ -56,7 +57,7 @@ import StatusBadge from '../components/StatusBadge.vue';
 import TableActionMenu from '../components/TableActionMenu.vue';
 import { useRustCompiler, type RustVersion } from '../composables/useRustCompiler';
 
-const { status, error, checking, busy, refresh, check, change } = useRustCompiler();
+const { status, operation, error, checking, busy, refresh, check, change } = useRustCompiler();
 const choice = ref('');
 const details = ref<RustVersion | null>(null);
 const checkedVersion = ref('');

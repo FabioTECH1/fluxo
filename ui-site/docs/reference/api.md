@@ -934,12 +934,16 @@ The supplied account must access that database; missing credentials or the
 `fluxo`, `root` and `postgres` administrator accounts return `400`. Credentials
 without a database also return `400`. Optional fields are `github_account_id` (an existing source account; omission uses the first connected account), `branch` (default `main`), `deployment_strategy`
 (default and only supported value `standard`), `web_root` (default `/public`)
-and `www_redirect` (the ordinary domain defaults apply). PHP version is cleared.
+and `www_redirect` (the ordinary domain defaults apply). Set `go_version` to choose
+an exact installed Fluxo-managed version such as `go1.27.3`. Omit it to pin
+the server default, including a protected configured or PATH compiler. PHP version is cleared.
+Invalid compiler values or compiler fields for another application type return
+`400`. An unavailable selected compiler returns `409` before provisioning.
 Language-specific build/start/package-manager/directory settings are rejected;
 the provisioner uses native Go defaults. The site retains one editable application-command script. Example request:
 
 ```json
-{"domain":"go.example.test","app_type":"laravel-go","repository":"example/starter","github_account_id":1,"branch":"main","app_port":18746,"deployment_strategy":"standard","db_engine":"postgres","database_name":"go_app","database_user":"go_app_user","database_password":"EXAMPLE_APPLICATION_PASSWORD","www_redirect":"none"}
+{"domain":"go.example.test","app_type":"laravel-go","repository":"example/starter","github_account_id":1,"branch":"main","app_port":18746,"go_version":"go1.27.3","deployment_strategy":"standard","db_engine":"postgres","database_name":"go_app","database_user":"go_app_user","database_password":"EXAMPLE_APPLICATION_PASSWORD","www_redirect":"none"}
 ```
 
 Success returns `200` with the ordinary site object (including `id`,
@@ -1834,7 +1838,8 @@ Laravel Rust sites use the authenticated site and deployment endpoints with
 `app_type: "laravel-rust"`. Send JSON to `POST /sites`. The fields and source
 account rules are the same as for [Laravel Go](#creating-and-deploying-laravel-go-sites).
 Rust also accepts `rust_version` as an exact installed stable version. With no
-version supplied, the site pins the server default when it is created. A valid,
+version supplied, the site pins the server default when it is created. Clients
+send `rust_version` only for Laravel Rust and `go_version` only for Laravel Go. A valid,
 unused application port, a Git repository, managed standard deployment, and
 `/public` as the web root are required. The supplied version must be ready;
 a missing compiler or occupied port returns `409`. Invalid settings return
@@ -1860,7 +1865,7 @@ URLs, archives, paths, or environment variables.
 | `POST /server/rust/updates/check` | Empty JSON object | `200` updated catalog and host status |
 | `POST /server/rust/updates/review` | `action`, exact stable `version`, and positive `site_id` only for `select`. Actions are `install`, `set_default`, `select`, and `remove`. | `200` five-minute `plan_id`, `expires_at`, requested action, optional previous version and reviewed linker packages when needed. `409` when the local Cargo cache cannot resolve the locked app or the linker package sources or hooks require review. |
 | `POST /server/rust/updates/apply` | Current `plan_id` and distinct client UUID `request_id` | `202` with operation ID and status. Reusing the same request and plan IDs returns the original operation. |
-| `GET /server/rust/updates/operations/{id}` | Operation UUID | `200` operation with `running`, `completed`, or `failed` status and optional `message` |
+| `GET /server/rust/updates/operations/{id}` | Operation UUID | `200` operation with `running`, `completed`, or `failed` status and optional `message`. A package outcome awaiting manual review remains `running` with a message explaining the hold. |
 | `POST /sites/{id}/rust/restart` | Rust site ID | `204` after the app and enabled managed queue worker restart |
 
 ```json
