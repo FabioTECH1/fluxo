@@ -19,6 +19,7 @@ import (
 	"fluxo/internal/services/nodeupdate"
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/phpupdate"
+	"fluxo/internal/services/rustupdate"
 	"fluxo/internal/services/scheduler"
 	"fluxo/internal/services/updatecheck"
 	"fluxo/ui"
@@ -55,6 +56,7 @@ type Server struct {
 	phpUpdates            *phpupdate.Manager
 	nodeUpdates           *nodeupdate.Manager
 	goUpdates             *goupdate.Manager
+	rustUpdates           *rustupdate.Manager
 	nginxUpdates          *nginxupdate.Manager
 	traffic               *trafficControl
 	renewSchedulerPolicy  func(context.Context) error
@@ -80,6 +82,7 @@ func NewServer(backupManager *backupservice.Manager, dataDir string, migrateLega
 		phpUpdates:               phpupdate.NewManager(dataDir),
 		nodeUpdates:              nodeupdate.NewManager(dataDir),
 		goUpdates:                goupdate.New(),
+		rustUpdates:              rustupdate.NewManager(),
 		nginxUpdates:             nginxupdate.New(nginxDiscoveryStore{}),
 		traffic:                  newTrafficControl(dataDir),
 	}
@@ -113,6 +116,7 @@ func (s *Server) Start(ctx context.Context) {
 	if s.migrateLegacyCredentials {
 		s.phpUpdates.Start(ctx)
 		s.nodeUpdates.Start(ctx)
+		go recoverRustToolchains(ctx)
 		s.goUpdates.Start(ctx)
 		s.nginxUpdates.Start(ctx)
 		scheduler.StartBackendReconciler(ctx, s.renewSchedulerPolicy)
@@ -254,18 +258,18 @@ func (s *Server) routes() {
 
 	// Features (Laravel-specific toggles)
 	s.mux.HandleFunc("GET /api/v1/sites/{id}/features", s.handleGetFeatures())
-	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/scheduler/enable", s.withLaravelGoFeature(s.handleEnableScheduler(), s.setLaravelGoScheduler, true))
-	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/scheduler/disable", s.withLaravelGoFeature(s.handleDisableScheduler(), s.setLaravelGoScheduler, false))
-	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/nightwatch/enable", s.withLaravelGoFeature(s.handleEnableNightwatch(), rejectLaravelGoPHPFeature, false))
-	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/nightwatch/disable", s.withLaravelGoFeature(s.handleDisableNightwatch(), rejectLaravelGoPHPFeature, false))
-	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/horizon/enable", s.withLaravelGoFeature(s.handleEnableHorizon(), rejectLaravelGoPHPFeature, false))
-	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/horizon/disable", s.withLaravelGoFeature(s.handleDisableHorizon(), rejectLaravelGoPHPFeature, false))
-	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/queue-worker/enable", s.withLaravelGoFeature(s.handleEnableQueueWorker(), s.setLaravelGoWorker, true))
-	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/queue-worker/disable", s.withLaravelGoFeature(s.handleDisableQueueWorker(), s.setLaravelGoWorker, false))
-	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/octane/enable", s.withLaravelGoFeature(s.handleEnableOctane(), rejectLaravelGoPHPFeature, false))
-	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/octane/disable", s.withLaravelGoFeature(s.handleDisableOctane(), rejectLaravelGoPHPFeature, false))
-	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/maintenance/enable", s.withLaravelGoFeature(s.handleEnableMaintenance(), s.setLaravelGoMaintenance, true))
-	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/maintenance/disable", s.withLaravelGoFeature(s.handleDisableMaintenance(), s.setLaravelGoMaintenance, false))
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/scheduler/enable", s.withRustFeature(s.withLaravelGoFeature(s.handleEnableScheduler(), s.setLaravelGoScheduler, true), "scheduler", true))
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/scheduler/disable", s.withRustFeature(s.withLaravelGoFeature(s.handleDisableScheduler(), s.setLaravelGoScheduler, false), "scheduler", false))
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/nightwatch/enable", s.withRustFeature(s.withLaravelGoFeature(s.handleEnableNightwatch(), rejectLaravelGoPHPFeature, false), "unsupported", true))
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/nightwatch/disable", s.withRustFeature(s.withLaravelGoFeature(s.handleDisableNightwatch(), rejectLaravelGoPHPFeature, false), "unsupported", false))
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/horizon/enable", s.withRustFeature(s.withLaravelGoFeature(s.handleEnableHorizon(), rejectLaravelGoPHPFeature, false), "unsupported", true))
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/horizon/disable", s.withRustFeature(s.withLaravelGoFeature(s.handleDisableHorizon(), rejectLaravelGoPHPFeature, false), "unsupported", false))
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/queue-worker/enable", s.withRustFeature(s.withLaravelGoFeature(s.handleEnableQueueWorker(), s.setLaravelGoWorker, true), "queue", true))
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/queue-worker/disable", s.withRustFeature(s.withLaravelGoFeature(s.handleDisableQueueWorker(), s.setLaravelGoWorker, false), "queue", false))
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/octane/enable", s.withRustFeature(s.withLaravelGoFeature(s.handleEnableOctane(), rejectLaravelGoPHPFeature, false), "unsupported", true))
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/octane/disable", s.withRustFeature(s.withLaravelGoFeature(s.handleDisableOctane(), rejectLaravelGoPHPFeature, false), "unsupported", false))
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/maintenance/enable", s.withRustFeature(s.withLaravelGoFeature(s.handleEnableMaintenance(), s.setLaravelGoMaintenance, true), "unsupported", true))
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/features/maintenance/disable", s.withRustFeature(s.withLaravelGoFeature(s.handleDisableMaintenance(), s.setLaravelGoMaintenance, false), "unsupported", false))
 
 	// Site logs & domains
 	s.mux.HandleFunc("GET /api/v1/sites/{id}/logs/list", s.handleSiteLogSources())
@@ -359,6 +363,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/server/php/stop/{version}", s.handleStopPHP())
 	s.mux.HandleFunc("GET /api/v1/server/go/info", s.handleGoToolchainInfo)
 	s.goUpdateRoutes()
+	s.rustUpdateRoutes()
 	s.mux.HandleFunc("GET /api/v1/server/node/info", s.handleGetNodeInfo())
 	s.mux.HandleFunc("POST /api/v1/server/node/restart", s.handleRestartNode())
 	s.mux.HandleFunc("POST /api/v1/server/node/install", s.handleInstallNode())

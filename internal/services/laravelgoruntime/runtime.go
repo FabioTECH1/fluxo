@@ -16,24 +16,26 @@ import (
 	"fluxo/internal/safeinput"
 	"fluxo/internal/services/daemon"
 	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/syscmd"
 )
 
 var runtimeMu sync.Mutex
 
 type Site struct {
-	Path string
-	Port int
+	Path    string
+	Port    int
+	AppType string
 }
 
 func Load(siteID int) (Site, error) {
 	var config Site
-	var appType, strategy string
+	var strategy string
 	if err := database.DB.QueryRow("SELECT path,app_type,deployment_strategy,app_port FROM sites WHERE id=?", siteID).
-		Scan(&config.Path, &appType, &strategy, &config.Port); err != nil {
+		Scan(&config.Path, &config.AppType, &strategy, &config.Port); err != nil {
 		return config, err
 	}
-	if appType != laravelgo.AppType || strategy != "standard" || !safeinput.ValidatePortNumber(config.Port) {
+	if (config.AppType != laravelgo.AppType && config.AppType != laravelrust.AppType) || strategy != "standard" || !safeinput.ValidatePortNumber(config.Port) {
 		return config, errors.New("invalid Laravel Go runtime configuration")
 	}
 	path, err := safeinput.NormalizeManagedSitePath(config.Path)
@@ -49,8 +51,30 @@ func HasRole(siteID int, kind string) bool {
 	return database.DB.QueryRow("SELECT COUNT(*) FROM daemons WHERE site_id=? AND managed_kind=?", siteID, kind).Scan(&count) == nil && count > 0
 }
 
-func roleIDs(siteID int) ([]int, error) {
-	rows, err := database.DB.Query("SELECT id FROM daemons WHERE site_id=? AND managed_kind IN (?,?) ORDER BY CASE managed_kind WHEN ? THEN 0 ELSE 1 END", siteID, laravelgo.AppKind, laravelgo.QueueKind, laravelgo.AppKind)
+func (s Site) Kinds() (app, queue string) {
+	if s.AppType == laravelrust.AppType {
+		return laravelrust.AppKind, laravelrust.QueueKind
+	}
+	return laravelgo.AppKind, laravelgo.QueueKind
+}
+
+func (s Site) Label() string {
+	if s.AppType == laravelrust.AppType {
+		return "Laravel Rust"
+	}
+	return "Laravel Go"
+}
+
+func (s Site) ArtifactPath() string {
+	if s.AppType == laravelrust.AppType {
+		return laravelrust.RuntimePath(s.Path)
+	}
+	return laravelgo.RuntimePath(s.Path)
+}
+
+func roleIDs(siteID int, config Site) ([]int, error) {
+	app, worker := config.Kinds()
+	rows, err := database.DB.Query("SELECT id FROM daemons WHERE site_id=? AND managed_kind IN (?,?) ORDER BY CASE managed_kind WHEN ? THEN 0 ELSE 1 END", siteID, app, worker, app)
 	if err != nil {
 		return nil, err
 	}
@@ -67,22 +91,29 @@ func roleIDs(siteID int) ([]int, error) {
 }
 
 func ensureRole(ctx context.Context, siteID int, config Site, worker bool) (int, error) {
-	kind, name := laravelgo.AppKind, "Laravel Go"
+	appKind, workerKind := config.Kinds()
+	kind, name := appKind, config.Label()
 	if worker {
-		kind, name = laravelgo.QueueKind, "Laravel Go Queue"
+		kind, name = workerKind, name+" Queue"
 	}
 	var id, count int
 	if err := database.DB.QueryRow("SELECT COUNT(*),COALESCE(MIN(id),0) FROM daemons WHERE site_id=? AND managed_kind=?", siteID, kind).Scan(&count, &id); err != nil {
 		return 0, err
 	}
 	if count > 1 {
-		return 0, errors.New("duplicate managed Laravel Go processes require reconciliation")
+		return 0, fmt.Errorf("duplicate managed %s processes require reconciliation", config.Label())
 	}
 	command := laravelgo.Command(config.Path, config.Port, worker)
+	directory := config.Path
+	if config.AppType == laravelrust.AppType {
+		command = laravelrust.Command(config.Path, config.Port, worker)
+		// The pointer is created before the service is started.
+		directory = config.ArtifactPath()
+	}
 	created := false
 	if count == 0 {
 		result, err := database.DB.Exec(`INSERT INTO daemons(site_id,name,managed_kind,command,directory,user,instances,status,start_seconds,stop_seconds,stop_signal,restart_on_deploy)
-VALUES(?,?,?,?,?,'fluxo',1,'stopped',1,60,'SIGTERM',1)`, siteID, name, kind, command, config.Path)
+VALUES(?,?,?,?,?,'fluxo',1,'stopped',1,60,'SIGTERM',1)`, siteID, name, kind, command, directory)
 		if err != nil {
 			return 0, err
 		}
@@ -93,10 +124,10 @@ VALUES(?,?,?,?,?,'fluxo',1,'stopped',1,60,'SIGTERM',1)`, siteID, name, kind, com
 		id, created = int(value), true
 	}
 	if _, err := database.DB.Exec(`UPDATE daemons SET command=?,directory=?,user='fluxo',instances=1,
-start_seconds=1,stop_seconds=60,stop_signal='SIGTERM',restart_on_deploy=1 WHERE id=?`, command, config.Path, id); err != nil {
+start_seconds=1,stop_seconds=60,stop_signal='SIGTERM',restart_on_deploy=1 WHERE id=?`, command, directory, id); err != nil {
 		return 0, err
 	}
-	if err := daemon.GenerateServiceFile(id, command, config.Path, "fluxo", 1, 60, "SIGTERM"); err != nil {
+	if err := daemon.GenerateServiceFile(id, command, directory, "fluxo", 1, 60, "SIGTERM"); err != nil {
 		if created {
 			_, _ = database.DB.Exec("DELETE FROM daemons WHERE id=?", id)
 		}
@@ -113,11 +144,12 @@ func StartRoles(ctx context.Context, siteID int) error {
 	if err != nil {
 		return err
 	}
+	app, _ := config.Kinds()
 	var appID int
-	if err := database.DB.QueryRow("SELECT id FROM daemons WHERE site_id=? AND managed_kind=?", siteID, laravelgo.AppKind).Scan(&appID); err != nil {
+	if err := database.DB.QueryRow("SELECT id FROM daemons WHERE site_id=? AND managed_kind=?", siteID, app).Scan(&appID); err != nil {
 		return err
 	}
-	ids, err := roleIDs(siteID)
+	ids, err := roleIDs(siteID, config)
 	if err != nil {
 		return err
 	}
@@ -141,7 +173,11 @@ func StartRoles(ctx context.Context, siteID int) error {
 }
 
 func StopRoles(ctx context.Context, siteID int) error {
-	ids, err := roleIDs(siteID)
+	config, err := Load(siteID)
+	if err != nil {
+		return err
+	}
+	ids, err := roleIDs(siteID, config)
 	if err != nil {
 		return err
 	}
@@ -158,7 +194,11 @@ func StopRoles(ctx context.Context, siteID int) error {
 }
 
 func DisableRoles(ctx context.Context, siteID int) error {
-	ids, err := roleIDs(siteID)
+	config, err := Load(siteID)
+	if err != nil {
+		return err
+	}
+	ids, err := roleIDs(siteID, config)
 	if err != nil {
 		return err
 	}
@@ -189,8 +229,9 @@ func SetWorker(ctx context.Context, siteID int, enabled bool) error {
 		return err
 	}
 	if !enabled {
+		_, worker := config.Kinds()
 		var id int
-		err := database.DB.QueryRow("SELECT id FROM daemons WHERE site_id=? AND managed_kind=?", siteID, laravelgo.QueueKind).Scan(&id)
+		err := database.DB.QueryRow("SELECT id FROM daemons WHERE site_id=? AND managed_kind=?", siteID, worker).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -203,12 +244,46 @@ func SetWorker(ctx context.Context, siteID int, enabled bool) error {
 		_, err = database.DB.Exec("DELETE FROM daemons WHERE id=?", id)
 		return err
 	}
-	capabilities, err := laravelgo.DetectCapabilities(laravelgo.RuntimePath(config.Path))
-	if err != nil || !capabilities.QueueWorker {
-		return errors.New("deploy a Laravel Go app with a queue worker command first")
+	if config.AppType == laravelrust.AppType {
+		release, err := laravelrust.ActiveRelease(config.Path)
+		if err != nil {
+			return errors.New("deploy a Laravel Rust application first")
+		}
+		capabilities, err := laravelrust.InspectRelease(release)
+		if err != nil || !capabilities.QueueWorker {
+			return errors.New("deploy a Laravel Rust app with a queue worker command first")
+		}
+		connection, err := laravelrust.EnvValue(config.Path, "QUEUE_CONNECTION")
+		if err != nil || (connection != "database" && connection != "redis" && connection != "sqs") {
+			return errors.New("configure an asynchronous Rust queue connection before enabling the worker")
+		}
+		if connection == "database" {
+			if _, err := RunCommand(ctx, config, "migrate:status"); err != nil {
+				return errors.New("Laravel Rust database preflight failed")
+			}
+		}
+	} else {
+		capabilities, err := laravelgo.DetectCapabilities(laravelgo.RuntimePath(config.Path))
+		if err != nil || !capabilities.QueueWorker {
+			return errors.New("deploy a Laravel Go app with a queue worker command first")
+		}
+		if _, err := RunCommand(ctx, config, "migrate:status"); err != nil {
+			return errors.New("Laravel Go database preflight failed")
+		}
 	}
-	if _, err := RunCommand(ctx, config, "migrate:status"); err != nil {
-		return errors.New("Laravel Go database preflight failed")
+	_, workerKind := config.Kinds()
+	createdRustWorker := config.AppType == laravelrust.AppType && !HasRole(siteID, workerKind)
+	rollbackWorker := func(id int, startup error) error {
+		if !createdRustWorker {
+			return startup
+		}
+		recovery, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := daemon.Delete(recovery, id); err != nil {
+			return errors.Join(startup, fmt.Errorf("cleanup of failed Rust worker: %w", err))
+		}
+		_, err := database.DB.Exec("DELETE FROM daemons WHERE id=? AND site_id=? AND managed_kind=?", id, siteID, workerKind)
+		return errors.Join(startup, err)
 	}
 	id, err := ensureRole(ctx, siteID, config, true)
 	if err != nil {
@@ -216,23 +291,33 @@ func SetWorker(ctx context.Context, siteID int, enabled bool) error {
 	}
 	if !daemon.IsActive(ctx, id) {
 		if err := daemon.EnableAndStart(ctx, id); err != nil {
-			return err
+			return rollbackWorker(id, err)
 		}
 	}
 	if err := daemon.WaitHealthy(ctx, id); err != nil {
-		return err
+		return rollbackWorker(id, err)
 	}
 	_, err = database.DB.Exec("UPDATE daemons SET status='active' WHERE id=?", id)
 	return err
 }
 
 func RunCommand(ctx context.Context, config Site, args ...string) (string, error) {
-	return syscmd.RunApplicationProbeEnv(ctx, 30*time.Second, "fluxo", config.Path,
-		[]string{"APP_BASE_PATH=" + laravelgo.RuntimePath(config.Path)}, filepath.Join(laravelgo.RuntimePath(config.Path), "app"), args...)
+	directory := config.Path
+	artifact := config.ArtifactPath()
+	if config.AppType == laravelrust.AppType {
+		var err error
+		artifact, err = laravelrust.ActiveRelease(config.Path)
+		if err != nil {
+			return "", err
+		}
+		directory = artifact
+	}
+	return syscmd.RunApplicationProbeEnv(ctx, 30*time.Second, "fluxo", directory,
+		[]string{"APP_BASE_PATH=" + artifact}, filepath.Join(artifact, "app"), args...)
 }
 
 func Previous(config Site) (string, error) {
-	previous, err := os.Readlink(laravelgo.RuntimePath(config.Path))
+	previous, err := os.Readlink(config.ArtifactPath())
 	if os.IsNotExist(err) {
 		return "", nil
 	}
@@ -240,7 +325,7 @@ func Previous(config Site) (string, error) {
 		return "", err
 	}
 	if !strings.HasPrefix(previous, "releases/") || filepath.Clean(previous) != previous || strings.Contains(strings.TrimPrefix(previous, "releases/"), "/") {
-		return "", errors.New("Laravel Go runtime pointer is outside its release directory")
+		return "", fmt.Errorf("%s runtime pointer is outside its release directory", config.Label())
 	}
 	return previous, nil
 }
@@ -265,7 +350,7 @@ func Health(ctx context.Context, config Site) error {
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("Laravel Go HTTP /up health check did not return 200")
+			return fmt.Errorf("%s HTTP /up health check did not return 200", config.Label())
 		case <-time.After(200 * time.Millisecond):
 		}
 	}

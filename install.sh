@@ -50,6 +50,7 @@ INSTALL_NODE=""
 NODE_EXPLICIT=false
 INSTALL_PYTHON=""
 INSTALL_GO=false
+INSTALL_RUST=false
 INSTALL_REDIS=""
 INSTALL_MYSQL=""
 INSTALL_POSTGRES=""
@@ -219,6 +220,7 @@ cleanup_installer() {
             true) retry_runtime_flags+=" --python" ;;
             false) retry_runtime_flags+=" --no-python" ;;
         esac
+        if [ "${INSTALL_RUST:-false}" = true ]; then retry_runtime_flags+=" --rust"; fi
         if [ -n "$retry_runtime_flags" ]; then
             echo "To reuse these runtime choices, append these flags when rerunning the installer:$retry_runtime_flags" >&2
             echo "Keep any other original installation options. Selected components may not have reached their installation step." >&2
@@ -1830,6 +1832,7 @@ while [ $# -gt 0 ]; do
         --python)    INSTALL_PYTHON=true  ;;
         --no-python) INSTALL_PYTHON=false ;;
         --go)        INSTALL_GO=true ;;
+        --rust)      INSTALL_RUST=true ;;
         --harden-ssh)    HARDEN_SSH=true;  SSH_HARDENING_EXPLICIT=true ;;
         --no-harden-ssh) HARDEN_SSH=false; SSH_HARDENING_EXPLICIT=true ;;
         --management-cidr=*)
@@ -1865,6 +1868,7 @@ while [ $# -gt 0 ]; do
             echo "  --harden-ssh / --no-harden-ssh"
             echo "  --management-cidr=CIDR  Restrict a newly configured port 9595 rule"
             echo "  --go                      Install the pinned Laravel Go compiler on a fresh installation"
+            echo "  --rust                    Install the pinned Laravel Rust compiler and C linker on a fresh installation"
             echo "  --local-binary=PATH  Explicitly install a trusted local build"
             echo "  --skip-release-attestation  Trust a custom binary URL without provenance verification"
             echo "  --maintenance-registration=inspect|requalify:CORE_SHA:BACKEND_SHA|recover:UUID"
@@ -3257,6 +3261,10 @@ if [ "$INSTALL_GO" = true ] && [ "$BASE_INSTALL_MODE" != fresh ] && [ "$BASE_INS
     echo "The --go option is for a fresh Fluxo installation. On an existing server, install Go in Runtime > Go."
     exit 1
 fi
+if [ "${INSTALL_RUST:-false}" = true ] && [ "$BASE_INSTALL_MODE" != fresh ] && [ "$BASE_INSTALL_MODE" != fresh-pending ]; then
+    echo "The --rust option is for a fresh Fluxo installation. On an existing server, use Runtime > Rust."
+    exit 1
+fi
 # Bridge interruptions remain owned by the published bridge installer. Base
 # updates preserve their own exact recovery path after the early admission gate.
 if [ "$BASE_INSTALL_MODE" = base ] || [ "$BASE_INSTALL_MODE" = base-recovery ]; then
@@ -3277,6 +3285,10 @@ installer_report_context compatibility compatibility
 check_prepared_execution_readers
 if [ "$INSTALL_GO" = true ] && ! sudo "$PREPARED_BINARY" --supports-go-toolchain >/dev/null 2>&1; then
     echo "The selected Fluxo binary does not support Laravel Go." >&2
+    exit 1
+fi
+if [ "${INSTALL_RUST:-false}" = true ] && ! sudo "$PREPARED_BINARY" --supports-rust-toolchain >/dev/null 2>&1; then
+    echo "The selected Fluxo binary does not support Laravel Rust." >&2
     exit 1
 fi
 load_release_installer_tool_versions
@@ -4912,6 +4924,18 @@ install_fluxo_binary() {
             go_args+=(--installer-lease "$SCHEDULER_LEASE_ID")
         fi
         installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$CANDIDATE_BINARY" "${go_args[@]}"
+    fi
+
+    if [ "${INSTALL_RUST:-false}" = true ]; then
+        verify_scheduler_installer_admission
+        installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" rust_toolchain
+        echo "Installing the C linker and pinned compiler for Laravel Rust..."
+        installer_apt install -y --no-install-recommends gcc libc6-dev
+        local rust_args=(rust-toolchain install)
+        if [ -n "$SCHEDULER_LEASE_ID" ]; then
+            rust_args+=(--installer-lease "$SCHEDULER_LEASE_ID")
+        fi
+        installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$CANDIDATE_BINARY" "${rust_args[@]}"
     fi
 
     INSTALLER_REPORT_STAGE=binary

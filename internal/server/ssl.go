@@ -650,12 +650,12 @@ func (s *Server) handleDeactivateCert() http.HandlerFunc {
 			http.Error(w, "Failed to deactivate certificate: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if err := regenerateNginxForSiteWithError(siteID); err != nil {
+		if err := regenerateCertificateSite(siteID); err != nil {
 			var rollbackErr error
 			if previous != nil {
 				rollbackErr = database.ActivateCertificate(previous.ID, siteID)
 				if rollbackErr == nil {
-					rollbackErr = regenerateNginxForSiteWithError(siteID)
+					rollbackErr = regenerateCertificateSite(siteID)
 				}
 			}
 			if rollbackErr != nil {
@@ -870,7 +870,7 @@ func activateCertificateForSiteWithCoverage(siteID, certID int, inspect func(str
 	); err != nil {
 		return true, err
 	}
-	if err := regenerateNginxForSiteWithError(siteID); err != nil {
+	if err := regenerateCertificateSite(siteID); err != nil {
 		previousID := 0
 		if previous != nil {
 			previousID = previous.ID
@@ -879,7 +879,7 @@ func activateCertificateForSiteWithCoverage(siteID, certID int, inspect func(str
 			siteID, previousID, certificateBindingMutations(bindingChanges, true),
 		)
 		if rollbackErr == nil {
-			rollbackErr = regenerateNginxForSiteWithError(siteID)
+			rollbackErr = regenerateCertificateSite(siteID)
 		}
 		if rollbackErr != nil {
 			return false, fmt.Errorf("%w (rollback failed: %v)", err, rollbackErr)
@@ -952,6 +952,21 @@ var (
 type renderedSiteVhost struct {
 	ConfigName string
 	Content    string
+}
+
+func regenerateCertificateSite(siteID int) error {
+	if err := regenerateNginxForSiteWithError(siteID); err != nil {
+		return err
+	}
+	var appType, path, domain string
+	var ssl bool
+	if err := database.DB.QueryRow("SELECT app_type,path,domain,COALESCE(ssl_active,0) FROM sites WHERE id=?", siteID).Scan(&appType, &path, &domain, &ssl); err != nil {
+		return err
+	}
+	if appType == "laravel-rust" {
+		return sitepkg.UpdateRustAppURL(path, domain, ssl)
+	}
+	return nil
 }
 
 func regenerateNginxForSiteWithError(siteID int) error {

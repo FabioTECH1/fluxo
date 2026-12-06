@@ -23,6 +23,9 @@
         <SiteGoCompilerSettings v-if="form.app_type === 'laravel-go'" :key="site.id" :site-id="Number(site.id)"
           :blocked="saving || deleting || !!site.deletion_status" />
 
+        <SiteRustCompilerSettings v-if="form.app_type === 'laravel-rust'" :key="site.id" :site-id="Number(site.id)"
+          :version="site.rust_version" :blocked="saving || deleting || !!site.deletion_status" @changed="refreshRustSelection" />
+
         <div v-if="form.app_type === 'node'" class="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div class="lg:col-span-2">
             <label class="block text-gray-700 text-sm font-bold mb-1 dark:text-gray-300">Preset</label>
@@ -140,7 +143,7 @@
       <div class="p-6 space-y-5">
         <div>
           <label class="block text-gray-700 text-sm font-bold mb-1 dark:text-gray-300">Root directory</label>
-          <p class="text-xs text-gray-500 mb-1 dark:text-gray-400">{{ form.app_type === 'laravel-go' ? 'The repository directory used for builds.' : 'The active directory where your application code lives.' }}</p>
+          <p class="text-xs text-gray-500 mb-1 dark:text-gray-400">{{ ['laravel-go', 'laravel-rust'].includes(form.app_type) ? 'The repository directory used for builds.' : 'The active directory where your application code lives.' }}</p>
           <div class="flex items-center gap-2 min-w-0">
             <span class="text-sm font-mono text-gray-500 dark:text-gray-400 break-all">{{ activeRootPath }}</span>
             <span class="text-sm text-gray-400 dark:text-gray-500">/</span>
@@ -150,9 +153,9 @@
           </p>
         </div>
 
-        <div v-if="form.app_type === 'laravel-go'">
+        <div v-if="['laravel-go', 'laravel-rust'].includes(form.app_type)">
           <label class="block text-gray-700 text-sm font-bold mb-1 dark:text-gray-300">Web directory</label>
-          <code class="text-sm text-gray-500 dark:text-gray-400 break-all">{{ activeRootPath }}/.fluxo-go/current/public</code>
+          <code class="text-sm text-gray-500 dark:text-gray-400 break-all">{{ activeRootPath }}/{{ form.app_type === 'laravel-rust' ? '.fluxo-rust' : '.fluxo-go' }}/current/public</code>
         </div>
         <div v-else-if="form.app_type !== 'node' && form.app_type !== 'python'">
           <label class="block text-gray-700 text-sm font-bold mb-1 dark:text-gray-300">Web directory</label>
@@ -281,6 +284,7 @@ import SearchSelect from '../../components/SearchSelect.vue';
 import ErrorAlert from '../../components/ErrorAlert.vue';
 import NoticeBanner from '../../components/NoticeBanner.vue';
 import SiteGoCompilerSettings from '../../components/SiteGoCompilerSettings.vue';
+import SiteRustCompilerSettings from '../../components/SiteRustCompilerSettings.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -452,6 +456,12 @@ const onRepoChange = (value: string) => {
   else branches.value = [];
 };
 
+async function refreshRustSelection() {
+  const id = siteId;
+  const next = await apiClient.getSite(id, true);
+  if (id === siteId && site.value?.id === next.id) site.value = { ...site.value, rust_version: next.rust_version };
+}
+
 const fetchSite = async () => {
   if (!siteId) return;
   const request = ++siteRequestVersion;
@@ -530,7 +540,7 @@ const saveSettings = async () => {
   if (repoChanged || branchChanged) {
     const confirmed = await confirm({
       title: 'Update Repository',
-      message: `Changing the ${repoChanged && branchChanged ? 'repository and branch' : repoChanged ? 'repository' : 'branch'} ${form.value.app_type === 'laravel-go' ? 'will take effect on the next deployment' : 'will trigger a git sync on the server'}. Continue?`,
+      message: `Changing the ${repoChanged && branchChanged ? 'repository and branch' : repoChanged ? 'repository' : 'branch'} ${['laravel-go', 'laravel-rust'].includes(form.value.app_type) ? 'will take effect on the next deployment' : 'will trigger a git sync on the server'}. Continue?`,
       confirmText: 'Update',
       cancelText: 'Cancel',
       variant: 'danger',
@@ -551,7 +561,7 @@ const saveSettings = async () => {
     if (!repoChanged) delete payload.repository;
     if (!branchChanged) delete payload.branch;
     if (!['laravel', 'php', 'wordpress'].includes(appType)) delete payload.php_version;
-    if (appType === 'laravel-go') delete payload.web_root;
+    if (appType === 'laravel-go' || appType === 'laravel-rust') delete payload.web_root;
     if (appType === 'wordpress') {
       delete payload.repository;
       delete payload.branch;

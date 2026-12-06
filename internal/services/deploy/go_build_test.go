@@ -3,6 +3,7 @@ package deploy
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -47,5 +48,35 @@ func TestGoBuildEnvironmentSetsDefaultV8TargetAndPreservesExplicitOptions(t *tes
 	explicit := goBuildEnvironment([]string{"NODE_OPTIONS=--max-old-space-size=256"})
 	if !slices.Equal(explicit, []string{"NODE_OPTIONS=--max-old-space-size=256", "GOMEMLIMIT=512MiB"}) {
 		t.Fatalf("changed explicitly supplied Node options: %q", explicit)
+	}
+}
+
+func TestRustBuildCalibrationUsesSharedScopeAndVerifiedHighLimit(t *testing.T) {
+	if _, err := newRustBuildBudget(1279 * mib); err == nil {
+		t.Fatal("admitted below Rust calibration threshold")
+	}
+	budget, err := newRustBuildBudget(1362 * mib)
+	if err != nil || budget.maxBytes != 1234*mib || budget.highBytes != 1106*mib {
+		t.Fatalf("unexpected calibrated budget %+v, %v", budget, err)
+	}
+	cmd := budget.command("/tmp/fluxo-stage", &syscall.Credential{Uid: 1002, Gid: 1003})
+	for _, want := range []string{"--unit=fluxo-go-build.scope", "--property=RuntimeMaxSec=50min",
+		"--property=MemoryHigh=1159725056", "--property=MemoryMax=1293942784", "--property=MemorySwapMax=0", "--property=OOMPolicy=kill"} {
+		if !slices.Contains(cmd.Args, want) {
+			t.Errorf("scope lacks %s", want)
+		}
+	}
+}
+
+func TestRustDefaultsDoNotChangeSavedApplicationCommands(t *testing.T) {
+	const saved = "  # site-specific command\n./custom-build\n\n"
+	without := GenerateApplicationCommands("laravel-rust", false)
+	with := GenerateApplicationCommands("laravel-rust", true)
+	if !strings.Contains(without, "build --release --locked --quiet") || strings.Contains(without, "migrate --force") ||
+		!strings.Contains(with, "./app migrate --force") || strings.Contains(with, "artisan") {
+		t.Fatal("Rust defaults do not reflect the site's database selection")
+	}
+	if actual := NormalizeApplicationCommands("laravel-rust", saved, true); actual != saved {
+		t.Fatalf("saved Rust script was rewritten: %q", actual)
 	}
 }

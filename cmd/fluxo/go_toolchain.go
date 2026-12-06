@@ -24,44 +24,11 @@ func installGoToolchain(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
-	leaseID := ""
-	if len(args) == 3 {
-		if args[1] != "--installer-lease" || args[2] == "" {
-			return errors.New(usage)
-		}
-		leaseID = args[2]
-		if err := scheduler.VerifyInstallerLease(ctx, leaseID); err != nil {
-			return err
-		}
-	} else {
-		release, err := packages.Lifecycle(ctx, false)
-		if err != nil {
-			return err
-		}
-		defer release()
-		unlock, err := packages.Acquire(ctx)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	}
-	dirs, err := nodeToolchainDataDirs()
+	releaseHost, err := admitInstallerCompiler(ctx, args, usage)
 	if err != nil {
 		return err
 	}
-	for _, dir := range dirs {
-		if _, err := os.Stat(filepath.Join(dir, "fluxo.db")); err == nil {
-			if leaseID == "" {
-				if err := phpupdate.CheckInstallerDatabase(ctx, dir); err != nil {
-					return err
-				}
-			} else if err := phpupdate.VerifyInstallerUpgradeAfterStop(ctx, dir, leaseID, os.Stderr); err != nil {
-				return err
-			}
-		} else if !os.IsNotExist(err) {
-			return err
-		}
-	}
+	defer releaseHost()
 	release, err := gotoolchain.BootstrapRelease()
 	if err != nil {
 		return err
@@ -80,4 +47,54 @@ func installGoToolchain(args []string) error {
 	}
 	fmt.Println("Verified Laravel Go compiler", installed.Release.Version)
 	return nil
+}
+
+// admitInstallerCompiler preserves the installer's lease or the normal
+// exclusive lifecycle/package locks through a compiler publication.
+func admitInstallerCompiler(ctx context.Context, args []string, usage string) (_ func(), failure error) {
+	closeHost := func() {}
+	defer func() {
+		if failure != nil {
+			closeHost()
+		}
+	}()
+	leaseID := ""
+	if len(args) == 3 {
+		if args[1] != "--installer-lease" || args[2] == "" {
+			return nil, errors.New(usage)
+		}
+		leaseID = args[2]
+		if err := scheduler.VerifyInstallerLease(ctx, leaseID); err != nil {
+			return nil, err
+		}
+	} else {
+		release, err := packages.Lifecycle(ctx, false)
+		if err != nil {
+			return nil, err
+		}
+		closeHost = release
+		unlock, err := packages.Acquire(ctx)
+		if err != nil {
+			return nil, err
+		}
+		closeHost = func() { unlock(); release() }
+	}
+	dirs, err := nodeToolchainDataDirs()
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range dirs {
+		if _, err := os.Stat(filepath.Join(dir, "fluxo.db")); err == nil {
+			if leaseID == "" {
+				if err := phpupdate.CheckInstallerDatabase(ctx, dir); err != nil {
+					return nil, err
+				}
+			} else if err := phpupdate.VerifyInstallerUpgradeAfterStop(ctx, dir, leaseID, os.Stderr); err != nil {
+				return nil, err
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	return closeHost, nil
 }

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"fluxo/internal/database"
-	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelrust"
 	sitepkg "fluxo/internal/services/site"
 	"fluxo/internal/syscmd"
 )
@@ -27,14 +27,23 @@ func (s *Server) handleGetEnv() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		siteID, _ := strconv.Atoi(r.PathValue("id"))
 
-		var sitePath string
+		var sitePath, appType string
 		var cacheConfigAfterSave bool
-		err := database.DB.QueryRow("SELECT path, cache_config_after_env_save FROM sites WHERE id = ?", siteID).Scan(&sitePath, &cacheConfigAfterSave)
+		err := database.DB.QueryRow("SELECT path, cache_config_after_env_save, COALESCE(app_type, 'php') FROM sites WHERE id = ?", siteID).Scan(&sitePath, &cacheConfigAfterSave, &appType)
 		if err != nil {
 			http.Error(w, "Site not found", http.StatusNotFound)
 			return
 		}
 
+		if appType == laravelrust.AppType {
+			content, err := sitepkg.ReadRustEnvironment(sitePath)
+			if err != nil {
+				http.Error(w, "Could not read Laravel Rust environment", http.StatusConflict)
+				return
+			}
+			phpJSON(w, http.StatusOK, map[string]any{"content": content, "cache_config_after_save": false})
+			return
+		}
 		envPath := filepath.Join(sitePath, ".env")
 		content, err := os.ReadFile(envPath)
 		if err != nil {
@@ -80,6 +89,15 @@ func (s *Server) handleUpdateEnvWithCacheRunner(run func(context.Context, time.D
 		}
 		if req.CacheConfigAfterSave != nil {
 			cacheAfterSave = *req.CacheConfigAfterSave
+		}
+		if appType == laravelrust.AppType {
+			if err := sitepkg.SaveRustEnvironment(sitePath, req.Content); err != nil {
+				http.Error(w, "Could not save Laravel Rust environment: "+err.Error(), http.StatusConflict)
+				return
+			}
+			LogActivity(siteID, "env", "Updated environment variables")
+			phpJSON(w, http.StatusOK, map[string]string{"status": "saved", "cache_status": "skipped", "apply_status": "pending_restart"})
+			return
 		}
 		envPath := filepath.Join(sitePath, ".env")
 
@@ -128,7 +146,7 @@ func (s *Server) handleUpdateEnvWithCacheRunner(run func(context.Context, time.D
 			}
 		}
 		response := map[string]string{"status": "saved", "cache_status": "skipped"}
-		if appType == laravelgo.AppType {
+		if isCompiledLaravel(appType) {
 			response["apply_status"] = "pending_restart"
 		}
 		if cacheAfterSave && appType == "laravel" {

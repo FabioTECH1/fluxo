@@ -102,6 +102,8 @@ type Deployment struct {
 	FailureReason      string     `json:"failure_reason"`
 	GoCompiler         string     `json:"go_compiler_version,omitempty"`
 	GoCompilerVerified bool       `json:"go_compiler_verified,omitempty"`
+	RustCompiler       string     `json:"rust_compiler_version,omitempty"`
+	RustArtifactSHA256 string     `json:"rust_artifact_sha256,omitempty"`
 	StartedAt          *time.Time `json:"started_at"`
 	FinishedAt         *time.Time `json:"finished_at"`
 	CreatedAt          time.Time  `json:"created_at"`

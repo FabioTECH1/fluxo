@@ -1,0 +1,192 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"strconv"
+	"time"
+
+	"fluxo/internal/database"
+	"fluxo/internal/services/laravelgoruntime"
+	"fluxo/internal/services/laravelrust"
+	"fluxo/internal/services/rustupdate"
+	"github.com/google/uuid"
+)
+
+func isCompiledLaravel(appType string) bool {
+	return appType == "laravel-go" || appType == laravelrust.AppType
+}
+
+func writeLaravelRustFeatures(w http.ResponseWriter, id int, path, strategy string) {
+	var capabilities laravelrust.Capabilities
+	if release, err := laravelrust.ActiveRelease(path); err == nil {
+		capabilities, _ = laravelrust.InspectRelease(release)
+	}
+	connection, _ := laravelrust.EnvValue(path, "QUEUE_CONNECTION")
+	var schedulerCount int
+	_ = database.DB.QueryRow("SELECT COUNT(*) FROM crons WHERE site_id=? AND name=?", id, laravelrust.SchedulerName).Scan(&schedulerCount)
+	phpJSON(w, http.StatusOK, map[string]any{
+		"app_type": laravelrust.AppType, "deployment_strategy": strategy,
+		"laravel_rust_available": capabilities.Serve, "laravel_rust_version": capabilities.Version,
+		"scheduler_available": capabilities.Scheduler, "scheduler_enabled": schedulerCount > 0,
+		"queue_worker_available": capabilities.QueueWorker && (connection == "database" || connection == "redis" || connection == "sqs"),
+		"queue_worker_enabled":   laravelgoruntime.HasRole(id, laravelrust.QueueKind),
+		"queue_connection":       connection,
+	})
+}
+
+func (s *Server) withRustFeature(next http.HandlerFunc, feature string, enabled bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		var appType string
+		if database.DB.QueryRow("SELECT app_type FROM sites WHERE id=?", id).Scan(&appType) != nil || appType != laravelrust.AppType {
+			next(w, r)
+			return
+		}
+		if feature != "scheduler" && feature != "queue" {
+			http.Error(w, "This feature is unavailable for Laravel Rust", http.StatusUnprocessableEntity)
+			return
+		}
+		if feature == "scheduler" {
+			s.setLaravelGoScheduler(w, r, id, enabled)
+			return
+		}
+		if enabled {
+			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+			decoder.DisallowUnknownFields()
+			var request *struct{}
+			if err := decoder.Decode(&request); err != nil || request == nil || decoder.Decode(new(any)) != io.EOF {
+				http.Error(w, "Send an empty JSON object to enable the Rust queue worker", http.StatusBadRequest)
+				return
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		if err := laravelgoruntime.SetWorker(ctx, id, enabled); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		LogActivity(id, "feature", "Laravel Rust queue worker configuration updated")
+		if enabled {
+			w.WriteHeader(http.StatusCreated)
+		} else {
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+}
+
+func (s *Server) restartRustSite(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	config, err := laravelgoruntime.Load(id)
+	if err != nil || config.AppType != laravelrust.AppType {
+		http.Error(w, "Laravel Rust site not found", http.StatusNotFound)
+		return
+	}
+	if _, err := laravelrust.ActiveRelease(config.Path); err != nil {
+		http.Error(w, "Deploy the Laravel Rust application before restarting it", http.StatusConflict)
+		return
+	}
+	if err := laravelgoruntime.StartRoles(ctx, id); err != nil {
+		log.Printf("Laravel Rust restart for site %d: %v", id, err)
+		http.Error(w, "Laravel Rust did not restart successfully. Check the application and worker logs.", http.StatusConflict)
+		return
+	}
+	LogActivity(id, "runtime", "Restarted Laravel Rust application and managed worker")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func rustUpdateError(w http.ResponseWriter, err error) {
+	status := http.StatusConflict
+	if errors.Is(err, sql.ErrNoRows) {
+		status = http.StatusNotFound
+	}
+	phpJSON(w, status, map[string]string{"code": "rust_operation_unavailable", "message": err.Error()})
+}
+
+func (s *Server) rustUpdateRoutes() {
+	s.mux.HandleFunc("GET /api/v1/server/rust/updates", func(w http.ResponseWriter, r *http.Request) {
+		result, err := s.rustUpdates.Status(r.Context())
+		if err != nil {
+			rustUpdateError(w, err)
+			return
+		}
+		phpJSON(w, http.StatusOK, result)
+	})
+	s.mux.HandleFunc("POST /api/v1/server/rust/updates/check", func(w http.ResponseWriter, r *http.Request) {
+		var request struct{}
+		if !decodePHPRequest(w, r, &request) {
+			return
+		}
+		result, err := s.rustUpdates.Check(r.Context())
+		if err != nil {
+			rustUpdateError(w, err)
+			return
+		}
+		phpJSON(w, http.StatusOK, result)
+	})
+	s.mux.HandleFunc("POST /api/v1/server/rust/updates/review", func(w http.ResponseWriter, r *http.Request) {
+		var request rustupdate.Request
+		if !decodePHPRequest(w, r, &request) {
+			return
+		}
+		result, err := s.rustUpdates.Review(r.Context(), request)
+		if err != nil {
+			rustUpdateError(w, err)
+			return
+		}
+		phpJSON(w, http.StatusOK, result)
+	})
+	s.mux.HandleFunc("POST /api/v1/server/rust/updates/apply", func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			PlanID    string `json:"plan_id"`
+			RequestID string `json:"request_id"`
+		}
+		if !decodePHPRequest(w, r, &request) {
+			return
+		}
+		result, err := s.rustUpdates.Apply(r.Context(), request.PlanID, request.RequestID)
+		if err != nil {
+			rustUpdateError(w, err)
+			return
+		}
+		phpJSON(w, http.StatusAccepted, result)
+	})
+	s.mux.HandleFunc("GET /api/v1/server/rust/updates/operations/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if uuid.Validate(id) != nil {
+			http.Error(w, "Invalid Rust operation ID", http.StatusBadRequest)
+			return
+		}
+		result, err := rustupdate.GetOperation(id)
+		if err != nil {
+			rustUpdateError(w, err)
+			return
+		}
+		phpJSON(w, http.StatusOK, result)
+	})
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/rust/restart", s.restartRustSite)
+}
+
+func recoverRustToolchains(ctx context.Context) {
+	for {
+		recovery, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := rustupdate.Recover(recovery)
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		log.Printf("Rust toolchain recovery deferred: %v", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(15 * time.Second):
+		}
+	}
+}

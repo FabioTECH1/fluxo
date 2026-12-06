@@ -20,6 +20,10 @@ import (
 // executionMetadata runs before LoadConfig (which creates a production data
 // directory). These commands remain available when ordinary mutation is blocked.
 func executionMetadata(args []string) bool {
+	if len(args) == 1 && args[0] == "--supports-rust-toolchain" {
+		fmt.Fprintln(os.Stdout, "supported")
+		return true
+	}
 	if len(args) == 1 && args[0] == "--base-support" {
 		fmt.Fprintln(os.Stdout, bridge.BaseContract)
 		return true
@@ -291,6 +295,8 @@ func validateFixedCommandArguments(args []string) error {
 		return nil
 	}
 	counts := map[string]int{
+		"--supports-rust-toolchain":                 0,
+		"laravel-rust-build-plan":                   2,
 		"server-reboot-execute":                     1,
 		"--installer-renewal-withdrawal-support":    0,
 		"--installer-historical-withdrawal-support": 0,

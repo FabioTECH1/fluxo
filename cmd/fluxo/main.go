@@ -29,6 +29,7 @@ import (
 	"fluxo/internal/services/bootstrap"
 	"fluxo/internal/services/deploy"
 	"fluxo/internal/services/hostsystem"
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/nginx"
 	"fluxo/internal/services/nodetoolchain"
 	"fluxo/internal/services/nodeupdate"
@@ -74,6 +75,17 @@ func main() {
 	if err := validateFixedCommandArguments(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
+	}
+	if len(os.Args) == 4 && os.Args[1] == "laravel-rust-build-plan" {
+		if os.Geteuid() == 0 {
+			fmt.Fprintln(os.Stderr, "Rust build inspection must run without root privileges")
+			os.Exit(1)
+		}
+		if err := laravelrust.BuildPlan(os.Stdin, os.Stdout, os.Args[2], os.Args[3]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 	if executionMetadata(os.Args[1:]) {
 		return
@@ -505,6 +517,13 @@ func main() {
 			err = m.RunTransaction(os.Args[2])
 		}
 		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "rust-toolchain" {
+		if err := installRustToolchain(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

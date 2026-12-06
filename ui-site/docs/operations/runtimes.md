@@ -356,3 +356,26 @@ installed package only. For manual/unsupported installations or a failed
 The database runtime page reports MariaDB/MySQL, PostgreSQL, and Redis status and versions. Missing supported engines can be installed from the dashboard. Installed services can be started, stopped, or restarted.
 
 Stopping an engine immediately affects every application using it. Database engine removal is intentionally different from deleting an individual application database.
+
+## Rust
+
+For a fresh Fluxo installation, pass `--rust` to install the pinned Rust toolchain
+and GNU linker. On an existing server, use **Runtime > Rust**. The server also
+needs the Ubuntu `gcc` and `libc6-dev` packages. The runtime page shows when a
+linker prerequisite is missing. The catalog covers recent stable toolchains for
+native Linux amd64 and arm64. Each version includes Rust, Cargo and the native
+standard library.
+
+Fluxo verifies the Rust project’s detached OpenPGP signatures and component
+SHA-256 checksums against manifests from `static.rust-lang.org`. Its managed
+versions live under `/opt/fluxo/rust`. Installation can be reviewed separately
+from making a version the default for new sites or selecting it for an existing
+site. Compiler changes take effect at the next deployment. The default,
+site-pinned and deployment-recovery versions are retained.
+
+A first build may take a long time, especially with one CPU. Cached builds
+usually finish sooner. A light reference workload passed on one CPU and 2 GiB
+of RAM before the managed build cap was introduced. Admission measures available
+RAM and the active services, so a nominal RAM configuration alone does not
+establish room for a build. Keep disk space for installed toolchains, downloaded
+crates and each site’s compiled cache.

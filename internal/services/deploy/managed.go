@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelrust"
 )
 
 const (
@@ -26,6 +27,11 @@ fi`
 // restarts, and release cleanup are owned by Fluxo's managed lifecycle.
 func GenerateApplicationCommands(appType string, hasDatabase bool) string {
 	switch appType {
+	case laravelrust.AppType:
+		if !hasDatabase {
+			return laravelrust.ApplicationBuildCommands
+		}
+		return laravelrust.ApplicationCommands
 	case laravelgo.AppType:
 		if !hasDatabase {
 			return laravelgo.ApplicationBuildCommands

@@ -332,6 +332,12 @@ func (s *Server) phpMaintenanceGuard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Rust apply owns exclusive lifecycle and package admission, including
+		// the durable PHP/Node/Scheduler checks in its coordinator.
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/server/rust/updates/apply" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		// Traffic publication owns exclusive lifecycle admission itself so a
 		// running Certbot task can finish before its Nginx profile changes.
 		// Taking a shared lease here first would deadlock that exclusion.

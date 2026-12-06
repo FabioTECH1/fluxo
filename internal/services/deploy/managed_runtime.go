@@ -17,6 +17,7 @@ import (
 	"fluxo/internal/database"
 	"fluxo/internal/services/daemon"
 	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelrust"
 	sitepkg "fluxo/internal/services/site"
 	"fluxo/internal/syscmd"
 )
@@ -69,6 +70,9 @@ func exposeSiteEnvironment(path string, envMap map[string]string) error {
 }
 
 func runManagedRuntimeHooks(ctx context.Context, siteID int, deploymentID int64, strategy, appType, nodeMode string, appPort int, privKeyPath string, envMap map[string]string) (string, error) {
+	if appType == laravelrust.AppType {
+		return runLaravelRustRuntimeHook(ctx, siteID, deploymentID, privKeyPath, envMap)
+	}
 	if appType == laravelgo.AppType {
 		return runLaravelGoRuntimeHook(ctx, siteID, deploymentID, privKeyPath, envMap)
 	}

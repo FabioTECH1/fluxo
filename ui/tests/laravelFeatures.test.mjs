@@ -346,6 +346,8 @@ test('site creation keeps PHP defaults, enables Go after readiness, and clears G
     setup: (props, { slots }) => () => vue.h('section', [props.label, slots.default?.()]),
   };
   const Modal = await component('components/CreateSiteModal.vue', {
+      '../composables/useRustCompiler': { useRustCompiler: () => ({ status: vue.ref(null), error: vue.ref(''), refresh: async () => {} }) },
+      '../composables/useConfirm': { useConfirm: () => ({ confirm: async () => true }) },
     '../api/client': { apiClient: {
       get: () => readiness.promise,
       getSites: async () => [],
@@ -363,7 +365,7 @@ test('site creation keeps PHP defaults, enables Go after readiness, and clears G
   });
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/', component: box }, { path: '/runtime/go', component: box }],
+    routes: [{ path: '/', component: box }, { path: '/runtime/go', component: box }, { path: '/runtime/rust', component: box }],
   });
   await router.push('/');
   const h = host();
@@ -380,7 +382,7 @@ test('site creation keeps PHP defaults, enables Go after readiness, and clears G
 
   assert.equal(radio('laravel').checked, true);
   assert.equal(radio('laravel-go').props.disabled, true);
-  assert.match(radio('laravel-rust').props['aria-label'], /Coming soon/);
+  assert.match(radio('laravel-rust').props['aria-label'], /Check Rust setup/);
   assert.match(h.text(), /PHP Version/);
   readiness.resolve({ enabled: true, toolchain_ready: true });
   await settle();
@@ -414,6 +416,8 @@ for (const [engines, attach] of [[[],false], [['mysql'],false], [['postgres'],fa
       placeholder:p.placeholder,value:p.modelValue,onInput:event=>emit('update:modelValue',event.target.value),
     })};
     const Modal=await component('components/CreateSiteModal.vue',{
+      '../composables/useRustCompiler': { useRustCompiler: () => ({ status: vue.ref(null), error: vue.ref(''), refresh: async () => {} }) },
+      '../composables/useConfirm': { useConfirm: () => ({ confirm: async () => true }) },
       '../api/client':{apiClient:{
         get:async()=>({enabled:true,compiler_ready:true,frontend_ready:false,toolchain_ready:false}),
         getSites:async()=>[],
@@ -428,7 +432,7 @@ for (const [engines, attach] of [[[],false], [['mysql'],false], [['postgres'],fa
       './FormGroup.vue':box,'./SearchSelect.vue':search,'./ToggleSwitch.vue':toggle,
       './AppTypeIcon.vue':box,'./DomainConfigurationModal.vue':box,
     });
-    const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:box},{path:'/runtime/go',component:box}]});
+    const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:box},{path:'/runtime/go',component:box},{path:'/runtime/rust',component:box}]});
     await router.push('/');const h=host();app=h.renderer.createApp(Modal,{modelValue:true,'onSubmit-create':payload=>emitted.push(payload)});
     app.use(router);app.mount(h.root);await settle();await settle();
     const assign=(node,value)=>{assert.ok(node);node[Object.getOwnPropertySymbols(node).find(key=>key.description==='_assign')](value);};
@@ -476,6 +480,8 @@ test('Python and Node setup use plain Runtime and Check again links and retain r
   let app;t.after(()=>{app?.unmount();globalThis.window=oldWindow;globalThis.document=oldDocument;});
   const readiness={python:false,node:false,go:false};const reads=[];let failing='go';
   const Modal=await component('components/CreateSiteModal.vue',{
+      '../composables/useRustCompiler': { useRustCompiler: () => ({ status: vue.ref(null), error: vue.ref(''), refresh: async () => {} }) },
+      '../composables/useConfirm': { useConfirm: () => ({ confirm: async () => true }) },
     '../api/client':{apiClient:{get:async path=>{reads.push(path);const kind=path.includes('/python/')?'python':path.includes('/go/')?'go':'node';if(failing===kind)throw Error('Temporary setup check failure');return {toolchain_ready:readiness[kind],missing:[kind==='python'?'uv':'npm']};},invalidate(){},
       getSites:async()=>[],getDatabases:async()=>[],getDatabaseEngines:async()=>['mysql'],getPhpVersions:async()=>['8.4'],getSettings:async()=>({}),getGithubAccounts:async()=>[]}},
     '../types/domain':{classifyWWWDomain:async()=>({isSubdomain:false}),wwwRedirectSummary:()=>''},
@@ -529,4 +535,78 @@ test('Python and Node setup use plain Runtime and Check again links and retain r
   assert.ok(h.find(n=>n.type==='select'&&n.children.some(c=>String(c.text).includes('No databases for this engine'))));
   assert.equal(h.find(n=>n.type==='section').props['data-blocked'],true,'WordPress still requires its database');
 
+});
+
+test('Rust one-core selection can be declined without discarding site fields', async t => {
+  const oldWindow=globalThis.window, oldDocument=globalThis.document;
+  globalThis.window={addEventListener(){},removeEventListener(){}};
+  globalThis.document={addEventListener(){},removeEventListener(){}};
+  let app;
+  t.after(()=>{app?.unmount();globalThis.window=oldWindow;globalThis.document=oldDocument;});
+  const confirmations=[];
+  let accepted=false;
+  const status=vue.ref({ready:true,cpus:1,installed:[{version:'1.100.1',ready:true,default:true}]});
+  const Modal=await component('components/CreateSiteModal.vue',{
+    '../composables/useRustCompiler':{useRustCompiler:()=>({status,error:vue.ref(''),refresh:async()=>{}})},
+    '../composables/useConfirm':{useConfirm:()=>({confirm:async options=>{confirmations.push(options);return accepted;}})},
+    '../api/client':{apiClient:{
+      get:async()=>({compiler_ready:true}),getSites:async()=>[],getDatabases:async()=>[],
+      getDatabaseEngines:async()=>[],getPhpVersions:async()=>['8.4'],
+      getSettings:async()=>({default_php:'8.4'}),getGithubAccounts:async()=>[],
+    }},
+    '../types/domain':{classifyWWWDomain:async()=>({isSubdomain:false}),wwwRedirectSummary:()=>''},
+    '../composables/useToast':{useToast:()=>({addToast(){}})},
+    './BaseModal.vue':box,'./AppButton.vue':box,'./ErrorAlert.vue':box,
+    './FormGroup.vue':{props:['label'],setup:(p,{slots})=>()=>vue.h('section',[p.label,slots.default?.()])},
+    './SearchSelect.vue':box,'./ToggleSwitch.vue':box,'./AppTypeIcon.vue':box,'./DomainConfigurationModal.vue':box,
+  });
+  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:box},{path:'/runtime/go',component:box},{path:'/runtime/rust',component:box}]});
+  await router.push('/');
+  const h=host();app=h.renderer.createApp(Modal,{modelValue:true});app.use(router);app.mount(h.root);
+  await settle();
+  const domain=h.find(n=>n.props.placeholder==='example.com');
+  domain[Object.getOwnPropertySymbols(domain).find(key=>key.description==='_assign')]('saved.example.test');
+  await settle();
+  const rust=h.find(n=>n.props.name==='create-site-laravel-language'&&n.props.value==='laravel-rust');
+  const php=h.find(n=>n.props.name==='create-site-laravel-language'&&n.props.value==='laravel');
+  const choose=()=>rust.props.onChange({target:{checked:true,closest:()=>({querySelector:()=>php})}});
+  assert.equal(rust.props.disabled,false);
+  await choose();await settle();
+  assert.equal(confirmations[0].confirmText,'Continue with Rust');
+  assert.equal(confirmations[0].cancelText,'Choose another language');
+  assert.equal(domain.value,'saved.example.test');
+  assert.match(h.text(),/PHP Version/);
+  accepted=true;
+  await choose();await settle();
+  assert.equal(domain.value,'saved.example.test');
+  assert.match(h.text(),/Rust version/);
+  assert.match(h.text(),/Application Port/);
+  assert.doesNotMatch(h.text(),/PHP Version/);
+});
+
+test('Rust operation notifications reattach after sign-in and ignore an older session response', async t => {
+  const source=await readFile(new URL('../src/composables/useRustCompilerNotifications.ts',import.meta.url),'utf8');
+  const first=deferred();
+  const toasts=[],removed=[];
+  const snapshots=[first.promise,Promise.resolve({ready:true,installed:[],catalog:[],operation:{id:'active-operation',version:'1.100.1',action:'install',status:'running'}})];
+  const {useRustCompilerNotifications}=await load(source,{
+    '../api/client':{apiClient:{get:async()=>snapshots.shift()}},
+    './useToast':{useToast:()=>({
+      showToast:options=>toasts.push(options),updateToast(){},removeToast:id=>removed.push(id),
+    })},
+  });
+  const store=useRustCompilerNotifications();
+  t.after(()=>store.setSession(''));
+  store.setSession('old-session');
+  store.setSession('current-session');
+  await settle();
+  first.resolve({ready:false,installed:[],catalog:[]});
+  await settle();
+  assert.equal(store.snapshot.value.ready,true);
+  assert.equal(store.operation.value.id,'active-operation');
+  assert.deepEqual(toasts.map(toast=>toast.title),['Installing Rust 1.100.1']);
+  store.setSession('');
+  assert.equal(store.operation.value,null);
+  assert.equal(store.snapshot.value,null);
+  assert.deepEqual(removed,[1]);
 });

@@ -12,6 +12,7 @@ import (
 
 	"fluxo/internal/database"
 	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/site"
 	"fluxo/internal/syscmd"
 )
@@ -223,7 +224,7 @@ func (s *Server) handleSiteLogSourcesWithReader(readable func(string) bool) http
 
 		prov := site.Resolve(appType)
 		candidates := prov.LogSources(domain, sitePath, phpVer)
-		if appType == "node" || appType == "python" || appType == "laravel-go" {
+		if appType == "node" || appType == "python" || isCompiledLaravel(appType) {
 			rows, err := database.DB.Query("SELECT id, COALESCE(name, ''), COALESCE(managed_kind, '') FROM daemons WHERE site_id = ? ORDER BY id ASC", siteID)
 			if err == nil {
 				for rows.Next() {
@@ -239,7 +240,7 @@ func (s *Server) handleSiteLogSourcesWithReader(readable func(string) bool) http
 							Label: label + " Log",
 							Path:  fmt.Sprintf("/var/log/fluxo/fluxo-daemon-%d.log", daemonID),
 						}
-						if appType == laravelgo.AppType && kind == laravelgo.AppKind {
+						if (appType == laravelgo.AppType && kind == laravelgo.AppKind) || (appType == laravelrust.AppType && kind == laravelrust.AppKind) {
 							candidates = append([]site.LogSource{source}, candidates...)
 						} else {
 							candidates = append(candidates, source)

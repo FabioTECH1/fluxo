@@ -11,6 +11,8 @@ async function fixture(t,type){
  const FormGroup=await component('components/FormGroup.vue');
  const search={props:['modelValue','placeholder'],emits:['update:modelValue'],setup:(p,{emit})=>()=>vue.h('input',{placeholder:p.placeholder,value:p.modelValue,onInput:e=>emit('update:modelValue',e.target.value)})};
  const Modal=await component('components/CreateSiteModal.vue',{
+      '../composables/useRustCompiler': { useRustCompiler: () => ({ status: vue.ref(null), error: vue.ref(''), refresh: async () => {} }) },
+      '../composables/useConfirm': { useConfirm: () => ({ confirm: async () => true }) },
   '../api/client':{apiClient:{getSites:bypass=>{assert.equal(bypass,true);const d=deferred();lookups.push(d);return d.promise;},
    get:async()=>({enabled:true,toolchain_ready:true}),invalidate(){},getDatabases:async()=>[],getDatabaseEngines:async()=>[],getPhpVersions:async()=>['8.4'],getSettings:async()=>({}),getGithubAccounts:async()=>[{id:1,name:'Owner'}],getGithubRepos:async()=>[{full_name:'owner/app'}],getGithubBranches:async()=>[{name:'main'}]}},
   '../types/domain':{classifyWWWDomain:async()=>({isSubdomain:false,defaultRedirect:'none'}),wwwRedirectSummary:()=>''},

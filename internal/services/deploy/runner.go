@@ -76,6 +76,10 @@ func runDeploymentScript(ctx context.Context, siteID int, deploymentID int64, sc
 	// are supplied per deployment below; filtering inherited values also ensures
 	// legacy scripts cannot receive the retired FLUXO_DB_* credential variables.
 	env := os.Environ()
+	if budget != nil && budget.rust {
+		env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8"}
+	}
+
 	cleanEnv := []string{}
 	for _, e := range env {
 		if strings.HasPrefix(e, "HOME=") || strings.HasPrefix(e, "USER=") || strings.HasPrefix(e, "FLUXO_") {
@@ -92,7 +96,7 @@ func runDeploymentScript(ctx context.Context, siteID int, deploymentID int64, sc
 	if applicationScript != nil {
 		cleanEnv = append(cleanEnv, "FLUXO_APPLICATION_SCRIPT="+applicationScript.Name())
 	}
-	if budget != nil {
+	if budget != nil && !budget.rust {
 		cleanEnv = goBuildEnvironment(cleanEnv)
 	}
 	cmd.Env = cleanEnv
@@ -118,7 +122,7 @@ func runDeploymentScript(ctx context.Context, siteID int, deploymentID int64, sc
 	go func() { done <- cmd.Wait() }()
 
 	if budget != nil {
-		err = waitForGoBuild(ctx, cmd, done)
+		err = waitForGoBuild(ctx, cmd, done, budget.rust)
 	} else {
 		select {
 		case err = <-done:

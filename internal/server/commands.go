@@ -16,6 +16,7 @@ import (
 	"fluxo/internal/database"
 	"fluxo/internal/safeinput"
 	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelrust"
 	sitepkg "fluxo/internal/services/site"
 	"fluxo/internal/syscmd"
 )
@@ -188,7 +189,7 @@ func (s *Server) handleExecuteCommand() http.HandlerFunc {
 				return
 			}
 			resolved = appendWPCLIPath(resolved, resolvedRoot)
-		} else {
+		} else if appType != laravelrust.AppType {
 			resolved = resolveArtisanCommand(resolved, siteID)
 		}
 		parts := strings.Fields(resolved)
@@ -205,6 +206,15 @@ func (s *Server) handleExecuteCommand() http.HandlerFunc {
 				http.Error(w, "Deploy this Go site before running commands", http.StatusConflict)
 				return
 			}
+		}
+
+		if appType == laravelrust.AppType {
+			workingDir, err = laravelrust.ActiveRelease(sitePath)
+			if err != nil {
+				http.Error(w, "Deploy this Laravel Rust site before running commands", http.StatusConflict)
+				return
+			}
+			executable, args = "/usr/bin/env", append([]string{"APP_BASE_PATH=" + workingDir, executable}, args...)
 		}
 
 		if req.Stream {

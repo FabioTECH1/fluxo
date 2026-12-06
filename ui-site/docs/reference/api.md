@@ -1827,3 +1827,64 @@ States are `running`, `starting`, `stopped`, `failed` or `unknown`. The bounded 
 `GET /api/v1/system/activity` keeps the existing administrator authentication, optional `site_id`, bounded `limit` (1–100, default 50) and nonnegative `offset`, and its `{items,total,limit,offset}` response. Global/site feeds and pagination omit classified pure PHP discovery/repository-review completion entries, including older entries of those exact generated kinds. Existing rows and durable operation/event diagnostics are not deleted. Actual apply, repository changes, repair, rollback/recovery and their failure outcomes remain visible, as do security and ordinary create/edit/delete/deploy events. Node discovery already omits Activity; Nginx/Fluxo status checks do not emit it. Check failures remain in their runtime status/error/details endpoints.
 
 HTTP errors retain their status, JSON/text bodies and structured `code`/`details`. Dashboard formatting does not change those API contracts; clients should inspect the returned status and payload for recovery decisions. See [Errors](#errors).
+
+### Laravel Rust
+
+Laravel Rust sites use the authenticated site and deployment endpoints with
+`app_type: "laravel-rust"`. Send JSON to `POST /sites`. The fields and source
+account rules are the same as for [Laravel Go](#creating-and-deploying-laravel-go-sites).
+Rust also accepts `rust_version` as an exact installed stable version. With no
+version supplied, the site pins the server default when it is created. A valid,
+unused application port, a Git repository, managed standard deployment, and
+`/public` as the web root are required. The supplied version must be ready;
+a missing compiler or occupied port returns `409`. Invalid settings return
+`400`. Database attachment is optional.
+
+```json
+{"domain":"rust.example.test","app_type":"laravel-rust","repository":"example/storefront","branch":"main","app_port":18080,"rust_version":"1.100.1"}
+```
+
+Site responses include `rust_version` for the compiler pin. The site detail
+also reports `rust_deployed`. Deployment responses include
+`rust_compiler_version` and `rust_artifact_sha256` once a candidate reaches
+artifact validation. The digest identifies the observed file. The compiler
+field records the selected toolchain used for the deployment.
+
+Rust toolchain routes require `Authorization: Bearer <token>`. POST requests
+use `Content-Type: application/json`. Toolchain input never includes arbitrary
+URLs, archives, paths, or environment variables.
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| `GET /server/rust/updates` | No request fields | `200` host CPU count, build-tools readiness, signed catalog snapshot, installed versions, default, and the latest operation when present |
+| `POST /server/rust/updates/check` | Empty JSON object | `200` updated catalog and host status |
+| `POST /server/rust/updates/review` | `action`, exact stable `version`, and positive `site_id` only for `select`. Actions are `install`, `set_default`, `select`, and `remove`. | `200` five-minute `plan_id`, `expires_at`, requested action and optional previous version |
+| `POST /server/rust/updates/apply` | Current `plan_id` and distinct client UUID `request_id` | `202` with operation ID and status. Reusing the same request and plan IDs returns the original operation. |
+| `GET /server/rust/updates/operations/{id}` | Operation UUID | `200` operation with `running`, `completed`, or `failed` status and optional `message` |
+| `POST /sites/{id}/rust/restart` | Rust site ID | `204` after the app and enabled managed queue worker restart |
+
+```json
+{"action":"select","site_id":18,"version":"1.100.1"}
+```
+
+```json
+{"id":"9014bde2-473c-449f-bd53-574abc0890ed","action":"select","site_id":18,"version":"1.100.1","status":"completed"}
+```
+
+A stale review, conflicting build, missing compiler, or active maintenance
+returns `409`. For example, removing a selected compiler can return
+`{"code":"rust_operation_unavailable","message":"this Rust compiler is pinned to a site or retained for deployment recovery"}`.
+An unknown operation returns `404`, malformed JSON or an invalid operation
+UUID returns `400`, and unauthenticated requests return `401`.
+Updating the compiler catalog or installing a version does not redeploy sites.
+
+Feature responses use `laravel_rust_available`, `laravel_rust_version`,
+`queue_worker_available`, `queue_worker_enabled`, `queue_connection`,
+`scheduler_available`, and `scheduler_enabled`. Enable the compiled queue
+worker with an empty JSON object on the existing queue worker route and a
+configured asynchronous connection. Enabling it returns `201`. Disabling
+it returns `204`. The existing Scheduler routes publish and retire the
+guarded Rust command when it is available. Requests for unsupported PHP
+features or maintenance mode return `422`. Environment saves return
+`apply_status: "pending_restart"`. Commands run from the active artifact
+with `APP_BASE_PATH` set and return `409` until the first deployment.

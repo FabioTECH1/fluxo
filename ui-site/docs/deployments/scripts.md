@@ -49,7 +49,7 @@ Do not clone the repository, switch the `current` symlink, restart the managed N
 | `FLUXO_PHP` | Version-specific PHP executable |
 | `FLUXO_COMPOSER` | Composer invoked with the site PHP version |
 | `FLUXO_APP_TYPE` | `laravel`, `laravel-go`, `php`, `wordpress`, `node`, `python`, or `html` |
-| `FLUXO_APP_PORT` | Internal Laravel Go, Node.js, Python, or Octane port when applicable |
+| `FLUXO_APP_PORT` | Internal Laravel Go, Laravel Rust, Node.js, Python, or Octane port when applicable |
 
 Node sites additionally receive package-manager, install, build, start, preset, mode, and static-output variables.
 
@@ -81,6 +81,36 @@ or a remote database, configure the connection in Environment and add:
 
 Existing saved scripts stay as written. Fluxo verifies the candidate and restarts
 managed processes only after the application commands succeed.
+
+## Laravel Rust application commands
+
+Fluxo prepares the checkout and candidate before it runs the single application
+commands script. Cargo resolves the default application package and binary from
+the checked-in Cargo workspace and lockfile. Set `package.default-run` or
+`workspace.default-members` when multiple applications would be ambiguous.
+Use a compatible stable compiler in `rust-toolchain.toml` and meet the
+project’s Cargo `rust-version`.
+
+The default runs npm only for a project with `package.json`, using `npm ci`
+with a lockfile. It runs Cargo’s locked release build and copies `public/`,
+`resources/views/` and any enabled Inertia SSR build beside the executable.
+The candidate links the saved environment and storage. Rust’s filesystem
+router serves the configured public disk. The shared private disk remains
+outside `public/`.
+
+A database attached at creation adds `./app migrate --force` to the candidate
+script. For SQLite or an external database, set `DATABASE_URL` in Environment
+and add migrations to the application commands. PostgreSQL, MySQL/MariaDB
+and SQLite require the corresponding Laravel Rust Cargo feature. Laravel PHP
+Artisan commands do not apply.
+
+Fluxo keeps the existing runtime serving while the 50-minute build scope
+prepares a candidate. Cargo uses its normal job count unless the script
+sets `CARGO_BUILD_JOBS`. Go and Rust share one managed build scope. Activation
+briefly restarts the app and its enabled worker, checks HTTP health, and
+restores the previous artifact on an activation failure when recovery succeeds.
+Artifact rollback does not reverse database migrations. Changes to saved
+environment variables take effect on restart or deployment.
 
 ## Shell behavior
 

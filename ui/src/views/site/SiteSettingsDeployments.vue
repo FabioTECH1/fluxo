@@ -71,7 +71,7 @@
           />
         </div>
 
-        <ToggleSwitch :model-value="form.expose_env" label="Expose .env to deployment script" label-position="left"
+        <ToggleSwitch v-if="!isLaravelRust" :model-value="form.expose_env" label="Expose .env to deployment script" label-position="left"
           description="Make the site's environment variables available while the deployment script runs."
           :disabled="saving || converting"
           @update:model-value="toggleExposeEnv" />
@@ -120,20 +120,22 @@ let siteRequestVersion = 0;
 const isZeroDowntime = computed(() => site.value?.deployment_strategy === 'zero-downtime');
 const isManaged = computed(() => site.value?.deploy_script_mode === 'managed');
 const isLaravelGo = computed(() => site.value?.app_type === 'laravel-go');
+const isLaravelRust = computed(() => site.value?.app_type === 'laravel-rust');
 const deploymentStrategyDescription = computed(() => {
-  if (isLaravelGo.value) return 'Fluxo builds a new artifact while the current app runs, then restarts the app to activate it.';
+  if (isLaravelGo.value || isLaravelRust.value) return 'Fluxo builds a new artifact while the current app runs, then restarts the app to activate it.';
   return isZeroDowntime.value
     ? 'Each deployment creates a new release and atomically updates the current symlink.'
     : 'Deployments update the application directly in its site directory.';
 });
 const scriptDescription = computed(() => {
+  if (isLaravelRust.value) return 'Edit the commands that build the binary, prepare frontend assets, and run migrations. Rust builds can run for up to 50 minutes.';
   if (isLaravelGo.value) return 'Edit the commands that install dependencies, build frontend assets, compile the binary, and run migrations. Deployments are limited to 10 minutes.';
   return isManaged.value
     ? 'Commands run inside $FLUXO_DEPLOY_PATH after Fluxo prepares the repository or release. Deployments are limited to 10 minutes.'
     : 'The complete legacy Bash lifecycle. Deployments are limited to 10 minutes.';
 });
 const managedSteps = computed(() => {
-  if (isLaravelGo.value) {
+  if (isLaravelGo.value || isLaravelRust.value) {
     return ['Update repository', 'Prepare artifact and link shared files', 'Run application commands', 'Check and activate artifact', 'Run managed runtime hooks'];
   }
   return isZeroDowntime.value
@@ -141,9 +143,10 @@ const managedSteps = computed(() => {
     : ['Update repository in place', 'Run application commands', 'Run managed runtime hooks'];
 });
 const managedHooks = computed(() => {
-  if (isLaravelGo.value) {
-    const hooks = ['Restart the Laravel Go app and check /up'];
-    if (features.value?.queue_worker_enabled) hooks.push('Restart the Laravel Go queue worker');
+  if (isLaravelGo.value || isLaravelRust.value) {
+    const language = isLaravelRust.value ? 'Rust' : 'Go';
+    const hooks = [`Restart the Laravel ${language} app and check /up`];
+    if (features.value?.queue_worker_enabled) hooks.push(`Restart the Laravel ${language} queue worker`);
     hooks.push('Restore the previous artifact if activation fails');
     return hooks;
   }
@@ -157,6 +160,7 @@ const managedHooks = computed(() => {
 });
 
 const deployPlaceholder = computed(() => {
+  if (isLaravelRust.value) return '$FLUXO_RUST_BIN/cargo build --release --locked --quiet';
   if (isLaravelGo.value) return String.raw`# export GOMAXPROCS=2 # Optional: change build CPU parallelism.
 
 "$FLUXO_GO_COMPILER" mod download

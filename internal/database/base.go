@@ -97,7 +97,7 @@ func InitBaseDB(path string) (resultErr error) {
 	if networkErr != nil {
 		return networkErr
 	}
-	if _, networkErr = networkTx.Exec(SiteNetworkSchema + WordPressCronSchema + GoToolchainSchema); networkErr != nil {
+	if _, networkErr = networkTx.Exec(SiteNetworkSchema + WordPressCronSchema + GoToolchainSchema + RustToolchainSchema); networkErr != nil {
 		networkTx.Rollback()
 		return networkErr
 	}

@@ -10,6 +10,7 @@ import (
 
 	"fluxo/internal/database"
 	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelrust"
 	sitepkg "fluxo/internal/services/site"
 )
 
@@ -25,6 +26,10 @@ func (s *Server) handleGetFeatures() http.HandlerFunc {
 			return
 		}
 
+		if appType == laravelrust.AppType {
+			writeLaravelRustFeatures(w, siteID, sitePath, deploymentStrategy)
+			return
+		}
 		if appType == laravelgo.AppType {
 			s.writeLaravelGoFeatures(w, siteID, sitePath, deploymentStrategy)
 			return

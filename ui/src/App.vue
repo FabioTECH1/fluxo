@@ -291,6 +291,7 @@ import ServerSystemNotice from './components/ServerSystemNotice.vue';
 import PHPUpdateNotice from './components/PHPUpdateNotice.vue';
 import NodeUpdateNotice from './components/NodeUpdateNotice.vue';
 import GoUpdateNotice from './components/GoUpdateNotice.vue';
+import { useRustCompilerNotifications } from './composables/useRustCompilerNotifications';
 import NginxUpdateNotice from './components/NginxUpdateNotice.vue';
 import { apiClient } from './api/client';
 import { useTheme } from './composables/useTheme';
@@ -305,6 +306,9 @@ const { theme } = useTheme();
 const { addToast } = useToast();
 const { confirm } = useConfirm();
 const authStore = useAuthStore();
+const rustCompilerNotifications = useRustCompilerNotifications();
+watch(() => authStore.token, rustCompilerNotifications.setSession, { immediate: true });
+
 const deploymentsStore = useDeploymentsStore();
 const siteStore = useSiteStore();
 

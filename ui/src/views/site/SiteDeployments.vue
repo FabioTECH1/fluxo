@@ -111,6 +111,9 @@
             {{ selectedDeployment.go_compiler_verified ? 'Built with' : 'Selected compiler' }}
             <code>{{ selectedDeployment.go_compiler_version }}</code>
           </span>
+          <span v-if="selectedDeployment.rust_compiler_version" class="text-xs text-gray-500 dark:text-gray-400">
+            Selected compiler <code>Rust {{ selectedDeployment.rust_compiler_version }}</code>
+          </span>
         </div>
       </template>
       

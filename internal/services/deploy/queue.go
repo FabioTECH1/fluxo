@@ -16,6 +16,7 @@ import (
 	"fluxo/internal/safeinput"
 	"fluxo/internal/services/git"
 	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/site"
 	"fluxo/internal/services/siteexecution"
@@ -103,16 +104,16 @@ func (q *SiteQueue) workerLoop(siteID int) {
 
 // processDeployment runs a single deployment: updates status, executes script, records result.
 func processDeployment(deployID int64, siteID int) {
-	processDeploymentWithRunners(deployID, siteID, RunScript, runProtectedGoBuild)
+	processDeploymentWithRunners(deployID, siteID, RunScript, runProtectedGoBuild, runProtectedRustBuild)
 }
 
 type deploymentScriptRunner func(context.Context, int, int64, string, string, string, map[string]string, LogBroadcaster) (string, error)
 
 func processDeploymentWithRunner(deployID int64, siteID int, runScript deploymentScriptRunner) {
-	processDeploymentWithRunners(deployID, siteID, runScript, runScript)
+	processDeploymentWithRunners(deployID, siteID, runScript, runScript, runScript)
 }
 
-func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBuild deploymentScriptRunner) {
+func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBuild deploymentScriptRunner, rustBuild ...deploymentScriptRunner) {
 	releaseSite, admitted := siteexecution.Write(siteID)
 	if !admitted {
 		time.Sleep(time.Second)
@@ -254,6 +255,10 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 		failDeployment(deployID, "Laravel Go requires an enabled Go runtime, managed standard deployment and a valid loopback port.", "")
 		return
 	}
+	if appType == laravelrust.AppType && (strategy != "standard" || !managed || !safeinput.ValidatePortNumber(appPort)) {
+		failDeployment(deployID, "Laravel Rust requires managed standard deployment and a valid loopback port.", "")
+		return
+	}
 	var goSelection laravelgo.Selection
 	var goBuildPath string
 	if appType == laravelgo.AppType {
@@ -348,7 +353,7 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 	if targetCommitHash != "" {
 		envMap["FLUXO_TARGET_COMMIT"] = targetCommitHash
 	}
-	if exposeEnv {
+	if exposeEnv && appType != laravelrust.AppType {
 		if envErr := exposeSiteEnvironment(filepath.Join(sitePath, ".env"), envMap); envErr != nil {
 			reason := "Unable to expose the site environment: " + envErr.Error()
 			failDeployment(deployID, reason, "")
@@ -383,7 +388,16 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 		}
 	}
 	var output string
-	if appType == laravelgo.AppType {
+	if appType == laravelrust.AppType {
+		build := runProtectedRustBuild
+		if len(rustBuild) != 0 {
+			build = rustBuild[0]
+		}
+		output, err = buildLaravelRust(deployCtx, siteID, deployID, sitePath, targetCommitHash, privKeyPath, applicationCommands, envMap, runScript, build)
+		cancelDeployment()
+		deployCtx, cancelDeployment = context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancelDeployment()
+	} else if appType == laravelgo.AppType {
 		// Inspect the confirmed checkout before any dependency, frontend or
 		// compiler work, including after a repository-driven version change.
 		output, err = runScript(deployCtx, siteID, deployID, managedStandardCheckout(laravelgo.VerifyCheckout), "", privKeyPath, envMap, Broadcaster)
@@ -478,6 +492,14 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 			failureReason = healthErr.Error()
 			output += "\n" + appLabel + " application health check failed: " + healthErr.Error() + "\n"
 		}
+	}
+
+	if appType == laravelrust.AppType {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if err := cleanLaravelRustRelease(cleanupCtx, sitePath, releaseID, status == "success"); err != nil {
+			output += "\nWarning: Rust release cleanup was incomplete: " + err.Error() + "\n"
+		}
+		cancel()
 	}
 
 	// Fetch metadata after managed hooks because a critical ZDD runtime failure

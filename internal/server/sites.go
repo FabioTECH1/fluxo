@@ -25,6 +25,7 @@ import (
 	"fluxo/internal/services/deploy"
 	"fluxo/internal/services/git"
 	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/mysql"
 	"fluxo/internal/services/nginx"
 	"fluxo/internal/services/php"
@@ -34,6 +35,7 @@ import (
 )
 
 type CreateSiteRequest struct {
+	RustVersion        string `json:"rust_version,omitempty"`
 	Domain             string `json:"domain"`
 	WWWRedirect        string `json:"www_redirect"`
 	PHPVersion         string `json:"php_version"`
@@ -94,6 +96,9 @@ func shouldSyncRepositoryInPlace(strategy string) bool {
 }
 
 func validateDeploymentCompatibility(appType, strategy, repo string, appPort int, nodeMode string) error {
+	if appType == laravelrust.AppType && (strategy != "standard" || repo == "" || !safeinput.ValidatePortNumber(appPort)) {
+		return fmt.Errorf("Laravel Rust requires standard deployment, a repository and a valid unique app port")
+	}
 	if appType == laravelgo.AppType {
 		if !laravelgo.Enabled() {
 			return fmt.Errorf("Laravel Go is disabled. Check Runtime > Go.")
@@ -201,6 +206,16 @@ func (s *Server) handleGetSite() http.HandlerFunc {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
+		if site.AppType == laravelrust.AppType {
+			version, _ := laravelrust.SiteVersion(database.DB, id)
+			_, runtimeErr := laravelrust.ActiveRelease(site.Path)
+			json.NewEncoder(w).Encode(struct {
+				database.Site
+				RustVersion  string `json:"rust_version"`
+				RustDeployed bool   `json:"rust_deployed"`
+			}{site, version, runtimeErr == nil})
+			return
+		}
 		json.NewEncoder(w).Encode(site)
 	}
 }
@@ -445,12 +460,16 @@ func (s *Server) handleUpdateSite() http.HandlerFunc {
 		}
 
 		effectiveAppType := curAppType
-		if curAppType == laravelgo.AppType && req.DeployScriptMode != nil && *req.DeployScriptMode != deploy.ScriptModeManaged {
-			http.Error(w, "Laravel Go requires managed deployment", http.StatusBadRequest)
+		if curAppType == laravelrust.AppType && ((req.ExposeEnv != nil && *req.ExposeEnv) || (req.WebRoot != "" && req.WebRoot != "/public")) {
+			http.Error(w, "Laravel Rust uses its managed release and runtime environment", http.StatusBadRequest)
 			return
 		}
-		if curAppType == laravelgo.AppType && ((req.AppPort != nil && *req.AppPort != curAppPort) || req.BuildCommand != nil || req.StartCommand != nil || req.PackageManager != nil || req.AppDirectory != nil || req.NodeMode != nil || req.PythonPreset != nil || req.PythonEntrypoint != nil || req.StaticOutputDir != nil) {
-			http.Error(w, "Laravel Go runtime and build settings are fixed", http.StatusBadRequest)
+		if isCompiledLaravel(curAppType) && req.DeployScriptMode != nil && *req.DeployScriptMode != deploy.ScriptModeManaged {
+			http.Error(w, "Laravel Go and Rust require managed deployment", http.StatusBadRequest)
+			return
+		}
+		if isCompiledLaravel(curAppType) && ((req.AppPort != nil && *req.AppPort != curAppPort) || req.BuildCommand != nil || req.StartCommand != nil || req.PackageManager != nil || req.AppDirectory != nil || req.NodeMode != nil || req.PythonPreset != nil || req.PythonEntrypoint != nil || req.StaticOutputDir != nil) {
+			http.Error(w, "Managed Laravel runtime and build settings are fixed", http.StatusBadRequest)
 			return
 		}
 		effectiveStrategy := curStrategy
@@ -565,7 +584,7 @@ func (s *Server) handleUpdateSite() http.HandlerFunc {
 			http.Error(w, "Disable the Laravel queue worker before changing this site's app type", http.StatusBadRequest)
 			return
 		}
-		usesAppPort := (effectiveAppType == "node" && effectiveNodeMode == "server") || effectiveAppType == "python" || effectiveAppType == laravelgo.AppType ||
+		usesAppPort := (effectiveAppType == "node" && effectiveNodeMode == "server") || effectiveAppType == "python" || isCompiledLaravel(effectiveAppType) ||
 			((effectiveAppType == "laravel" || effectiveAppType == "php") && octaneEnabled)
 		if usesAppPort && effectiveAppPort > 0 {
 			var portOwnerCount int
@@ -625,7 +644,7 @@ func (s *Server) handleUpdateSite() http.HandlerFunc {
 			appPortToSave := 0
 			if effectiveAppType == "node" && effectiveNodeMode == "server" {
 				appPortToSave = *req.AppPort
-			} else if effectiveAppType == laravelgo.AppType {
+			} else if isCompiledLaravel(effectiveAppType) {
 				appPortToSave = curAppPort
 			} else if effectiveAppType == "python" {
 				appPortToSave = *req.AppPort
@@ -871,8 +890,8 @@ func (s *Server) handleUpdateSite() http.HandlerFunc {
 			if currentRepo != "" && currentBranch != "" {
 				if !safeinput.ValidateRepoFullName(currentRepo) || !safeinput.ValidateGitRef(currentBranch) {
 					log.Printf("Skipping repo sync for site %d due to invalid repository or branch configuration", id)
-				} else if effectiveAppType == laravelgo.AppType {
-					LogActivity(id, "repo_sync", "The next Laravel Go deployment will apply the updated source settings")
+				} else if isCompiledLaravel(effectiveAppType) {
+					LogActivity(id, "repo_sync", "The next deployment will apply the updated source settings")
 				} else if !shouldSyncRepositoryInPlace(currentStrategy) {
 					// Never mutate the active release or clone into the non-empty ZDD
 					// site root. The next deployment clones these settings into a new
@@ -1044,6 +1063,7 @@ func (st *sqliteTime) Scan(value interface{}) error {
 type siteListItem struct {
 	database.Site
 	LastDeployedAt *time.Time `json:"last_deployed_at"`
+	RustVersion    string     `json:"rust_version,omitempty"`
 }
 
 // handleListSites returns all sites ordered by newest first.
@@ -1066,7 +1086,7 @@ func (s *Server) handleListSites() http.HandlerFunc {
 					SELECT MAX(d.updated_at)
 					FROM deployments d
 					WHERE d.site_id = s.id AND d.status = 'success'
-				) AS last_deployed_at
+				) AS last_deployed_at, COALESCE((SELECT p.version FROM rust_site_compilers p WHERE p.site_id=s.id), '')
 			FROM sites s
 			ORDER BY s.id DESC
 		`)
@@ -1080,7 +1100,7 @@ func (s *Server) handleListSites() http.HandlerFunc {
 		for rows.Next() {
 			var item siteListItem
 			var lastDeployedAt sqliteTime
-			if err := rows.Scan(&item.ID, &item.Domain, &item.Path, &item.PHPVersion, &item.Repository, &item.Branch, &item.AppType, &item.AppPort, &item.NodePreset, &item.NodeMode, &item.PythonPreset, &item.PythonEntrypoint, &item.AppDirectory, &item.PackageManager, &item.BuildCommand, &item.StartCommand, &item.StaticOutputDir, &item.DeploymentStrategy, &item.SSLProvider, &item.SSLActive, &item.WebRoot, &item.PushToDeploy, &item.DeployScript, &item.DeployScriptMode, &item.ExposeEnv, &item.DBEngine, &item.DeletionStatus, &item.DeletionError, &item.DeletionStage, &item.DeletionDeleteDBs, &item.DeletionDatabaseIDs, &item.GithubAccountID, &item.WWWRedirect, &item.CreatedAt, &item.UpdatedAt, &lastDeployedAt); err != nil {
+			if err := rows.Scan(&item.ID, &item.Domain, &item.Path, &item.PHPVersion, &item.Repository, &item.Branch, &item.AppType, &item.AppPort, &item.NodePreset, &item.NodeMode, &item.PythonPreset, &item.PythonEntrypoint, &item.AppDirectory, &item.PackageManager, &item.BuildCommand, &item.StartCommand, &item.StaticOutputDir, &item.DeploymentStrategy, &item.SSLProvider, &item.SSLActive, &item.WebRoot, &item.PushToDeploy, &item.DeployScript, &item.DeployScriptMode, &item.ExposeEnv, &item.DBEngine, &item.DeletionStatus, &item.DeletionError, &item.DeletionStage, &item.DeletionDeleteDBs, &item.DeletionDatabaseIDs, &item.GithubAccountID, &item.WWWRedirect, &item.CreatedAt, &item.UpdatedAt, &lastDeployedAt, &item.RustVersion); err != nil {
 				log.Printf("Error scanning site row: %v", err)
 				continue
 			}
@@ -1298,8 +1318,12 @@ func (s *Server) handleCreateSite() http.HandlerFunc {
 				return
 			}
 		}
-		if req.AppType == laravelgo.AppType && (req.BuildCommand != "" || req.StartCommand != "" || req.PackageManager != "" || req.AppDirectory != "" || req.NodeMode != "" || req.NodePreset != "" || req.PythonPreset != "" || req.PythonEntrypoint != "" || req.StaticOutputDir != "") {
-			http.Error(w, "Laravel Go uses fixed build and runtime settings", http.StatusBadRequest)
+		if req.AppType == laravelrust.AppType && ((req.RustVersion != "" && !laravelrust.ValidVersion(req.RustVersion)) || (req.WebRoot != "" && req.WebRoot != "/public")) {
+			http.Error(w, "Choose an exact Rust version and use the managed public directory", http.StatusBadRequest)
+			return
+		}
+		if isCompiledLaravel(req.AppType) && (req.BuildCommand != "" || req.StartCommand != "" || req.PackageManager != "" || req.AppDirectory != "" || req.NodeMode != "" || req.NodePreset != "" || req.PythonPreset != "" || req.PythonEntrypoint != "" || req.StaticOutputDir != "") {
+			http.Error(w, "Laravel Go and Rust use fixed build and runtime settings", http.StatusBadRequest)
 			return
 		}
 		if err := validateDeploymentCompatibility(req.AppType, req.DeploymentStrategy, req.Repository, req.AppPort, req.NodeMode); err != nil {
@@ -1312,7 +1336,7 @@ func (s *Server) handleCreateSite() http.HandlerFunc {
 				return
 			}
 		}
-		usesAppPort := (req.AppType == "node" && req.NodeMode == "server") || req.AppType == "python" || req.AppType == laravelgo.AppType
+		usesAppPort := (req.AppType == "node" && req.NodeMode == "server") || req.AppType == "python" || isCompiledLaravel(req.AppType)
 		if usesAppPort {
 			var portOwnerCount int
 			if err := database.DB.QueryRow("SELECT COUNT(*) FROM sites WHERE app_port = ?", req.AppPort).Scan(&portOwnerCount); err != nil {
@@ -1509,6 +1533,13 @@ func (s *Server) handleCreateSite() http.HandlerFunc {
 		if id == 0 {
 			http.Error(w, "GitHub account disconnected while creating the site; refresh accounts and retry", http.StatusConflict)
 			return
+		}
+		if req.AppType == laravelrust.AppType {
+			if err := laravelrust.PinNewSite(ctx, database.DB, int(id), strings.TrimSpace(req.RustVersion)); err != nil {
+				_ = deleteIncompleteSiteRecord(id, req.Domain)
+				http.Error(w, "Could not pin this site's Rust compiler: "+err.Error(), http.StatusConflict)
+				return
+			}
 		}
 		if req.AppType == laravelgo.AppType {
 			if _, err := laravelgo.PinSite(ctx, database.DB, int(id), sitePath); err != nil {

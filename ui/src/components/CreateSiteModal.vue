@@ -49,7 +49,12 @@
                 language.disabled ? 'cursor-not-allowed text-gray-400 dark:text-gray-500' : 'cursor-pointer text-gray-800 dark:text-gray-100',
                 form.app_type === language.value ? 'bg-blue-50 dark:bg-blue-900/30' : 'bg-white dark:bg-gray-900',
               ]">
-              <input v-model="form.app_type" type="radio" name="create-site-laravel-language"
+              <input v-if="language.value === 'laravel-rust'" :checked="form.app_type === language.value" type="radio" name="create-site-laravel-language"
+                @change="chooseLaravelLanguage(language.value, $event)"
+                :value="language.value" :disabled="language.disabled"
+                :aria-label="language.hint ? language.label + ': ' + language.hint : language.label"
+                class="shrink-0 text-blue-600 focus:ring-blue-500">
+              <input v-else v-model="form.app_type" type="radio" name="create-site-laravel-language"
                 :value="language.value" :disabled="language.disabled"
                 :aria-label="language.hint ? language.label + ': ' + language.hint : language.label"
                 class="shrink-0 text-blue-600 focus:ring-blue-500">
@@ -65,6 +70,19 @@
               <button type="button" class="ml-2 text-blue-600 hover:underline dark:text-blue-400" @click="refreshGoRuntime">Check again</button>
             </template>
           </p>
+          <p v-if="!rustReady" class="mt-2 text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
+            <span class="font-medium text-amber-700 dark:text-amber-400">{{ rustError || 'A ready Rust compiler is required.' }}</span>
+            <RouterLink to="/runtime/rust" class="ml-1 text-blue-600 hover:underline dark:text-blue-400">Check Rust setup</RouterLink>
+            <button type="button" class="ml-2 text-blue-600 hover:underline dark:text-blue-400" @click="refreshRust(true)">Check again</button>
+          </p>
+        </FormGroup>
+        <FormGroup v-if="form.app_type === 'laravel-rust'" label="Rust version" for-attr="create-site-rust-version">
+          <select id="create-site-rust-version" v-model="rustVersion"
+            class="w-full rounded-lg border border-gray-200 px-3 py-2 dark:border-gray-600 dark:bg-gray-800">
+            <option v-for="version in rustCompilers" :key="version.version" :value="version.version">
+              Rust {{ version.version }}{{ version.default ? ' (default)' : '' }}
+            </option>
+          </select>
         </FormGroup>
       </div>
 
@@ -188,7 +206,7 @@
         </FormGroup>
       </div>
 
-      <div class="mb-5" v-if="(form.app_type === 'node' && form.node_mode === 'server') || form.app_type === 'laravel-go'">
+      <div class="mb-5" v-if="(form.app_type === 'node' && form.node_mode === 'server') || ['laravel-go', 'laravel-rust'].includes(form.app_type)">
         <FormGroup label="Application Port" for-attr="create-site-app-port" :error="applicationPortError" hint="App listening port.">
           <input id="create-site-app-port" v-model.number="form.app_port" type="number" min="1" max="65535" :aria-invalid="!!applicationPortError" :aria-describedby="applicationPortError ? 'create-site-app-port-error' : 'create-site-app-port-hint'" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow" placeholder="3000">
         </FormGroup>
@@ -322,7 +340,7 @@
           <p v-if="form.app_type === 'laravel' && zddEnabled" class="ml-14 mt-1 text-xs text-amber-600 dark:text-amber-400">Laravel Octane is unavailable while zero-downtime deployment is enabled.</p>
         </div>
 
-        <div class="mb-6" v-if="form.app_type !== 'node' && form.app_type !== 'python' && form.app_type !== 'laravel-go'">
+        <div class="mb-6" v-if="form.app_type !== 'node' && form.app_type !== 'python' && !['laravel-go', 'laravel-rust'].includes(form.app_type)">
           <FormGroup label="Web Directory">
             <input v-model="form.web_root" type="text" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow" placeholder="/public">
           </FormGroup>
@@ -384,6 +402,8 @@ import AppTypeIcon from './AppTypeIcon.vue';
 import DomainConfigurationModal from './DomainConfigurationModal.vue';
 import { classifyWWWDomain, wwwRedirectSummary } from '../types/domain';
 import type { GoRuntimeStatus } from '../types/goRuntime';
+import { useConfirm } from '../composables/useConfirm';
+import { useRustCompiler } from '../composables/useRustCompiler';
 import type { WWWRedirectBehavior } from '../types/domain';
 
 const { addToast } = useToast();
@@ -468,7 +488,7 @@ const pythonPresets = [
 ];
 
 const applicationFamily = computed({
-  get: () => form.value.app_type === 'laravel-go' ? 'laravel' : form.value.app_type,
+  get: () => ['laravel-go', 'laravel-rust'].includes(form.value.app_type) ? 'laravel' : form.value.app_type,
   set: (type: string) => { form.value.app_type = type; },
 });
 const selectedAppType = computed(() => appTypes.find(type => type.value === applicationFamily.value) || appTypes[0]);
@@ -551,9 +571,48 @@ const goRuntimeLoading = ref(false);
 const goRuntimeError = ref('');
 let goRuntimeRequest = 0;
 const goReady = computed(() => (goRuntime.value?.compiler_ready ?? goRuntime.value?.toolchain_ready) === true);
+const { status: rustStatus, error: rustError, refresh: refreshRust } = useRustCompiler();
+const { confirm: confirmRust } = useConfirm();
+const rustCompilers = computed(() => rustStatus.value?.installed.filter(version => version.ready) || []);
+const rustReady = computed(() => rustStatus.value?.ready === true && rustCompilers.value.length > 0);
+const rustVersion = ref('');
+let rustWarningPending = false;
+let rustWarningAccepted = false;
+
+async function chooseLaravelLanguage(language: string, event: Event) {
+  if (language === 'laravel-rust' && rustStatus.value?.cpus === 1 && !rustWarningAccepted) {
+    const input = event.target as HTMLInputElement;
+    input.checked = false;
+    const previous = input.closest('[role="radiogroup"]')?.querySelector<HTMLInputElement>(`input[value="${form.value.app_type}"]`);
+    if (previous) previous.checked = true;
+    if (rustWarningPending) return;
+    rustWarningPending = true;
+    try {
+      rustWarningAccepted = await confirmRust({
+        title: 'Rust builds on one CPU',
+        message: 'The first build can take a long time. Later builds usually finish faster when cached files are available. One CPU with 2 GiB of RAM passed our light-workload test. Leave memory available for running apps and disk space for the compiler and build cache.',
+        confirmText: 'Continue with Rust',
+        cancelText: 'Choose another language',
+      });
+    } finally { rustWarningPending = false; }
+    if (!rustWarningAccepted || !visible.value || applicationFamily.value !== 'laravel') {
+      previous?.focus();
+      return;
+    }
+    input.checked = true;
+  }
+  if (language === 'laravel-rust') {
+    rustVersion.value = rustCompilers.value.find(version => version.default)?.version || rustCompilers.value[0]?.version || '';
+  }
+  form.value.app_type = language;
+}
+
+const rustCreationBlocked = computed(() => form.value.app_type === 'laravel-rust' &&
+  (!rustReady.value || !rustCompilers.value.some(version => version.version === rustVersion.value) || !form.value.repository ||
+    !selectedAccountId.value || !form.value.app_port));
 const laravelLanguages = computed(() => [
   { label: 'PHP', value: 'laravel', disabled: false, hint: '' },
-  { label: 'Rust', value: 'laravel-rust', disabled: true, hint: 'Coming soon' },
+  { label: 'Rust', value: 'laravel-rust', disabled: !rustReady.value, hint: rustReady.value ? '' : 'Check Rust setup' },
   { label: 'Go', value: 'laravel-go', disabled: !goReady.value, hint: goReady.value ? '' : 'Check Go setup' },
 ]);
 
@@ -595,7 +654,7 @@ const databaseSelectionIncomplete = computed(() => {
 
 // Read the existing site list once when port-based creation opens. Comparing
 // locally keeps typing responsive and avoids a request for each keystroke.
-const requiresApplicationPort = computed(() => form.value.app_type === 'python' || form.value.app_type === 'laravel-go' ||
+const requiresApplicationPort = computed(() => form.value.app_type === 'python' || ['laravel-go', 'laravel-rust'].includes(form.value.app_type) ||
   (form.value.app_type === 'node' && form.value.node_mode === 'server'));
 const portSites = ref<{ app_port: number }[] | null>(null);
 const portSitesLoading = ref(false);
@@ -630,7 +689,7 @@ watch([visible, requiresApplicationPort], async ([open, required]) => {
   }
 }, { immediate: true });
 
-const siteCreationBlocked = computed(() => nodeCreationBlocked.value || pythonCreationBlocked.value || goCreationBlocked.value || applicationPortBlocked.value || databaseSelectionIncomplete.value || classifyingSiteDomain.value);
+const siteCreationBlocked = computed(() => nodeCreationBlocked.value || pythonCreationBlocked.value || goCreationBlocked.value || rustCreationBlocked.value || applicationPortBlocked.value || databaseSelectionIncomplete.value || classifyingSiteDomain.value);
 const normalizedSiteDomain = computed(() => form.value.domain.trim().toLowerCase());
 const effectiveWWWRedirect = computed<WWWRedirectBehavior>(() =>
   normalizedSiteDomain.value.startsWith('www.') || siteDomainIsSubdomain.value
@@ -821,7 +880,7 @@ const selectableDbEngines = computed(() => {
   return dbEngines.value;
 });
 
-const supportsDatabase = computed(() => ['laravel', 'laravel-go', 'php', 'wordpress', 'python'].includes(form.value.app_type));
+const supportsDatabase = computed(() => ['laravel', 'laravel-go', 'laravel-rust', 'php', 'wordpress', 'python'].includes(form.value.app_type));
 
 watch(() => form.value.app_type, (newType, oldType) => {
   if (oldType === 'laravel-go' || newType === 'laravel-go') {
@@ -832,12 +891,20 @@ watch(() => form.value.app_type, (newType, oldType) => {
     form.value.branch = 'main';
     branches.value = [];
   }
-  if (newType === 'laravel-go') {
+  if (newType === 'laravel-rust') {
+    setZddEnabled(false);
+    connectDb.value = false;
+    selectedDb.value = '';
+    selectedDbCredentials.value = { database: '', user: '', password: '' };
+    clearDatabaseSecrets();
+    form.value.db_engine = dbEngines.value[0] || '';
+    form.value.app_port = 8080;
+  } else if (newType === 'laravel-go') {
     setZddEnabled(false);
     connectDb.value = false;
     form.value.db_engine = dbEngines.value[0] || '';
     form.value.app_port = 8080;
-  } else if (oldType === 'laravel-go') {
+  } else if (oldType === 'laravel-go' || oldType === 'laravel-rust') {
     setZddEnabled(true);
     connectDb.value = false;
     form.value.db_engine = dbEngines.value[0] || '';
@@ -857,7 +924,7 @@ watch(() => form.value.app_type, (newType, oldType) => {
   } else {
     onZddToggle();
   }
-  if (newType === 'laravel' || newType === 'laravel-go' || newType === 'wordpress') {
+  if (newType === 'laravel' || newType === 'laravel-go' || newType === 'laravel-rust' || newType === 'wordpress') {
     form.value.web_root = '/public';
   } else if (newType === 'node') {
     form.value.web_root = '/';
@@ -876,7 +943,7 @@ watch(() => form.value.app_type, (newType, oldType) => {
     form.value.web_root = '/';
   }
 
-  if (!['laravel', 'laravel-go', 'php', 'wordpress', 'python'].includes(newType)) {
+  if (!['laravel', 'laravel-go', 'laravel-rust', 'php', 'wordpress', 'python'].includes(newType)) {
     connectDb.value = false;
     selectedDb.value = '';
     selectedDbCredentials.value = { database: '', user: '', password: '' };
@@ -1065,11 +1132,13 @@ const refreshAvailableDatabases = async () => {
 watch(visible, (isOpen) => {
   if (isOpen) {
     void refreshGoRuntime();
+    void refreshRust(true);
     void refreshAvailableDatabases();
     if (selectedAccountId.value) void onAccountChange();
     if (form.value.app_type === 'node') void refreshNodeRuntime();
     if (form.value.app_type === 'python') void refreshPythonRuntime();
   } else {
+    rustWarningAccepted = false;
     resetSiteCreationForm();
   }
 }, { immediate: true });
@@ -1182,6 +1251,10 @@ const submit = () => {
     error.value = 'Laravel Go needs compatible build tools, a source repository, and an application port.';
     return;
   }
+  if (rustCreationBlocked.value) {
+    error.value = 'Select a Rust version, a source repository, and an application port.';
+    return;
+  }
   if (zddEnabled.value && !form.value.repository) {
     error.value = 'Zero-downtime deployment requires a repository';
     return;
@@ -1235,7 +1308,8 @@ const submit = () => {
     delete payload.php_version;
     delete payload.install_composer;
   } else {
-    if (payload.app_type === 'laravel-go') {
+    if (['laravel-go', 'laravel-rust'].includes(payload.app_type)) {
+      if (payload.app_type === 'laravel-rust') payload.rust_version = rustVersion.value;
       delete payload.php_version;
       delete payload.install_composer;
     } else {

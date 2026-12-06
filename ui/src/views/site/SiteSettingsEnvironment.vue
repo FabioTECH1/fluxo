@@ -46,9 +46,11 @@
         <ToggleSwitch v-if="site?.app_type === 'laravel'" v-model="cacheConfig" label="Rebuild configuration cache after saving" label-position="left" :disabled="saving || !loaded"
           description="Run php artisan config:cache after saving. This preference is saved per site with Save environment." />
 
-        <NoticeBanner v-if="site?.app_type === 'laravel-go'" message="After saving, restart the app and its queue worker, or deploy, to apply the changes.">
+        <NoticeBanner v-if="['laravel-go', 'laravel-rust'].includes(site?.app_type)" message="After saving, restart the app and its queue worker, or deploy, to apply the changes.">
           <template #actions>
-            <AppButton variant="secondary" size="sm" :to="`/sites/${siteId}/processes/daemons`">Open processes</AppButton>
+            <AppButton v-if="site?.app_type === 'laravel-rust'" variant="secondary" size="sm" :disabled="!site.rust_deployed || saving || isDirty"
+              :loading="restarting" @click="restartRust">Restart application</AppButton>
+            <AppButton v-else variant="secondary" size="sm" :to="`/sites/${siteId}/processes/daemons`">Open processes</AppButton>
           </template>
         </NoticeBanner>
 
@@ -141,12 +143,29 @@ const fetchSite = async () => {
   } catch (e) {}
 };
 
+const restarting = ref(false);
+async function restartRust() {
+  const id = siteId;
+  if (!await confirm({
+    title: 'Restart Laravel Rust',
+    message: 'The app and its managed queue worker will restart to use the saved environment.',
+    confirmText: 'Restart application',
+  }) || id !== siteId) return;
+  restarting.value = true;
+  try {
+    await apiClient.post(`/api/v1/sites/${id}/rust/restart`, {});
+    addToast('Laravel Rust restarted', 'success');
+  } catch (cause) {
+    addToast(apiErrorMessage(cause, 'Couldn’t restart Laravel Rust.'), 'error');
+  } finally { restarting.value = false; }
+}
+
 const saveEnv = async () => {
   if (saving.value || loading.value || !loaded.value) return;
   saving.value = true;
   const requestedSiteId = siteId;
   const contentToSave = envContent.value;
-  const cacheAfterSave = site.value?.app_type === 'laravel-go' ? false : cacheConfig.value;
+  const cacheAfterSave = ['laravel-go', 'laravel-rust'].includes(site.value?.app_type) ? false : cacheConfig.value;
   const toastId = showToast({
     title: 'Saving environment',
     description: cacheAfterSave ? 'Saving the file and rebuilding the configuration cache. This may take a moment.' : 'This may take a moment.',

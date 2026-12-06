@@ -157,7 +157,7 @@
             <p class="text-xs text-gray-400 dark:text-gray-500">PHP</p>
             <p class="text-sm font-mono text-gray-700 dark:text-gray-300">{{ site.php_version || 'Not set' }}</p>
           </div>
-          <div v-if="(site.app_type === 'node' && site.node_mode === 'server') || site.app_type === 'python' || site.app_type === 'laravel-go'">
+          <div v-if="(site.app_type === 'node' && site.node_mode === 'server') || site.app_type === 'python' || ['laravel-go', 'laravel-rust'].includes(site.app_type)">
             <p class="text-xs text-gray-400 dark:text-gray-500">Application port</p>
             <p class="text-sm font-mono text-gray-700 dark:text-gray-300">{{ site.app_port }}</p>
           </div>
@@ -172,7 +172,7 @@
         </div>
       </div>
  
-      <LaravelGoFeatures v-if="site.app_type === 'laravel-go'" :key="id" :site-id="id"
+      <LaravelGoFeatures v-if="['laravel-go', 'laravel-rust'].includes(site.app_type)" :key="id" :site-id="id" :rust="site.app_type === 'laravel-rust'"
         :deployment-status="deployments[0]?.status" @changed="refreshGoProcesses" />
       <LaravelPHPFeatures v-else :controller="laravelFeatures" />
 
@@ -350,7 +350,7 @@ const refreshGoProcesses = () => {
 };
 const fetchSiteAndFeatures = async () => {
   await fetchSite();
-  if (site.value?.app_type !== 'laravel-go') await fetchFeatures();
+  if (!['laravel-go', 'laravel-rust'].includes(site.value?.app_type)) await fetchFeatures();
 };
 
 const fetchAllData = async () => {

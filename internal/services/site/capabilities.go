@@ -8,7 +8,7 @@ func NormalizeAppType(appType string) string {
 
 func IsValidAppType(appType string) bool {
 	switch NormalizeAppType(appType) {
-	case "php", "laravel", "laravel-go", "html", "node", "wordpress", "python":
+	case "php", "laravel", "laravel-go", "laravel-rust", "html", "node", "wordpress", "python":
 		return true
 	default:
 		return false
@@ -26,7 +26,7 @@ func UsesPHP(appType string) bool {
 
 func SupportsDatabase(appType string) bool {
 	switch NormalizeAppType(appType) {
-	case "php", "laravel", "laravel-go", "wordpress", "python":
+	case "php", "laravel", "laravel-go", "laravel-rust", "wordpress", "python":
 		return true
 	default:
 		return false
@@ -35,7 +35,7 @@ func SupportsDatabase(appType string) bool {
 
 func UsesReverseProxy(appType string) bool {
 	switch NormalizeAppType(appType) {
-	case "node", "python", "laravel-go":
+	case "node", "python", "laravel-go", "laravel-rust":
 		return true
 	default:
 		return false

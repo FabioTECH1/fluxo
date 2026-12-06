@@ -54,6 +54,8 @@ func Resolve(appType string) AppProvisioner {
 		return &LaravelApp{}
 	case "laravel-go":
 		return &LaravelGoApp{}
+	case "laravel-rust":
+		return &LaravelRustApp{}
 	case "php":
 		return &PHPApp{}
 	case "html":

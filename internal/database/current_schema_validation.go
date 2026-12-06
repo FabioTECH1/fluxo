@@ -74,8 +74,12 @@ func ValidateCurrentSchemaMode(ctx context.Context, q SchemaQueryer, collectAll 
 	if e != nil {
 		return e
 	}
+	missingRust, e := absentRustToolchainSchema(ctx, q)
+	if e != nil {
+		return e
+	}
 	for _, x := range objects {
-		if missingNetwork && siteNetworkObject(x.name) || wordpressCronTables == 0 && x.name == "wordpress_cron_settings" || missingGo && goToolchainObject(x.name) {
+		if missingNetwork && siteNetworkObject(x.name) || wordpressCronTables == 0 && x.name == "wordpress_cron_settings" || missingGo && goToolchainObject(x.name) || missingRust && rustToolchainObject(x.name) {
 			continue
 		}
 		if err = compareSchemaObject(ctx, q, ref, x); err != nil {
@@ -118,7 +122,7 @@ func ValidateCurrentSchemaMode(ctx context.Context, q SchemaQueryer, collectAll 
 	// Inline uniqueness constraints are not named indexes; compare their
 	// ordered key columns separately, including expression and partial indexes.
 	for _, x := range objects {
-		if x.kind != "table" || missingNetwork && siteNetworkObject(x.name) || wordpressCronTables == 0 && x.name == "wordpress_cron_settings" || missingGo && goToolchainObject(x.name) {
+		if x.kind != "table" || missingNetwork && siteNetworkObject(x.name) || wordpressCronTables == 0 && x.name == "wordpress_cron_settings" || missingGo && goToolchainObject(x.name) || missingRust && rustToolchainObject(x.name) {
 			continue
 		}
 		want, e := uniqueKeys(ctx, ref, x.name)
@@ -144,6 +148,15 @@ func ValidateCurrentSchemaMode(ctx context.Context, q SchemaQueryer, collectAll 
 		}
 		if existingGoSites {
 			return errors.New("Go sites are missing their saved compiler settings. Restore the original Fluxo database before continuing.")
+		}
+	}
+	if missingRust {
+		var existingRustSites bool
+		if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sites WHERE app_type='laravel-rust')").Scan(&existingRustSites); err != nil {
+			return err
+		}
+		if existingRustSites {
+			return errors.New("Rust sites are missing their saved compiler settings. Restore the original Fluxo database before continuing.")
 		}
 	}
 	var integrity string

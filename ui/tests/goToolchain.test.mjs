@@ -89,6 +89,7 @@ async function harness(t, scoped, initialStatus, site = fixture.site, info = fix
       '../composables/useGoCompilerUpdates': updates,
     });
     view = await component('views/site/SiteSettingsGeneral.vue', {
+      '../../components/SiteRustCompilerSettings.vue': { render: () => null },
       '../../components/AppTypeIcon.vue': box, '../../components/AppButton.vue': button,
       '../../components/BaseModal.vue': dialog, '../../components/FormGroup.vue': form,
       '../../components/SearchSelect.vue': box, '../../components/ErrorAlert.vue': box,

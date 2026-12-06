@@ -15,7 +15,9 @@ import (
 const deploymentSelectColumns = `id, site_id, commit_hash, commit_message, commit_author, branch,
 	trigger_source, target_commit_hash, status, output, failure_reason, created_at, updated_at, started_at, finished_at,
 	COALESCE((SELECT version FROM go_deployment_compilers WHERE deployment_id=deployments.id),''),
-	COALESCE((SELECT verified FROM go_deployment_compilers WHERE deployment_id=deployments.id),0)`
+	COALESCE((SELECT verified FROM go_deployment_compilers WHERE deployment_id=deployments.id),0),
+ COALESCE((SELECT version FROM rust_deployment_compilers WHERE deployment_id=deployments.id),''),
+ COALESCE((SELECT artifact_sha256 FROM rust_deployment_compilers WHERE deployment_id=deployments.id),'')`
 
 type deploymentScanner interface {
 	Scan(dest ...any) error
@@ -27,7 +29,7 @@ func scanDeployment(scanner deploymentScanner) (database.Deployment, error) {
 	if err := scanner.Scan(
 		&d.ID, &d.SiteID, &commitHash, &commitMessage, &commitAuthor, &branch,
 		&d.TriggerSource, &targetCommitHash, &d.Status, &output, &failureReason,
-		&d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt, &d.GoCompiler, &d.GoCompilerVerified,
+		&d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt, &d.GoCompiler, &d.GoCompilerVerified, &d.RustCompiler, &d.RustArtifactSHA256,
 	); err != nil {
 		return d, err
 	}

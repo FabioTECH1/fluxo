@@ -17,13 +17,14 @@
         <div>
           <input v-model="commandInput" type="text"
             class="w-full font-mono text-sm bg-white dark:bg-gray-800 dark:border-gray-700 border border-gray-200 rounded-lg px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow"
-            :placeholder="placeholder"
+            :placeholder="placeholder" :disabled="rustBeforeDeploy"
             @keyup.enter="runCommand" />
-          <p v-if="dirHint" class="text-xs text-gray-400 dark:text-gray-500 mt-1">Runs from {{ dirHint }} as fluxo</p>
+          <p v-if="rustBeforeDeploy" class="mt-1 text-xs text-gray-500 dark:text-gray-400">Deploy this Laravel Rust site before running commands.</p>
+          <p v-else-if="dirHint" class="text-xs text-gray-400 dark:text-gray-500 mt-1">Runs from {{ dirHint }} as fluxo</p>
         </div>
 
         <div class="flex items-center gap-3">
-          <AppButton variant="primary" :loading="running" @click="runCommand">
+          <AppButton variant="primary" :loading="running" :disabled="rustBeforeDeploy" @click="runCommand">
             {{ running ? 'Running...' : 'Run' }}
           </AppButton>
         </div>
@@ -100,6 +101,7 @@ const commandInput = ref('');
 const running = ref(false);
 const commands = ref<any[]>([]);
 const site = ref<any>(null);
+const rustBeforeDeploy = computed(() => site.value?.app_type === 'laravel-rust' && !site.value.rust_deployed);
 const selectedCommand = ref<any>(null);
 const showModal = ref(false);
 const currentPage = ref(1);
@@ -115,7 +117,7 @@ let siteFetchToken = 0;
 const placeholder = computed(() => {
   if (site.value?.app_type === 'wordpress') return 'wp core version';
   if (site.value?.app_type === 'laravel') return 'artisan route:list';
-  if (site.value?.app_type === 'laravel-go') return './app route:list';
+  if (site.value?.app_type === 'laravel-go' || site.value?.app_type === 'laravel-rust') return './app route:list';
   if (site.value?.app_type === 'php') return 'php -v';
   if (site.value?.app_type === 'html') return 'ls -la';
   if (site.value?.app_type === 'python') return '.venv/bin/python --version';
@@ -124,6 +126,7 @@ const placeholder = computed(() => {
 
 const dirHint = computed(() => {
   if (site.value?.path) {
+    if (site.value.app_type === 'laravel-rust') return `${site.value.path}/.fluxo-rust/current`;
     if (site.value.app_type === 'laravel-go') return `${site.value.path}/.fluxo-go/current`;
     const root = site.value.deployment_strategy === 'zero-downtime'
       ? `${site.value.path}/current`
@@ -270,6 +273,7 @@ const openCommand = (cmd: any) => {
 };
 
 const runCommand = async () => {
+  if (rustBeforeDeploy.value) return;
   const cmd = commandInput.value.trim();
   if (!cmd || running.value) return;
   running.value = true;

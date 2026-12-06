@@ -11,7 +11,7 @@ import { useToast } from '../composables/useToast';
 import type { LaravelFeatureControl, LaravelFeatureId } from '../utils/laravelFeatures';
 import LaravelFeaturesCard from './LaravelFeaturesCard.vue';
 
-const props = defineProps<{ siteId: string; deploymentStatus?: string }>();
+const props = defineProps<{ siteId: string; deploymentStatus?: string; rust?: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
 const { confirm } = useConfirm();
 const { addToast } = useToast();
@@ -72,6 +72,7 @@ async function toggle(feature: LaravelFeatureId, enabled: boolean) {
         ? enabled ? 'Enable maintenance mode? The site will display a 503 page to visitors.' : 'Disable maintenance mode? The site will return to normal operation.'
         : feature === 'scheduler'
           ? enabled ? 'Enable the Laravel Scheduler? Cron jobs will run on the defined schedule.' : 'Disable the Laravel Scheduler? Cron jobs will stop running.'
+          : props.rust ? enabled ? 'Enable the Laravel Rust queue worker?' : 'Disable the Laravel Rust queue worker? Queued jobs will wait until a worker starts.'
           : enabled ? 'Enable the database queue worker?' : 'Disable the database queue worker? Queued jobs will wait until a worker starts.',
       confirmText: enabled ? 'Enable' : 'Disable',
       variant: feature === 'maintenance' ? enabled ? 'danger' : 'info' : enabled ? 'info' : 'danger',
