@@ -102,3 +102,77 @@ func TestOfficialRustDistributionSignature(t *testing.T) {
 	}
 	t.Logf("verified Rust %s for %s, manifest SHA256 %s", release.Version, release.Target, release.ManifestSHA256)
 }
+
+func TestRustTarRequiresTerminatorPaddingAndConcreteDirectories(t *testing.T) {
+	const prefix = "cargo-release/cargo/"
+	makeTar := func(directory bool) []byte {
+		t.Helper()
+		var out bytes.Buffer
+		writer := tar.NewWriter(&out)
+		if directory {
+			if err := writer.WriteHeader(&tar.Header{Name: prefix + "bin/", Typeflag: tar.TypeDir, Mode: 0755}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, item := range []struct{ path, body string }{{"manifest.in", "dir:bin\n"}, {"bin/cargo", "inert"}} {
+			if err := writer.WriteHeader(&tar.Header{Name: prefix + item.path, Size: int64(len(item.body)), Mode: 0644}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := writer.Write([]byte(item.body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	check := func(data []byte) error {
+		t.Helper()
+		var compressed bytes.Buffer
+		writer := gzip.NewWriter(&compressed)
+		if _, err := writer.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return extractComponent(t.Context(), &compressed, t.TempDir(), prefix)
+	}
+	valid := makeTar(true)
+	if err := check(append(append([]byte(nil), valid...), make([]byte, 512)...)); err != nil {
+		t.Fatal(err)
+	}
+	for name, invalid := range map[string][]byte{
+		"no-blocks":         valid[:len(valid)-1024],
+		"one-block":         valid[:len(valid)-512],
+		"extra-data":        append(append([]byte(nil), valid...), 'x'),
+		"missing-directory": makeTar(false),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := check(invalid); err == nil {
+				t.Fatal("accepted incomplete or trailing tar data")
+			}
+		})
+	}
+}
+
+func TestRustStageRecoveryRefusesUnboundCollisionAndReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".install-existing")
+	if err := unboundStageAbsent(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := unboundStageAbsent(path); err == nil {
+		t.Fatal("pre-existing empty stage was accepted as operation-owned")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("collision was modified")
+	}
+	current := Identity{Device: 10, Inode: 3}
+	if !stageMatches(current, current) || stageMatches(current, Identity{Device: 10, Inode: 4}) || stageMatches(current, Identity{}) {
+		t.Fatal("published Rust tree was not bound to its recorded staging inode")
+	}
+}

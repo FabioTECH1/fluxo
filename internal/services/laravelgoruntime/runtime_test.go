@@ -62,8 +62,11 @@ func TestNewRustWorkerRollsBackPartialRoleConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.DB.Close(); database.DB = previous })
-	origGenerate, origReload, origRemove := generateRoleUnit, reloadRoleUnits, removeRoleUnit
-	t.Cleanup(func() { generateRoleUnit, reloadRoleUnits, removeRoleUnit = origGenerate, origReload, origRemove })
+	origGenerate, origReload, origRemove, origObserve := generateRoleUnit, reloadRoleUnits, removeRoleUnit, observeRustWorker
+	t.Cleanup(func() {
+		generateRoleUnit, reloadRoleUnits, removeRoleUnit, observeRustWorker = origGenerate, origReload, origRemove, origObserve
+	})
+	observeRustWorker = func(context.Context, int, string, string) (bool, bool, bool, error) { return false, false, false, nil }
 	if _, err := database.DB.Exec("INSERT INTO sites(id,domain,path,app_type,app_port) VALUES(1,'rust.test','/home/fluxo/rust.test','laravel-rust',8080)"); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +86,7 @@ func TestNewRustWorkerRollsBackPartialRoleConfiguration(t *testing.T) {
 			}
 			reloadRoleUnits = func(context.Context) error { return problem }
 			removeRoleUnit = func(context.Context, int) error { removed++; return nil }
-			if _, err := ensureRole(t.Context(), 1, config, true); !errors.Is(err, problem) {
+			if _, _, err := ensureRole(t.Context(), 1, config, true); !errors.Is(err, problem) {
 				t.Fatalf("expected failure, got %v", err)
 			}
 			var rows int
@@ -94,7 +97,7 @@ func TestNewRustWorkerRollsBackPartialRoleConfiguration(t *testing.T) {
 	}
 	generateRoleUnit = func(int, string, string, string, int, int, string) error { return nil }
 	reloadRoleUnits = func(context.Context) error { return nil }
-	id, err := ensureRole(t.Context(), 1, config, true)
+	id, _, err := ensureRole(t.Context(), 1, config, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +106,105 @@ func TestNewRustWorkerRollsBackPartialRoleConfiguration(t *testing.T) {
 	}
 	reloadRoleUnits = func(context.Context) error { return problem }
 	removeRoleUnit = func(context.Context, int) error { t.Fatal("existing worker cleanup"); return nil }
-	if _, err := ensureRole(t.Context(), 1, config, true); err == nil || !HasRole(1, "laravel_rust_queue") {
+	if _, _, err := ensureRole(t.Context(), 1, config, true); err == nil || !HasRole(1, "laravel_rust_queue") {
 		t.Fatal("an existing worker did not survive configuration failure")
+	}
+}
+
+func TestRustWorkerEnableAndReconcileOwnsOnlyItsNewUnit(t *testing.T) {
+	oldDB := database.DB
+	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.DB.Close(); database.DB = oldDB })
+	if _, err := database.DB.Exec("INSERT INTO sites(id,domain,path,app_type,app_port) VALUES(1,'rust.test','/home/fluxo/rust.test','laravel-rust',8080)"); err != nil {
+		t.Fatal(err)
+	}
+	oldCheck, oldFind, oldObserve := checkRustWorker, findRole, observeRustWorker
+	oldGenerate, oldReload, oldRemove := generateRoleUnit, reloadRoleUnits, removeRoleUnit
+	oldActive, oldEnable, oldHealthy := isRoleActive, enableAndStartRole, waitRoleHealthy
+	t.Cleanup(func() {
+		checkRustWorker, findRole, observeRustWorker = oldCheck, oldFind, oldObserve
+		generateRoleUnit, reloadRoleUnits, removeRoleUnit = oldGenerate, oldReload, oldRemove
+		isRoleActive, enableAndStartRole, waitRoleHealthy = oldActive, oldEnable, oldHealthy
+	})
+	var present, active, enabled bool
+	var additions, removals int
+	checkRustWorker = func(context.Context, Site) error { return nil }
+	observeRustWorker = func(context.Context, int, string, string) (bool, bool, bool, error) {
+		return present, active, enabled, nil
+	}
+	generateRoleUnit = func(int, string, string, string, int, int, string) error {
+		present = true
+		additions++
+		return nil
+	}
+	reloadRoleUnits = func(context.Context) error { return nil }
+	isRoleActive = func(context.Context, int) bool { return active }
+	enableAndStartRole = func(context.Context, int) error { active, enabled = true, true; return nil }
+	waitRoleHealthy = func(context.Context, int) error { return nil }
+	removeRoleUnit = func(context.Context, int) error {
+		removals++
+		present, active, enabled = false, false, false
+		return nil
+	}
+	if _, err := database.DB.Exec(`CREATE TRIGGER fail_promotion BEFORE UPDATE OF status ON daemons
+		WHEN old.status='rust_setup_pending' AND new.status='active'
+		BEGIN SELECT raise(ABORT,'injected promotion failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetWorker(t.Context(), 1, true); err == nil || !active || removals != 0 || WorkerSetupState(1) != "pending" {
+		t.Fatalf("worker start with interrupted promotion lost evidence: %v", err)
+	}
+	if _, err := database.DB.Exec("DROP TRIGGER fail_promotion"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileRustWorker(t.Context(), 1); err != nil || !HasRole(1, "laravel_rust_queue") || removals != 0 {
+		t.Fatalf("healthy worker was not promoted: %v", err)
+	}
+	problem := errors.New("fixture transient role lookup")
+	findRole = func(int, string) (int, int, error) { return 0, 0, problem }
+	if err := SetWorker(t.Context(), 1, true); !errors.Is(err, problem) || additions != 1 || removals != 0 {
+		t.Fatalf("role lookup error reached generation or cleanup: %v", err)
+	}
+	findRole = oldFind
+	waitRoleHealthy = func(context.Context, int) error { return problem }
+	if err := SetWorker(t.Context(), 1, true); !errors.Is(err, problem) || !active || removals != 0 || !HasRole(1, "laravel_rust_queue") {
+		t.Fatalf("reused worker failed health and was removed: %v", err)
+	}
+}
+
+func TestRustWorkerCleanupFailureStaysRecoverable(t *testing.T) {
+	oldDB := database.DB
+	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.DB.Close(); database.DB = oldDB })
+	if _, err := database.DB.Exec("INSERT INTO sites(id,domain,path,app_type,app_port) VALUES(1,'rust.test','/home/fluxo/rust.test','laravel-rust',8080)"); err != nil {
+		t.Fatal(err)
+	}
+	oldCheck, oldObserve := checkRustWorker, observeRustWorker
+	oldGenerate, oldReload, oldRemove := generateRoleUnit, reloadRoleUnits, removeRoleUnit
+	oldActive, oldEnable := isRoleActive, enableAndStartRole
+	t.Cleanup(func() {
+		checkRustWorker, observeRustWorker = oldCheck, oldObserve
+		generateRoleUnit, reloadRoleUnits, removeRoleUnit = oldGenerate, oldReload, oldRemove
+		isRoleActive, enableAndStartRole = oldActive, oldEnable
+	})
+	checkRustWorker = func(context.Context, Site) error { return nil }
+	observeRustWorker = func(context.Context, int, string, string) (bool, bool, bool, error) { return false, false, false, nil }
+	generateRoleUnit = func(int, string, string, string, int, int, string) error { return nil }
+	reloadRoleUnits = func(context.Context) error { return nil }
+	isRoleActive = func(context.Context, int) bool { return false }
+	startErr := errors.New("injected partial start")
+	cleanupErr := errors.New("injected failed cleanup")
+	enableAndStartRole = func(context.Context, int) error { return startErr }
+	removeRoleUnit = func(context.Context, int) error { return cleanupErr }
+	if err := SetWorker(t.Context(), 1, true); !errors.Is(err, startErr) || !errors.Is(err, cleanupErr) || WorkerSetupState(1) != "needs_recovery" {
+		t.Fatalf("partial worker state was hidden: %v", err)
+	}
+	removeRoleUnit = func(context.Context, int) error { return nil }
+	if err := ReconcileRustWorker(t.Context(), 1); err != nil || WorkerSetupState(1) != "" {
+		t.Fatalf("could not settle the owned failed setup: %v", err)
 	}
 }

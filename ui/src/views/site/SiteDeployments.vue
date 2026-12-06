@@ -173,7 +173,7 @@ let fetchInFlight = false;
 let fetchPending = false;
 const { confirm } = useConfirm();
 const { addToast } = useToast();
-const { logs: wsLogs, connect: wsConnect, disconnect: wsDisconnect, clear: wsClear } = useWebSocket();
+const { logs: wsLogs, connect: wsConnect, disconnect: wsDisconnect, clear: wsClear } = useWebSocket(512 * 1024);
 const terminalBox = ref<HTMLElement | null>(null);
 
 const isActiveDeployment = (deployment: any) =>

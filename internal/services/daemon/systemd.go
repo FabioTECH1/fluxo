@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"fluxo/internal/database"
@@ -121,6 +123,59 @@ WantedBy=multi-user.target
 // runtime maintenance to reject custom service files and lifecycle hooks.
 func NodeServiceDefinition(id int, command, directory string) string {
 	return renderServiceFile(id, 1, 1, "fluxo", directory, "", command, 1, 15, "SIGTERM")
+}
+
+// ObserveRustWorker verifies an exact generated unit before recovery performs
+// any operation on it. A row alone cannot authorize changes to a reused unit.
+func ObserveRustWorker(ctx context.Context, id int, command, directory string) (present, active, enabled bool, err error) {
+	name := daemonServiceName(id, 1)
+	installed, err := installedDaemonServiceNames(id)
+	if err != nil {
+		return false, false, false, err
+	}
+	if len(installed) > 1 || len(installed) == 1 && installed[0] != name {
+		return false, false, false, errors.New("Rust queue worker has unexpected systemd units")
+	}
+	path := filepath.Join("/etc/systemd/system", name)
+	info, statErr := os.Lstat(path)
+	if statErr == nil {
+		attrs, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || attrs.Uid != 0 || attrs.Nlink != 1 || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 16<<10 {
+			return false, false, false, errors.New("Rust queue worker unit needs ownership review")
+		}
+		want := renderServiceFile(id, 1, 1, "fluxo", directory, "", command, 1, 60, "SIGTERM")
+		unit, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return false, false, false, err
+		}
+		observed, inspectErr := unit.Stat()
+		raw, readErr := io.ReadAll(io.LimitReader(unit, (16<<10)+1))
+		closeErr := unit.Close()
+		if inspectErr != nil || !os.SameFile(info, observed) || errors.Join(readErr, closeErr) != nil || string(raw) != want {
+			return false, false, false, errors.New("Rust queue worker unit no longer matches its saved configuration")
+		}
+		present = true
+	} else if !os.IsNotExist(statErr) {
+		return false, false, false, statErr
+	}
+	out, err := syscmd.Run(ctx, 5*time.Second, "/usr/bin/systemctl", "show", name, "--property=LoadState,FragmentPath,DropInPaths,ActiveState,UnitFileState")
+	if err != nil {
+		return false, false, false, err
+	}
+	state := make(map[string]string)
+	for _, line := range strings.Split(out, "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok {
+			state[key] = value
+		}
+	}
+	if state["LoadState"] == "not-found" && state["FragmentPath"] == "" && state["DropInPaths"] == "" && state["ActiveState"] == "inactive" {
+		return present, false, false, nil
+	}
+	if !present || state["LoadState"] != "loaded" || state["FragmentPath"] != path || state["DropInPaths"] != "" {
+		return false, false, false, errors.New("Rust queue worker has a different active unit registration")
+	}
+	return present, state["ActiveState"] == "active", state["UnitFileState"] == "enabled", nil
 }
 
 // Pin branch-specific PHP commands independently of systemd's executable search path.

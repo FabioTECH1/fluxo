@@ -640,25 +640,6 @@ def inspect(cache, branch):
                 blocked_reasons=sorted(set(blocked)), policy_hash=policy_hash())
 
 
-@contextlib.contextmanager
-def system_lock():
-    deadline = time.monotonic() + 120
-    while True:
-        try:
-            apt_pkg.pkgsystem_lock()
-            break
-        except SystemError as error:
-            # RunMaintenance fixes LC_ALL=C.UTF-8. libapt refuses this lock
-            # for an interrupted dpkg journal too; waiting cannot repair it.
-            if "dpkg was interrupted" in str(error):
-                raise RuntimeError("The interrupted package journal requires operator repair before scoped PHP maintenance") from error
-            if time.monotonic() >= deadline:
-                raise RuntimeError("Package manager is busy; retry after its current operation finishes")
-            time.sleep(1)
-    try:
-        yield
-    finally:
-        apt_pkg.pkgsystem_unlock()
 
 
 class InstallProgress(apt.progress.base.InstallProgress):

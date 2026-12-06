@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"fluxo/internal/bridge"
 	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/packages"
 )
@@ -25,6 +28,10 @@ func installRustToolchain(args []string) error {
 	if dir := os.Getenv("FLUXO_DATA_DIR"); dir != "" && dir != "/var/lib/fluxo" {
 		return errors.New("Rust installer requires the canonical Fluxo data directory")
 	}
+	executable, err := os.Executable()
+	if err != nil || !rustInstallerCandidatePath(executable) {
+		return errors.New("Rust bootstrap requires the staged Fluxo installer candidate")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	release, err := admitInstallerCompiler(ctx, args, usage)
@@ -32,6 +39,9 @@ func installRustToolchain(args []string) error {
 		return err
 	}
 	defer release()
+	if err := bridge.BaseValidateFreshImage("/var/lib/fluxo", version); err != nil {
+		return err
+	}
 	unlock, err := packages.GoBuild(ctx)
 	if err != nil {
 		return err
@@ -47,13 +57,8 @@ func installRustToolchain(args []string) error {
 	if err != nil {
 		return err
 	}
-	existing, err := laravelrust.Installation(installerRustVersion)
-	if os.IsNotExist(err) {
-		if err := laravelrust.InstallDistribution(ctx, distribution); err != nil {
-			return err
-		}
-	} else if err != nil || existing.ManifestSHA256 != distribution.ManifestSHA256 {
-		return errors.New("existing Rust compiler does not match the pinned release receipt")
+	if err := laravelrust.InstallDistribution(ctx, distribution); err != nil {
+		return err
 	}
 	if err := laravelrust.Ready(ctx, installerRustVersion); err != nil {
 		return err
@@ -63,4 +68,12 @@ func installRustToolchain(args []string) error {
 	}
 	fmt.Println("Verified Laravel Rust compiler", installerRustVersion)
 	return nil
+}
+
+func rustInstallerCandidatePath(path string) bool {
+	if filepath.Clean(path) != path || filepath.Dir(path) != "/usr/local/bin" {
+		return false
+	}
+	name, ok := strings.CutPrefix(filepath.Base(path), ".fluxo-install.")
+	return ok && len(name) == 6 && !strings.ContainsAny(name, ". /\t\r\n")
 }

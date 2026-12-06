@@ -2,8 +2,11 @@ package maintenancetask
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -77,6 +80,23 @@ func installHelper() (string, error) {
 var qualifyRegistrationBackend = scheduler.QualifyCronBackend
 
 func Materialize(ctx context.Context, c Contract, database string, create bool) error {
+	return materialize(ctx, c, database, create, "")
+}
+
+func MaterializeOwnedApplication(ctx context.Context, c Contract, database, identity string) error {
+	if c.Kind != ApplicationJob || !validOwnedIdentity(identity) {
+		return errors.New("invalid application Scheduler registration identity")
+	}
+	return materialize(ctx, c, database, true, identity)
+}
+
+func validOwnedIdentity(identity string) bool {
+	id, err := uuid.Parse(identity)
+	return err == nil && identity == id.String()
+}
+
+func materialize(ctx context.Context, c Contract, database string, create bool, identity string) error {
+	owned := identity != ""
 	// Registration publication and installer snapshots share the lifecycle
 	// exclusion. Direct callers receive the same protection as startup reconcile.
 	release, err := packages.Lifecycle(ctx, true)
@@ -94,7 +114,7 @@ func Materialize(ctx context.Context, c Contract, database string, create bool) 
 		return err
 	}
 	if old, ok := j.Entries[c.ID]; ok {
-		if old.Contract != c || old.Database != database {
+		if old.Contract != c || old.Database != database || identity != "" && identity != old.Identity {
 			return errors.New("System-task registration changed; reconcile the existing registration before replacing it")
 		}
 		if !old.Enabled {
@@ -115,7 +135,10 @@ func Materialize(ctx context.Context, c Contract, database string, create bool) 
 	} else if busy {
 		return errors.New("new system-task registration is held for installer upgrade")
 	}
-	r := registration{Contract: c, Database: database, Identity: uuid.NewString(), Nonce: uuid.NewString(), Enabled: true, Predecessor: LegacyContent(c)}
+	if identity == "" {
+		identity = uuid.NewString()
+	}
+	r := registration{Contract: c, Database: database, Identity: identity, Nonce: uuid.NewString(), Enabled: true, Predecessor: LegacyContent(c)}
 	if err = withDatabase(ctx, r, false); err != nil {
 		return err
 	}
@@ -130,7 +153,7 @@ func Materialize(ctx context.Context, c Contract, database string, create bool) 
 		r.PredecessorAbsent = true
 	} else if err != nil {
 		return err
-	} else if string(raw) != r.Predecessor {
+	} else if owned || string(raw) != r.Predecessor {
 		return errors.New("System-task cron file differs from its exact generated command")
 	}
 	r.Boot, err = bootID()
@@ -201,11 +224,13 @@ func verifyRetainedHelper(r registration) error {
 	if filepath.Dir(r.Helper) != filepath.Join(stateRoot, "helpers") {
 		return errors.New("System-task helper namespace changed")
 	}
-	b, err := readRegular(r.Helper, 128<<20)
-	if err != nil {
+	hash := sha256.New()
+	if err := consumeRegular(r.Helper, 128<<20, false, func(reader io.Reader) (int64, error) {
+		return io.Copy(hash, reader)
+	}); err != nil {
 		return err
 	}
-	if digest(b) != filepath.Base(r.Helper) {
+	if hex.EncodeToString(hash.Sum(nil)) != filepath.Base(r.Helper) {
 		return errors.New("System-task helper content changed")
 	}
 	return nil

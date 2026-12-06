@@ -28,13 +28,16 @@ func writeLaravelRustFeatures(ctx context.Context, w http.ResponseWriter, id int
 		capabilities, _ = laravelrust.InspectRelease(release)
 	}
 	connection, _ := laravelrust.EnvValue(path, "QUEUE_CONNECTION")
-	schedulerEnabled, schedulerPending := rustSchedulerStatus(ctx, id, path)
+	schedulerConfigured, schedulerState := rustSchedulerStatus(ctx, id, path)
 	phpJSON(w, http.StatusOK, map[string]any{
 		"app_type": laravelrust.AppType, "deployment_strategy": strategy,
 		"laravel_rust_available": capabilities.Serve, "laravel_rust_version": capabilities.Version,
-		"scheduler_available": capabilities.Scheduler, "scheduler_enabled": schedulerEnabled, "scheduler_pending": schedulerPending,
+		"scheduler_available": capabilities.Scheduler, "scheduler_enabled": schedulerState == "ready",
+		"scheduler_configured": schedulerConfigured, "scheduler_state": schedulerState,
+		"scheduler_pending":      schedulerState == "pending_publication" || schedulerState == "pending_loader",
 		"queue_worker_available": capabilities.QueueWorker && (connection == "database" || connection == "redis" || connection == "sqs"),
 		"queue_worker_enabled":   laravelgoruntime.HasRole(id, laravelrust.QueueKind),
+		"queue_worker_setup":     laravelgoruntime.WorkerSetupState(id),
 		"queue_connection":       connection,
 	})
 }
@@ -167,11 +170,13 @@ func (s *Server) rustUpdateRoutes() {
 		if !decodePHPRequest(w, r, &request) {
 			return
 		}
-		if request.PlanID == request.RequestID || uuid.Validate(request.PlanID) != nil || uuid.Validate(request.RequestID) != nil {
+		plan, planErr := uuid.Parse(request.PlanID)
+		operation, operationErr := uuid.Parse(request.RequestID)
+		if planErr != nil || operationErr != nil || plan == operation {
 			http.Error(w, "Supply distinct Rust review and request UUIDs", http.StatusBadRequest)
 			return
 		}
-		result, err := s.rustUpdates.Apply(r.Context(), request.PlanID, request.RequestID)
+		result, err := s.rustUpdates.Apply(r.Context(), plan.String(), operation.String())
 		if err != nil {
 			rustUpdateError(w, err)
 			return
@@ -196,7 +201,7 @@ func (s *Server) rustUpdateRoutes() {
 
 func recoverRustToolchains(ctx context.Context) {
 	for {
-		recovery, cancel := context.WithTimeout(ctx, 5*time.Second)
+		recovery, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		err := rustupdate.Recover(recovery)
 		cancel()
 		if err == nil || ctx.Err() != nil {

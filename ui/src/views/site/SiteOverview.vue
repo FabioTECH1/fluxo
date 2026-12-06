@@ -227,7 +227,7 @@ const activity = ref<any[]>([]);
 const terminalBox = ref<HTMLElement | null>(null);
 const metrics = ref<any>({});
 
-const { logs, connect: wsConnect, disconnect: wsDisconnect } = useWebSocket();
+const { logs, connect: wsConnect, disconnect: wsDisconnect } = useWebSocket(512 * 1024);
 
 watch(logs, () => {
   nextTick(() => {

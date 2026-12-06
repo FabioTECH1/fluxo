@@ -2,7 +2,9 @@ package laravelrust
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,17 +67,17 @@ func TestProjectRustVersionAndToolchainAreIndependent(t *testing.T) {
 	}
 	write("Cargo.toml", "[package]\nname='sample'\nrust-version='1.99'\n")
 	write("rust-toolchain.toml", "# The deployment uses a tested compiler.\n[toolchain]\nchannel='1.100.1'\nprofile='minimal'\n")
-	if err := CheckToolchain(path, "1.100.1"); err != nil {
+	if err := CheckToolchainChannel(path, "1.100.1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckToolchain(path, "1.99.0"); err == nil || !strings.Contains(err.Error(), "requests Rust 1.100.1") {
+	if err := CheckToolchainChannel(path, "1.99.0"); err == nil || !strings.Contains(err.Error(), "requests Rust 1.100.1") {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if err := CheckToolchain(path, "1.98.0"); err == nil || !strings.Contains(err.Error(), "requires Rust 1.99.0") {
+	if err := checkMinimum("1.99", "1.98.0"); err == nil || !strings.Contains(err.Error(), "requires Rust 1.99.0") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	write("rust-toolchain.toml", "[toolchain]\nchannel='nightly'\n")
-	if err := CheckToolchain(path, "1.100.1"); err == nil {
+	if err := CheckToolchainChannel(path, "1.100.1"); err == nil {
 		t.Fatal("nightly was accepted")
 	}
 }
@@ -185,5 +187,98 @@ directory = "vendor"
 	}
 	if !strings.Contains(PrepareRelease, `export RUSTC_WRAPPER="" RUSTC_WORKSPACE_WRAPPER=""`) {
 		t.Fatal("managed Cargo wrappers were not disabled")
+	}
+}
+
+func TestRustOfflineSelectionChecksDefaultMemberAndReviewDrift(t *testing.T) {
+	cargo := os.Getenv("FLUXO_TEST_CARGO")
+	if cargo == "" {
+		t.Skip("set FLUXO_TEST_CARGO to an exact local Cargo executable")
+	}
+	root := t.TempDir()
+	const header = `[package]
+name = "root-tool"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.110"
+[workspace]
+members = ["web", "other"]
+default-members = ["web", "other"]
+resolver = "2"
+[workspace.package]
+rust-version = "`
+	const dependencies = `"
+[workspace.dependencies]
+backend = { package = "laravel-rust", version = "0.2.0" }
+`
+	assetFile(t, root, "Cargo.toml", header+"1.99"+dependencies)
+	assetFile(t, root, "web/Cargo.toml", `[package]
+name = "web"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+[target.'cfg(all(unix, target_os = "linux"))'.dependencies]
+backend.workspace = true
+`)
+	assetFile(t, root, "other/Cargo.toml", `[package]
+name = "other"
+version = "0.1.0"
+edition = "2021"
+[target.'cfg(windows)'.dependencies]
+backend.workspace = true
+`)
+	for _, path := range []string{"src/main.rs", "web/src/main.rs", "other/src/main.rs"} {
+		assetFile(t, root, path, "fn main() {}")
+	}
+	assetFile(t, root, "web/build.rs", `compile_error!("this code may not run during selection");`)
+	cache := t.TempDir()
+	const target = "x86_64-unknown-linux-gnu"
+	flags := map[string]bool{"unix": true, "target_os=\"linux\"": true}
+	read := func() cargoMetadata {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), cargo, "metadata", "--no-deps", "--offline", "--locked", "--format-version", "1")
+		cmd.Env = []string{"CARGO_HOME=" + cache, "HOME=" + cache, "PATH=/usr/bin:/bin", "RUSTC_WRAPPER=", "RUSTC_WORKSPACE_WRAPPER="}
+		cmd.Dir = root
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("offline Cargo selection: %v", err)
+		}
+		m, err := readCargoMetadata(bytes.NewReader(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	before, err := offlineSelectionDigest(root, "1.100.1", target, flags, read())
+	if err != nil || before == "" {
+		t.Fatalf("eligible web member incorrectly refused for the unrelated root tool: %s %v", before, err)
+	}
+	assetFile(t, root, "other/Cargo.toml", `[package]
+name = "other"
+version = "0.1.1"
+edition = "2021"
+[target.'cfg(windows)'.dependencies]
+backend.workspace = true
+`)
+	after, err := offlineSelectionDigest(root, "1.100.1", target, flags, read())
+	if err != nil || before == after {
+		t.Fatalf("workspace input change did not alter review identity: %v", err)
+	}
+	assetFile(t, root, "Cargo.toml", header+"1.101"+dependencies)
+	if _, err := offlineSelectionDigest(root, "1.100.1", target, flags, read()); err == nil || !strings.Contains(err.Error(), "requires Rust 1.101") {
+		t.Fatalf("incompatible inherited default-member requirement was not refused: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Cargo.lock")); !os.IsNotExist(err) {
+		t.Fatal("selection changed the repository lockfile")
+	}
+}
+
+func TestRustArtifactDigestObservesCancelledDeployment(t *testing.T) {
+	path := t.TempDir()
+	assetFile(t, path, "app", strings.Repeat("data", 1024))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := ArtifactDigest(ctx, path); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled deployment still hashed its candidate: %v", err)
 	}
 }

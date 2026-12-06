@@ -11,7 +11,8 @@ func TestRustProvisioningMergesDotEnvAndSupportsOptionalDatabase(t *testing.T) {
 	for _, engine := range []string{"", "mysql", "postgres"} {
 		t.Run(engine, func(t *testing.T) {
 			path := t.TempDir()
-			example := "# project settings\nAPP_NAME='Example Rust'\nAPP_KEY=base64:existing\nDATABASE_URL=postgres://sample:example@localhost/sample\nDB_WRITE_URL=postgres://sample:example@localhost/sample\nCUSTOM_APP_VALUE=true\n"
+			// Database defaults from the pinned Laravel Rust starter at 1f0686d.
+			example := "# project settings\nAPP_NAME='Example Rust'\nAPP_KEY=base64:existing\nDB_CONNECTION=postgres\nDATABASE_URL=postgres://postgres@127.0.0.1/laravel\nSESSION_DRIVER=database\nCACHE_STORE=database\nQUEUE_CONNECTION=database\nDB_WRITE_URL=postgres://sample:example@localhost/sample\nCUSTOM_APP_VALUE=true\n"
 			if e := os.WriteFile(filepath.Join(path, ".env.example"), []byte(example), 0600); e != nil {
 				t.Fatal(e)
 			}
@@ -42,6 +43,16 @@ func TestRustProvisioningMergesDotEnvAndSupportsOptionalDatabase(t *testing.T) {
 			}
 			if !strings.Contains(result, want) {
 				t.Fatalf("missing %q", want)
+			}
+			if !strings.Contains(result, "\nDB_CONNECTION="+engine+"\n") {
+				t.Fatalf("incorrect DB_CONNECTION for %q", engine)
+			}
+			if engine == "" {
+				for _, value := range []string{"SESSION_DRIVER=cookie", "CACHE_STORE=memory", "QUEUE_CONNECTION=sync"} {
+					if !strings.Contains(result, "\n"+value+"\n") {
+						t.Fatalf("disconnected site retained a database-backed setting: %s", value)
+					}
+				}
 			}
 			if e := os.WriteFile(filepath.Join(path, ".env"), []byte(result), 0640); e != nil {
 				t.Fatal(e)

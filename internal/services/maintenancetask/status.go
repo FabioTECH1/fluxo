@@ -138,3 +138,40 @@ func ConfigurationState(ctx context.Context, c Contract, dbPath string) string {
 	}
 	return "configured"
 }
+
+// ApplicationRegistrationState reports the durable registration and its
+// current loader acknowledgement. It does not write or simulate a receipt.
+func ApplicationRegistrationState(ctx context.Context, c Contract, dbPath, identity string) string {
+	unlock, err := gate(ctx, false)
+	if os.IsNotExist(err) {
+		if empty, err := absent(); err == nil && empty {
+			return "pending_publication"
+		}
+		return "needs_review"
+	}
+	if err != nil {
+		return "needs_review"
+	}
+	defer unlock()
+	j, err := read()
+	if err != nil {
+		return "needs_review"
+	}
+	r, ok := j.Entries[c.ID]
+	if !ok {
+		return "pending_publication"
+	}
+	if r.Contract != c || r.Database != dbPath || r.Identity != identity || !r.Enabled {
+		return "needs_review"
+	}
+	if !r.Published {
+		return "pending_publication"
+	}
+	if err := verifyRegistration(ctx, r); err != nil {
+		return "needs_review"
+	}
+	if err := requireCurrentLaunchAcknowledgement(ctx, r); err != nil {
+		return "pending_loader"
+	}
+	return "ready"
+}

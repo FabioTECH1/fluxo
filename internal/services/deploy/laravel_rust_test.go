@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"fluxo/internal/database"
 	"fluxo/internal/services/laravelrust"
 )
 
@@ -77,5 +78,57 @@ func TestRustDeploymentLogBoundsOutputRetainedOutsideBuildScope(t *testing.T) {
 	}
 	if log := writer.FullLog(); len(log) > 257<<10 || !strings.HasPrefix(log, "[managed] Earlier output") || !strings.HasSuffix(log, "end of output\n") {
 		t.Fatal("Rust log did not cap and disclose truncation")
+	}
+}
+
+func TestRustRollbackDoesNotFallBackToBranchOnMissingBindingOrReadFailure(t *testing.T) {
+	old := database.DB
+	if err := database.InitDB(filepath.Join(t.TempDir(), "db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.DB.Close(); database.DB = old })
+	db := database.DB
+	hash := strings.Repeat("a", 40)
+	if _, err := db.Exec("INSERT INTO sites(id,domain,path,app_type) VALUES(1,'rust.test','/home/fluxo/rust.test','laravel-rust')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO deployments(id,site_id,trigger_source,status,commit_hash,target_commit_hash)
+		VALUES(1,1,'manual','success',?,NULL),(2,1,'rollback','pending',NULL,?),(3,1,'manual','pending',NULL,NULL)`, hash, hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO rust_deployment_compilers(deployment_id,version,artifact_sha256,framework_version) VALUES(1,'1.100.1','digest','0.2.0')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rustDeploymentTarget(db, 1, 2); err == nil {
+		t.Fatal("unbound queued rollback was interpreted as a branch deployment")
+	}
+	if _, err := db.Exec("INSERT INTO rust_rollback_targets(deployment_id,target_id) VALUES(2,1)"); err != nil {
+		t.Fatal(err)
+	}
+	if target, err := rustDeploymentTarget(db, 1, 2); target != hash || err != nil {
+		t.Fatalf("bound rollback = %s, %v", target, err)
+	}
+	if target, err := rustDeploymentTarget(db, 1, 3); target != "" || err != nil {
+		t.Fatalf("ordinary deploy = %s, %v", target, err)
+	}
+	if _, err := db.Exec("DROP TABLE rust_rollback_targets"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rustDeploymentTarget(db, 1, 2); err == nil {
+		t.Fatal("database read error was interpreted as a branch deploy")
+	}
+}
+
+func TestRustMetadataKeepsExactHashWhenLogExceedsProbeLimit(t *testing.T) {
+	hash := strings.Repeat("a", 40)
+	probe := func(args ...string) (string, error) {
+		if args[0] == "rev-parse" {
+			return hash + "\n", nil
+		}
+		return "", errors.New("injected Git output exceeded the probe limit")
+	}
+	got, message, author := rustGitMetadata(probe)
+	if got != hash || message != "" || author != "" {
+		t.Fatalf("large metadata erased or changed the observed commit: %q %q %q", got, message, author)
 	}
 }

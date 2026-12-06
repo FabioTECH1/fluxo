@@ -25,7 +25,9 @@ import (
 )
 
 //go:embed apt_bridge.py
-var aptBridge string
+var phpAPTBridge string
+
+var aptBridge = packages.APTNativeLock + "\n" + phpAPTBridge
 
 var repositoryCredentials = regexp.MustCompile(`(?i)(https?://)[^/@\s]+:[^/@\s]+@`)
 var repositoryQueries = regexp.MustCompile(`(?i)(https?://[^\s?#]+)[?#][^\s]+`)

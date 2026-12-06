@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,53 @@ import (
 	"fluxo/internal/services/laravelrust"
 )
 
+func rustDeploymentTarget(db *sql.DB, siteID int, deploymentID int64) (string, error) {
+	var trigger, hash, sourceHash, status, version string
+	var sourceID, sourceSite int
+	err := db.QueryRow(`SELECT COALESCE(d.trigger_source,'manual'),COALESCE(d.target_commit_hash,''),
+		COALESCE(t.target_id,0),COALESCE(src.site_id,0),COALESCE(src.commit_hash,''),COALESCE(src.status,''),COALESCE(c.version,'')
+		FROM deployments d
+		LEFT JOIN rust_rollback_targets t ON t.deployment_id=d.id
+		LEFT JOIN deployments src ON src.id=t.target_id
+		LEFT JOIN rust_deployment_compilers c ON c.deployment_id=src.id
+		WHERE d.id=? AND d.site_id=?`, deploymentID, siteID).
+		Scan(&trigger, &hash, &sourceID, &sourceSite, &sourceHash, &status, &version)
+	if err != nil {
+		return "", err
+	}
+	if trigger == "rollback" {
+		if sourceID == 0 || sourceSite != siteID || status != "success" || !validRustCommit(hash) || hash != sourceHash || !laravelrust.ValidVersion(version) {
+			return "", errors.New("rollback requires an exact retained deployment and compiler")
+		}
+		return hash, nil
+	}
+	if sourceID != 0 || hash != "" {
+		return "", errors.New("ordinary Rust deployment unexpectedly has a rollback target")
+	}
+	return "", nil
+}
+
+func validRustCommit(hash string) bool {
+	if len(hash) != 40 && len(hash) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(hash)
+	return err == nil && strings.ToLower(hash) == hash
+}
+
+func rustGitMetadata(probe func(...string) (string, error)) (hash, message, author string) {
+	id, err := probe("rev-parse", "--verify", "HEAD")
+	if err != nil || !validRustCommit(strings.TrimSpace(id)) {
+		return "", "", ""
+	}
+	hash = strings.TrimSpace(id)
+	metadata, err := probe("log", "--no-notes", "--no-show-signature", "-1", "--format=%s%x00%an", hash)
+	if err == nil {
+		message, author, _ = strings.Cut(strings.TrimSpace(metadata), "\x00")
+	}
+	return hash, message, author
+}
+
 func buildLaravelRust(ctx context.Context, siteID int, deploymentID int64, path, targetCommit, key, commands string, env map[string]string, checkout, build deploymentScriptRunner) (string, error) {
 	checkoutCtx, cancelCheckout := context.WithTimeout(ctx, 10*time.Minute)
 	output, err := checkout(checkoutCtx, siteID, deploymentID, managedStandardCheckout(laravelrust.VerifyCheckout()), "", key, env, Broadcaster)
@@ -26,10 +74,7 @@ func buildLaravelRust(ctx context.Context, siteID int, deploymentID int64, path,
 	if err != nil {
 		return output, err
 	}
-	version, err := laravelrust.SiteVersion(database.DB, siteID)
-	if err != nil {
-		return output, errors.New("select a Rust compiler in site settings")
-	}
+	var version string
 	if targetCommit != "" {
 		version, err = laravelrust.RollbackVersion(database.DB, siteID, deploymentID, targetCommit)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -38,14 +83,22 @@ func buildLaravelRust(ctx context.Context, siteID int, deploymentID int64, path,
 		if err != nil {
 			return output, err
 		}
+	} else {
+		version, err = laravelrust.SiteVersion(database.DB, siteID)
+		if err != nil {
+			return output, errors.New("select a Rust compiler in site settings")
+		}
 	}
 	if err := laravelrust.NativeLinkerReady(ctx); err != nil {
 		return output, err
 	}
 	if err := laravelrust.Ready(ctx, version); err != nil {
+		if ctx.Err() != nil {
+			return output, ctx.Err()
+		}
 		return output, laravelrust.ToolchainConflict(version)
 	}
-	if err := laravelrust.CheckToolchain(path, version); err != nil {
+	if err := laravelrust.CheckToolchainChannel(path, version); err != nil {
 		return output, err
 	}
 	url, err := laravelrust.EnvValue(path, "DATABASE_URL")
@@ -106,7 +159,7 @@ func runLaravelRustRuntimeHook(ctx context.Context, siteID int, deploymentID int
 		(laravelgoruntime.HasRole(siteID, laravelrust.QueueKind) && !capabilities.QueueWorker) {
 		return "", errors.New("candidate lacks a Laravel Rust command required by an enabled feature")
 	}
-	digest, err := laravelrust.ArtifactDigest(path)
+	digest, err := laravelrust.ArtifactDigest(ctx, path)
 	if err != nil {
 		return "", err
 	}

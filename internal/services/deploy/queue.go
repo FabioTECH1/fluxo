@@ -16,6 +16,7 @@ import (
 	"fluxo/internal/safeinput"
 	"fluxo/internal/services/git"
 	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelgoruntime"
 	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/site"
@@ -244,9 +245,23 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 		}
 	}
 
-	// Check if this is a rollback deployment
 	var targetCommitHash string
-	database.DB.QueryRow("SELECT target_commit_hash FROM deployments WHERE id = ?", deployID).Scan(&targetCommitHash)
+	if appType == laravelrust.AppType {
+		targetCommitHash, err = rustDeploymentTarget(database.DB, siteID, deployID)
+		if err != nil {
+			failDeployment(deployID, "Could not verify Laravel Rust deployment and rollback inputs: "+err.Error(), "")
+			return
+		}
+		recovery, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		err = laravelgoruntime.ReconcileRustWorker(recovery, siteID)
+		cancel()
+		if err != nil {
+			failDeployment(deployID, "Could not recover Laravel Rust queue worker: "+err.Error(), "")
+			return
+		}
+	} else {
+		database.DB.QueryRow("SELECT target_commit_hash FROM deployments WHERE id = ?", deployID).Scan(&targetCommitHash)
+	}
 
 	// Database configuration belongs to the site's environment file after
 	// provisioning. Deployments deliberately do not infer or rewrite DB_* values.
@@ -517,14 +532,21 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 		gitPath = filepath.Join(sitePath, "current")
 	}
 	if repo != "" {
-		commitLog, _ := syscmd.RunEnvAsUser(context.Background(), 5*time.Second, "fluxo", []string{"HOME=/home/fluxo"}, "git", "-C", gitPath, "log", "-1", "--format=%H|%s|%an")
-		parts := strings.SplitN(strings.TrimSpace(commitLog), "|", 3)
-		if len(parts) == 3 {
-			commitHash = parts[0]
-			commitMessage = parts[1]
-			commitAuthor = parts[2]
+		if appType == laravelrust.AppType {
+			probe := func(args ...string) (string, error) {
+				return syscmd.RunApplicationProbeEnv(deployCtx, 5*time.Second, "fluxo", gitPath, []string{"GIT_CONFIG_NOSYSTEM=1"}, "/usr/bin/git", args...)
+			}
+			commitHash, commitMessage, commitAuthor = rustGitMetadata(probe)
 		} else {
-			commitHash = strings.TrimSpace(commitLog)
+			commitLog, _ := syscmd.RunEnvAsUser(context.Background(), 5*time.Second, "fluxo", []string{"HOME=/home/fluxo"}, "git", "-C", gitPath, "log", "-1", "--format=%H|%s|%an")
+			parts := strings.SplitN(strings.TrimSpace(commitLog), "|", 3)
+			if len(parts) == 3 {
+				commitHash = parts[0]
+				commitMessage = parts[1]
+				commitAuthor = parts[2]
+			} else {
+				commitHash = strings.TrimSpace(commitLog)
+			}
 		}
 	}
 	if status == "failed" && failureReason != "" && !strings.Contains(output, failureReason) {

@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
+	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 )
 
@@ -99,20 +101,34 @@ func copyAsset(source, destination *os.File, entry os.DirEntry) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
+	if !singleRegular(info) {
 		return errors.New("runtime assets must be regular files")
 	}
-	output, err := confinedOpen(destination, name, unix.O_WRONLY|unix.O_CREAT|unix.O_TRUNC|unix.O_NONBLOCK, 0644)
+	var existing unix.Stat_t
+	err = unix.Fstatat(int(destination.Fd()), name, &existing, unix.AT_SYMLINK_NOFOLLOW)
+	if err == nil && (existing.Mode&unix.S_IFMT != unix.S_IFREG || existing.Nlink != 1) {
+		return errors.New("runtime asset destination is unsafe")
+	}
+	if err != nil && !errors.Is(err, unix.ENOENT) {
+		return err
+	}
+	temp := ".fluxo-asset-" + uuid.NewString()
+	output, err := confinedOpen(destination, temp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0644)
 	if err != nil {
 		return err
 	}
-	outInfo, err := output.Stat()
-	if err != nil || !outInfo.Mode().IsRegular() {
-		output.Close()
-		return errors.New("runtime asset destination is unsafe")
-	}
+	fd := int(destination.Fd())
+	defer unix.Unlinkat(fd, temp, 0)
 	_, err = io.Copy(output, input)
-	return errors.Join(err, output.Close())
+	if err := errors.Join(err, output.Close()); err != nil {
+		return err
+	}
+	return unix.Renameat(fd, temp, fd, name)
+}
+
+func singleRegular(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && info.Mode().IsRegular() && st.Nlink == 1
 }
 
 // PrepareAssets removes the previous generated SSR bundle before frontend
@@ -144,7 +160,11 @@ func CopyAssets(checkout, candidate, project, frontend string, ssr bool) error {
 		return err
 	}
 	defer root.Close()
-	dest, err := openDirectory(candidate)
+	path, err := filepath.Rel(checkout, candidate)
+	if err != nil || path != filepath.Join(ReleaseDirectory, "releases", filepath.Base(path)) || !releaseID.MatchString(filepath.Base(path)) {
+		return errors.New("invalid Rust runtime asset destination")
+	}
+	dest, err := confinedOpen(root, path, unix.O_RDONLY|unix.O_DIRECTORY, 0)
 	if err != nil {
 		return err
 	}
@@ -164,6 +184,9 @@ func CopyAssets(checkout, candidate, project, frontend string, ssr bool) error {
 			return err
 		}
 	}
+	if ssr {
+		return verifySSRBundle(dest, "bootstrap/ssr/app.js")
+	}
 	return nil
 }
 
@@ -177,14 +200,8 @@ func copyAssetDirectory(root, dest *os.File, from, to string, required bool) err
 	}
 	defer source.Close()
 	if required {
-		bundle, err := confinedOpen(source, "app.js", unix.O_RDONLY|unix.O_NONBLOCK, 0)
-		if err != nil {
-			return fmt.Errorf("SSR requires a freshly built bootstrap/ssr/app.js: %w", err)
-		}
-		info, err := bundle.Stat()
-		bundle.Close()
-		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return errors.New("SSR requires a nonempty bootstrap/ssr/app.js")
+		if err := verifySSRBundle(source, "app.js"); err != nil {
+			return err
 		}
 	}
 	target, err := assetDestination(dest, to)
@@ -195,11 +212,24 @@ func copyAssetDirectory(root, dest *os.File, from, to string, required bool) err
 	return copyAssetTree(source, target)
 }
 
+func verifySSRBundle(root *os.File, path string) error {
+	bundle, err := confinedOpen(root, path, unix.O_RDONLY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return fmt.Errorf("SSR requires a freshly built bootstrap/ssr/app.js: %w", err)
+	}
+	defer bundle.Close()
+	info, err := bundle.Stat()
+	if err != nil || !singleRegular(info) || info.Size() == 0 {
+		return errors.New("SSR requires a nonempty bootstrap/ssr/app.js")
+	}
+	return nil
+}
+
 func SSREnabled(value string) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "true", "1", "yes", "on", "(true)":
 		return true, nil
-	case "", "false", "0", "no", "off", "(false)":
+	case "", "false", "0", "no", "off", "(false)", "null", "(null)", "empty", "(empty)":
 		return false, nil
 	default:
 		return false, errors.New("INERTIA_SSR must be a boolean")

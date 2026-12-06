@@ -2,6 +2,7 @@ package laravelrust
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"debug/elf"
 	"encoding/json"
@@ -9,10 +10,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
+	"text/scanner"
 
 	"github.com/pelletier/go-toml/v2"
 	"golang.org/x/mod/semver"
@@ -24,38 +28,17 @@ var targetName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$`)
 
 func ValidVersion(v string) bool { return exactVersion.MatchString(v) }
 
-// CheckToolchain reads source requirements without executing repository code.
-func CheckToolchain(path, version string) error {
+func CheckToolchainChannel(path, version string) error {
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	data, err := readRegular(root, "Cargo.toml", 1<<20)
-	if err != nil {
-		return fmt.Errorf("read Cargo.toml: %w", err)
-	}
-	var manifest struct {
-		Package struct {
-			Minimum any `toml:"rust-version"`
-		}
-		Workspace struct {
-			Package struct {
-				Minimum string `toml:"rust-version"`
-			}
-		}
-	}
-	if err := toml.Unmarshal(data, &manifest); err != nil {
-		return errors.New("Cargo.toml is invalid")
-	}
-	requirement, _ := manifest.Package.Minimum.(string)
-	if requirement == "" {
-		requirement = manifest.Workspace.Package.Minimum
-	}
-	if err := checkMinimum(requirement, version); err != nil {
-		return err
-	}
-	data, err = readRegular(root, "rust-toolchain.toml", 64<<10)
+	return checkToolchainChannel(root, version)
+}
+
+func checkToolchainChannel(root *os.Root, version string) error {
+	data, err := readRegular(root, "rust-toolchain.toml", 64<<10)
 	if errors.Is(err, os.ErrNotExist) {
 		data, err = readRegular(root, "rust-toolchain", 64<<10)
 	}
@@ -123,7 +106,9 @@ type cargoPackage struct {
 	DefaultRun                string `json:"default_run"`
 	RustVersion               string `json:"rust_version"`
 	Targets                   []cargoTarget
+	Dependencies              []cargoDeclaration
 }
+type cargoDeclaration struct{ Name, Source, Kind, Target string }
 type cargoDependency struct {
 	Pkg   string
 	Kinds []cargoDependencyKind `json:"dep_kinds"`
@@ -145,22 +130,10 @@ type cargoMetadata struct {
 
 // BuildPlan uses Cargo's resolved workspace and feature graph. It is invoked
 // by the unprivileged build process, never by a privileged package operation.
-func BuildPlan(input io.Reader, output io.Writer, version string) error {
-	const limit = 24 << 20
-	body, err := io.ReadAll(io.LimitReader(input, limit+1))
-	if err != nil || len(body) > limit {
-		return errors.New("Cargo metadata exceeded its read limit")
-	}
-	var m cargoMetadata
-	if err := json.Unmarshal(body, &m); err != nil {
-		return errors.New("could not read Cargo workspace metadata")
-	}
-	eligible := map[string]bool{}
-	for _, id := range m.WorkspaceDefaultMembers {
-		eligible[id] = true
-	}
-	if len(eligible) == 0 && m.Resolve.Root != "" {
-		eligible[m.Resolve.Root] = true
+func BuildPlan(input io.Reader, output io.Writer, version string, checkout ...string) error {
+	m, err := readCargoMetadata(input)
+	if err != nil {
+		return err
 	}
 	nodes := make(map[string]cargoNode, len(m.Resolve.Nodes))
 	for _, node := range m.Resolve.Nodes {
@@ -170,10 +143,72 @@ func BuildPlan(input io.Reader, output io.Writer, version string) error {
 	for _, p := range m.Packages {
 		packages[p.ID] = p
 	}
-	var candidate cargoPackage
-	var bin, framework string
+	candidate, bin, framework, err := selectCargoApplication(m, version, func(p cargoPackage) string {
+		for _, edge := range nodes[p.ID].Deps {
+			dependency := packages[edge.Pkg]
+			if !frameworkDependency(dependency.Name, dependency.Source) {
+				continue
+			}
+			for _, kind := range edge.Kinds {
+				if kind.Kind == "" || kind.Kind == "normal" {
+					return dependency.Version
+				}
+			}
+		}
+		return ""
+	})
+	if err != nil {
+		return err
+	}
+	if !semver.IsValid("v" + framework) {
+		return errors.New("invalid Laravel Rust dependency version")
+	}
+	dir, err := filepath.Rel(m.WorkspaceRoot, filepath.Dir(candidate.ManifestPath))
+	if err != nil || !filepath.IsLocal(dir) || strings.ContainsAny(dir, "\r\n\t") {
+		return errors.New("Cargo workspace application path is invalid")
+	}
+	if _, err = fmt.Fprintf(output, "%s\n%s\n%s\n%s\n", candidate.Name, bin, framework, dir); err != nil || len(checkout) == 0 {
+		return err
+	}
+	digest, err := workspaceDigest(checkout[0], m, candidate, bin)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(output, digest)
+	return err
+}
+
+func readCargoMetadata(input io.Reader) (cargoMetadata, error) {
+	const limit = 24 << 20
+	var m cargoMetadata
+	body, err := io.ReadAll(io.LimitReader(input, limit+1))
+	if err != nil || len(body) > limit {
+		return m, errors.New("Cargo metadata exceeded its read limit")
+	}
+	if err := json.Unmarshal(body, &m); err != nil {
+		return m, errors.New("could not read Cargo workspace metadata")
+	}
+	return m, nil
+}
+
+func frameworkDependency(name, source string) bool {
+	return name == "laravel-rust" && source == "registry+https://github.com/rust-lang/crates.io-index"
+}
+
+func selectCargoApplication(m cargoMetadata, version string, dependency func(cargoPackage) string) (candidate cargoPackage, bin, framework string, err error) {
+	eligible := map[string]bool{}
+	for _, id := range m.WorkspaceDefaultMembers {
+		eligible[id] = true
+	}
+	if len(eligible) == 0 && m.Resolve.Root != "" {
+		eligible[m.Resolve.Root] = true
+	}
 	for _, p := range m.Packages {
 		if !eligible[p.ID] || !strings.HasPrefix(filepath.Clean(p.ManifestPath), filepath.Clean(m.WorkspaceRoot)+"/") {
+			continue
+		}
+		resolved := dependency(p)
+		if resolved == "" {
 			continue
 		}
 		var bins []cargoTarget
@@ -185,24 +220,8 @@ func BuildPlan(input io.Reader, output io.Writer, version string) error {
 		if len(bins) == 0 {
 			continue
 		}
-		resolved := ""
-		for _, edge := range nodes[p.ID].Deps {
-			dependency := packages[edge.Pkg]
-			if dependency.Name != "laravel-rust" || dependency.Source != "registry+https://github.com/rust-lang/crates.io-index" {
-				continue
-			}
-			for _, kind := range edge.Kinds {
-				if kind.Kind == "" || kind.Kind == "normal" {
-					resolved = dependency.Version
-					break
-				}
-			}
-		}
-		if resolved == "" {
-			continue
-		}
 		if candidate.ID != "" {
-			return errors.New("ambiguous Laravel Rust workspace: select one Laravel application package using workspace.default-members")
+			return candidate, "", "", errors.New("ambiguous Laravel Rust workspace: select one Laravel application package using workspace.default-members")
 		}
 		bin = p.DefaultRun
 		if bin == "" {
@@ -218,32 +237,204 @@ func BuildPlan(input io.Reader, output io.Writer, version string) error {
 			}
 		}
 		if !targetName.MatchString(bin) || !targetName.MatchString(p.Name) {
-			return errors.New("ambiguous or unsupported Cargo binary target: set package.default-run")
+			return candidate, "", "", errors.New("ambiguous or unsupported Cargo binary target: set package.default-run")
 		}
 		valid := false
 		for _, b := range bins {
 			valid = valid || b.Name == bin
 		}
 		if !valid {
-			return errors.New("package.default-run must name a declared binary target")
+			return candidate, "", "", errors.New("package.default-run must name a declared binary target")
 		}
 		candidate, framework = p, resolved
 	}
 	if candidate.ID == "" {
-		return errors.New("no default Cargo application package depends on Laravel Rust from crates.io")
+		return candidate, "", "", errors.New("no default Cargo application package depends on Laravel Rust from crates.io")
 	}
-	if err := checkMinimum(candidate.RustVersion, version); err != nil {
-		return err
+	return candidate, bin, framework, checkMinimum(candidate.RustVersion, version)
+}
+
+// OfflineSelection is called only by the unprivileged inspection helper.
+func OfflineSelection(path, version string) (string, error) {
+	if os.Geteuid() == 0 || !ValidVersion(version) {
+		return "", errors.New("invalid Rust workspace inspection")
 	}
-	if !semver.IsValid("v" + framework) {
-		return errors.New("invalid Laravel Rust dependency version")
+	if err := CheckToolchainChannel(path, version); err != nil {
+		return "", err
 	}
-	dir, err := filepath.Rel(m.WorkspaceRoot, filepath.Dir(candidate.ManifestPath))
-	if err != nil || !filepath.IsLocal(dir) || strings.ContainsAny(dir, "\r\n\t") {
-		return errors.New("Cargo workspace application path is invalid")
+	target, _, err := HostTarget()
+	if err != nil {
+		return "", err
 	}
-	_, err = fmt.Fprintf(output, "%s\n%s\n%s\n%s\n", candidate.Name, bin, framework, dir)
-	return err
+	binDir := CompilerBin(version)
+	rustc := filepath.Join(binDir, "rustc")
+	cfg := exec.Command(rustc, "--print=cfg", "--target", target)
+	cfg.Env = []string{"PATH=" + binDir + ":/usr/bin:/bin"}
+	cfgData, err := cfg.Output()
+	if err != nil || len(cfgData) > 64<<10 {
+		return "", errors.New("could not read Rust native target settings")
+	}
+	flags := make(map[string]bool)
+	for _, flag := range strings.Fields(string(cfgData)) {
+		if flag == "unix" || strings.HasPrefix(flag, "target_") {
+			flags[flag] = true
+		}
+	}
+	cmd := exec.Command(filepath.Join(binDir, "cargo"), "metadata", "--offline", "--locked", "--no-deps", "--format-version", "1")
+	cmd.Dir = path
+	cmd.Env = []string{"HOME=/home/fluxo", "PATH=" + binDir + ":/usr/bin:/bin", "RUSTC=" + rustc,
+		"RUSTC_WRAPPER=", "RUSTC_WORKSPACE_WRAPPER=", "CARGO_NET_OFFLINE=true"}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	m, parseErr := readCargoMetadata(out)
+	out.Close()
+	if err := errors.Join(parseErr, cmd.Wait()); err != nil {
+		return "", fmt.Errorf("could not read the selected Cargo workspace offline: %w", err)
+	}
+	return offlineSelectionDigest(path, version, target, flags, m)
+}
+
+func offlineSelectionDigest(path, version, target string, flags map[string]bool, m cargoMetadata) (string, error) {
+	var conditionError error
+	member, bin, _, err := selectCargoApplication(m, version, func(p cargoPackage) string {
+		for _, dep := range p.Dependencies {
+			if dep.Kind != "" && dep.Kind != "normal" || !frameworkDependency(dep.Name, dep.Source) {
+				continue
+			}
+			applies, err := cargoTargetApplies(dep.Target, target, flags)
+			if err != nil {
+				conditionError = err
+				return ""
+			}
+			if applies {
+				return dep.Name
+			}
+		}
+		return ""
+	})
+	if conditionError != nil {
+		return "", conditionError
+	}
+	if err != nil {
+		return "", err
+	}
+	return workspaceDigest(path, m, member, bin)
+}
+
+func cargoTargetApplies(condition, target string, flags map[string]bool) (bool, error) {
+	if !strings.HasPrefix(condition, "cfg(") {
+		return condition == "" || condition == target, nil
+	}
+	if len(condition) > 4096 || !strings.HasSuffix(condition, ")") {
+		return false, errors.New("invalid Cargo native target condition")
+	}
+	var parser scanner.Scanner
+	parser.Init(strings.NewReader(condition[4 : len(condition)-1]))
+	parser.Mode = scanner.ScanIdents | scanner.ScanStrings
+	token := parser.Scan()
+	advance := func() { token = parser.Scan() }
+	invalid := errors.New("invalid Cargo native target condition")
+	var expression func(int) (bool, error)
+	expression = func(depth int) (bool, error) {
+		if depth > 16 || token != scanner.Ident {
+			return false, invalid
+		}
+		name := parser.TokenText()
+		advance()
+		switch token {
+		case '=':
+			advance()
+			if token != scanner.String {
+				return false, invalid
+			}
+			value := flags[name+"="+parser.TokenText()]
+			advance()
+			return value, nil
+		case '(':
+			if name != "all" && name != "any" && name != "not" {
+				return false, invalid
+			}
+			advance()
+			result := name == "all"
+			count := 0
+			for token != ')' {
+				value, err := expression(depth + 1)
+				if err != nil {
+					return false, err
+				}
+				count++
+				switch name {
+				case "all":
+					result = result && value
+				case "any":
+					result = result || value
+				case "not":
+					result = !value
+				}
+				if token != ',' {
+					break
+				}
+				advance()
+			}
+			if token != ')' || name == "not" && count != 1 {
+				return false, invalid
+			}
+			advance()
+			return result, nil
+		default:
+			return flags[name], nil
+		}
+	}
+	result, err := expression(0)
+	if token != scanner.EOF || parser.ErrorCount != 0 {
+		return false, invalid
+	}
+	return result, err
+}
+
+func workspaceDigest(path string, m cargoMetadata, member cargoPackage, bin string) (string, error) {
+	if filepath.Clean(path) != filepath.Clean(m.WorkspaceRoot) {
+		return "", errors.New("Cargo workspace must be rooted in the site checkout")
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	names := []string{"Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml", ".cargo/config", ".cargo/config.toml"}
+	for _, item := range m.Packages {
+		if item.Source != "" {
+			continue
+		}
+		name, err := filepath.Rel(path, item.ManifestPath)
+		if err != nil || !filepath.IsLocal(name) {
+			return "", errors.New("Cargo project manifests must be inside the site checkout")
+		}
+		names = append(names, name)
+	}
+	if len(names) > 1024 {
+		return "", errors.New("too many Cargo workspace manifests")
+	}
+	slices.Sort(names)
+	hash := sha256.New()
+	fmt.Fprintf(hash, "%q %q %q %q\n", member.Name, member.ManifestPath, bin, member.RustVersion)
+	for _, name := range slices.Compact(names) {
+		data, err := readRegular(root, name, 4<<20)
+		if errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(hash, "%q absent\n", name)
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(hash, "%q %x\n", name, sha256.Sum256(data))
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
 func DatabaseFeature(value string) (string, error) {
@@ -326,7 +517,7 @@ func InspectRelease(path string) (Capabilities, error) {
 		QueueWorker: commands["queue:work"], Scheduler: commands["schedule:run"]}, nil
 }
 
-func ArtifactDigest(path string) (string, error) {
+func ArtifactDigest(ctx context.Context, path string) (string, error) {
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return "", err
@@ -342,8 +533,11 @@ func ArtifactDigest(path string) (string, error) {
 		return "", errors.New("Rust binary must be a regular file no larger than 512 MiB")
 	}
 	hash := sha256.New()
-	n, err := io.Copy(hash, io.LimitReader(file, (512<<20)+1))
-	if err != nil || n != info.Size() {
+	n, err := io.Copy(hash, cancelReader{ctx, io.LimitReader(file, info.Size()+1)})
+	if err != nil {
+		return "", fmt.Errorf("could not read the candidate Rust binary: %w", err)
+	}
+	if n != info.Size() {
 		return "", errors.New("could not read the candidate Rust binary")
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil

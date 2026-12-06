@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS rust_rollback_targets (
 CREATE TABLE IF NOT EXISTS rust_site_schedulers (
     site_id INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
     cron_id INTEGER NOT NULL UNIQUE REFERENCES crons(id) ON DELETE CASCADE,
+    registration_id TEXT NOT NULL UNIQUE,
     published INTEGER NOT NULL DEFAULT 0 CHECK(published IN (0,1))
 );
 CREATE TABLE IF NOT EXISTS rust_catalog (

@@ -1879,8 +1879,15 @@ UUID returns `400`, and unauthenticated requests return `401`.
 Updating the compiler catalog or installing a version does not redeploy sites. Exact signed stable versions can be reviewed through the API even when outside the recent catalog.
 
 Feature responses use `laravel_rust_available`, `laravel_rust_version`,
-`queue_worker_available`, `queue_worker_enabled`, `queue_connection`,
-`scheduler_available`, `scheduler_enabled`, and `scheduler_pending`. Enable the compiled queue
+`queue_worker_available`, `queue_worker_enabled`, `queue_worker_setup`, `queue_connection`,
+`scheduler_available`, `scheduler_configured`, `scheduler_enabled`, `scheduler_pending`,
+and `scheduler_state`. Queue worker setup is an empty string, `pending`, or
+`needs_recovery`. A saved Scheduler request has `scheduler_configured: true`.
+Scheduler state is `disabled`, `pending_publication`, `pending_loader`, `ready`, or
+`needs_review`. For example, after publication and before the current cron
+loader has acknowledged the guarded command, the response includes
+`{"scheduler_configured":true,"scheduler_enabled":false,"scheduler_pending":true,"scheduler_state":"pending_loader"}`.
+The disable route can cancel an exact pending job. Enable the compiled queue
 worker with an empty JSON object on the existing queue worker route and a
 configured asynchronous connection. Enabling it returns `201`. Disabling
 it returns `204`. The existing Scheduler routes publish and retire the

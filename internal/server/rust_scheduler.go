@@ -12,53 +12,87 @@ import (
 	"fluxo/internal/services/laravelgoruntime"
 	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/maintenancetask"
+	"github.com/google/uuid"
 )
 
-func rustSchedulerStatus(ctx context.Context, siteID int, path string) (enabled, pending bool) {
-	var id int
-	var published bool
-	if err := database.DB.QueryRowContext(ctx, "SELECT cron_id,published FROM rust_site_schedulers WHERE site_id=?", siteID).Scan(&id, &published); err != nil {
-		return false, false
-	}
-	if !published {
-		return false, true
-	}
-	contract, ok := maintenancetask.QualifyApplication(id, siteID, path, "* * * * *", laravelrust.SchedulerCommand(path), "fluxo")
-	dbPath, err := cron.PanelDatabasePath()
-	if !ok || err != nil {
-		return false, true
-	}
-	configured := maintenancetask.ConfigurationState(ctx, contract, dbPath) == "configured"
-	return configured, !configured
+type rustSchedulerIntent struct {
+	contract maintenancetask.Contract
+	identity string
 }
 
-func reserveRustScheduler(ctx context.Context, siteID int, command string) (int, error) {
+type rustSchedulerQuery interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+var observeRustSchedule = maintenancetask.ApplicationRegistrationState
+var retireRustSchedule = cron.RetireOwnedGuardedApplication
+
+func loadRustScheduler(ctx context.Context, db rustSchedulerQuery, siteID int, path string) (rustSchedulerIntent, error) {
+	var intent rustSchedulerIntent
+	var id, owner int
+	var name, expression, command, user string
+	err := db.QueryRowContext(ctx, `SELECT f.cron_id,f.registration_id,
+		COALESCE(c.site_id,0),COALESCE(c.name,''),COALESCE(c.expression,''),COALESCE(c.command,''),COALESCE(c.user,'')
+		FROM rust_site_schedulers f LEFT JOIN crons c ON c.id=f.cron_id WHERE f.site_id=?`, siteID).
+		Scan(&id, &intent.identity, &owner, &name, &expression, &command, &user)
+	if err != nil {
+		return intent, err
+	}
+	identity, err := uuid.Parse(intent.identity)
+	if err != nil || identity.String() != intent.identity || owner != siteID || name != laravelrust.SchedulerName ||
+		expression != "* * * * *" || user != "fluxo" || command != laravelrust.SchedulerCommand(path) {
+		return intent, errors.New("Rust Scheduler job no longer matches its owned configuration")
+	}
+	var ok bool
+	intent.contract, ok = maintenancetask.QualifyApplication(id, owner, path, expression, command, user)
+	if !ok {
+		return intent, errors.New("Rust Scheduler job directory is invalid")
+	}
+	return intent, nil
+}
+
+func rustSchedulerStatus(ctx context.Context, siteID int, path string) (configured bool, state string) {
+	intent, err := loadRustScheduler(ctx, database.DB, siteID, path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, "disabled"
+	}
+	if err != nil {
+		return false, "needs_review"
+	}
+	dbPath, err := cron.PanelDatabasePath()
+	if err != nil {
+		return true, "needs_review"
+	}
+	return true, observeRustSchedule(ctx, intent.contract, dbPath, intent.identity)
+}
+
+func reserveRustScheduler(ctx context.Context, siteID int, path string) (rustSchedulerIntent, error) {
 	tx, err := database.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return rustSchedulerIntent{}, err
 	}
 	defer tx.Rollback()
-	var id int
-	err = tx.QueryRowContext(ctx, "SELECT cron_id FROM rust_site_schedulers WHERE site_id=?", siteID).Scan(&id)
-	if err == nil {
-		return id, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
+	intent, err := loadRustScheduler(ctx, tx, siteID, path)
+	if err == nil || !errors.Is(err, sql.ErrNoRows) {
+		return intent, err
 	}
 	result, err := tx.ExecContext(ctx, "INSERT INTO crons(site_id,name,expression,command,user) VALUES(?,?,'* * * * *',?,'fluxo')",
-		siteID, laravelrust.SchedulerName, command)
+		siteID, laravelrust.SchedulerName, laravelrust.SchedulerCommand(path))
 	if err != nil {
-		return 0, err
+		return intent, err
 	}
-	value, err := result.LastInsertId()
+	id, err := result.LastInsertId()
 	if err != nil {
-		return 0, err
+		return intent, err
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO rust_site_schedulers(site_id,cron_id) VALUES(?,?)", siteID, value); err != nil {
-		return 0, err
+	if _, err := tx.ExecContext(ctx, "INSERT INTO rust_site_schedulers(site_id,cron_id,registration_id) VALUES(?,?,?)", siteID, id, uuid.NewString()); err != nil {
+		return intent, err
 	}
-	return int(value), tx.Commit()
+	intent, err = loadRustScheduler(ctx, tx, siteID, path)
+	if err != nil {
+		return intent, err
+	}
+	return intent, tx.Commit()
 }
 
 func (s *Server) setRustScheduler(w http.ResponseWriter, r *http.Request, id int, enable bool) {
@@ -69,60 +103,72 @@ func (s *Server) setRustScheduler(w http.ResponseWriter, r *http.Request, id int
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	command := laravelrust.SchedulerCommand(config.Path)
+	intent, err := loadRustScheduler(ctx, database.DB, id, config.Path)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if !enable && errors.Is(err, sql.ErrNoRows) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	confirm := func() error {
+		current, err := loadRustScheduler(ctx, database.DB, id, config.Path)
+		if err != nil || current != intent {
+			return errors.New("Rust Scheduler ownership changed")
+		}
+		return nil
+	}
 	if enable {
-		if enabled, _ := rustSchedulerStatus(ctx, id, config.Path); enabled {
-			w.WriteHeader(http.StatusCreated)
-			return
+		if err == nil {
+			if _, state := rustSchedulerStatus(ctx, id, config.Path); state == "ready" || state == "pending_loader" {
+				w.WriteHeader(http.StatusCreated)
+				return
+			}
 		}
 		release, err := laravelrust.ActiveRelease(config.Path)
 		if err != nil {
-			http.Error(w, "Deploy a Laravel Rust application first", 409)
+			http.Error(w, "Deploy a Laravel Rust application first", http.StatusConflict)
 			return
 		}
 		caps, err := laravelrust.InspectRelease(release)
 		if err != nil || !caps.Scheduler {
-			http.Error(w, "Deploy a Laravel Rust application with Scheduler support", 409)
+			http.Error(w, "Deploy a Laravel Rust application with Scheduler support", http.StatusConflict)
 			return
 		}
-		cronID, err := reserveRustScheduler(ctx, id, command)
+		intent, err = reserveRustScheduler(ctx, id, config.Path)
 		if err != nil {
-			http.Error(w, "Could not save Rust Scheduler configuration", 500)
+			http.Error(w, "Could not save Rust Scheduler configuration", http.StatusConflict)
 			return
 		}
-		discard := func() error {
-			_, err := database.DB.Exec("DELETE FROM crons WHERE id=? AND site_id=?", cronID, id)
-			return err
-		}
-		if err := cron.CreateGuardedApplication(ctx, cronID, id, config.Path, "* * * * *", command, discard); err != nil {
-			http.Error(w, "Rust Scheduler could not publish its guarded job: "+err.Error(), 409)
-			return
-		}
-		if _, err := database.DB.Exec("UPDATE rust_site_schedulers SET published=1 WHERE site_id=? AND cron_id=?", id, cronID); err != nil {
-			http.Error(w, "Rust Scheduler publication status needs recovery", 409)
+		if err := cron.CreateOwnedGuardedApplication(ctx, intent.contract, intent.identity, confirm); err != nil {
+			http.Error(w, "Rust Scheduler could not publish its guarded job: "+err.Error(), http.StatusConflict)
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
 	} else {
-		var cronID int
-		err := database.DB.QueryRowContext(ctx, "SELECT cron_id FROM rust_site_schedulers WHERE site_id=?", id).Scan(&cronID)
-		if errors.Is(err, sql.ErrNoRows) {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		if err != nil {
-			http.Error(w, "Could not read Rust Scheduler identity", 500)
-			return
-		}
-		if err := cron.RetireGuardedApplication(ctx, cronID); err != nil {
-			http.Error(w, err.Error(), 409)
-			return
-		}
-		if _, err := database.DB.Exec("DELETE FROM crons WHERE id=? AND site_id=?", cronID, id); err != nil {
-			http.Error(w, "Could not remove Rust Scheduler intent", 500)
+		deleteIntent := func() error { return deleteRustScheduler(ctx, intent) }
+		if err := retireRustSchedule(ctx, intent.contract, intent.identity, confirm, deleteIntent); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 	LogActivity(id, "feature", "Laravel Rust Scheduler configuration updated")
+}
+
+func deleteRustScheduler(ctx context.Context, intent rustSchedulerIntent) error {
+	c := intent.contract
+	result, err := database.DB.ExecContext(ctx, `DELETE FROM crons
+		WHERE id=? AND site_id=? AND name=? AND expression=? AND command=? AND user=?
+		AND EXISTS(SELECT 1 FROM rust_site_schedulers WHERE site_id=? AND cron_id=? AND registration_id=?)`,
+		c.ID, c.SiteID, laravelrust.SchedulerName, c.Expression, c.Command, c.User, c.SiteID, c.ID, intent.identity)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count != 1 {
+		return errors.New("Rust Scheduler intent changed before deletion")
+	}
+	return nil
 }

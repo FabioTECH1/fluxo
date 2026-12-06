@@ -648,3 +648,72 @@ test('PHP Version details opens a read-only modal without starting an update or 
  assert.equal(requests.length,before+1);assert.equal(requests.at(-1).method,'GET');assert.equal(requests.at(-1).path,'/api/v1/server/php/versions/8.4/details');
  assert.match(text(details),/curl/);
 });
+
+test('a remounted Rust compiler editor waits for the current site response after a selection', async t => {
+  const auth = { token: 'same-session', sessionEpoch: 1 };
+  const oldFetch = globalThis.fetch;
+  const requests = [];
+  let oldResponse;
+  globalThis.fetch = async url => {
+    requests.push(url);
+    if (requests.length === 1) return new Promise(resolve => { oldResponse = resolve; });
+    return new Response(JSON.stringify({ id: 42, app_type: 'laravel-rust', rust_version: '1.100.1' }));
+  };
+  t.after(() => { globalThis.fetch = oldFetch; });
+  const { apiClient } = await loadModule(await readFile(new URL('../src/api/client.ts', import.meta.url), 'utf8'), {
+    '../stores/auth': { useAuthStore: () => auth },
+    '../router': { router: { push() {} } },
+    '../composables/useToast': { useToast: () => toast },
+    '../utils/logViewCache': { clearLogViewSnapshots() {} },
+  });
+  const Compiler = await component('components/SiteRustCompilerSettings.vue', {
+    './AppButton.vue': button, './ErrorAlert.vue': errorAlert, './FormGroup.vue': box,
+    '../composables/useRustCompiler': { useRustCompiler: () => ({
+      status: ref(null), operation: ref(null), busy: ref(false), error: ref(''), refresh: async () => {}, change: async () => {},
+    }) },
+  });
+  const { onMounted } = await import('vue');
+  // The old request is already in flight when navigating back to settings.
+  const first = apiClient.getSite(42);
+  const view = mount({
+    setup() {
+      const site = ref(null);
+      onMounted(async () => { site.value = await apiClient.getSite(42); });
+      return () => site.value && h(Compiler, { siteId: 42, version: site.value.rust_version });
+    },
+  });
+  t.after(() => view.app.unmount());
+  apiClient.rememberRustCompiler(42, '1.100.1');
+  oldResponse(new Response(JSON.stringify({ id: 42, app_type: 'laravel-rust', rust_version: '1.99.0' })));
+  assert.equal((await first).rust_version, '1.100.1');
+  await settle();
+  assert.match(text(view.root), /Rust 1\.100\.1/);
+  assert.doesNotMatch(text(view.root), /1\.99\.0/);
+  assert.deepEqual(requests, ['/api/v1/sites/42', '/api/v1/sites/42']);
+});
+
+test('live deployment logs cap queued frames and retain the recent failure', async t => {
+  const oldWindow = globalThis.window;
+  const oldWebSocket = globalThis.WebSocket;
+  let socket;
+  globalThis.window = { location: { protocol: 'https:', host: 'fluxo.test' }, setTimeout };
+  globalThis.WebSocket = class {
+    constructor() { socket = this; }
+    close() {}
+  };
+  const { useWebSocket } = await loadModule(await readFile(new URL('../src/composables/useWebSocket.ts', import.meta.url), 'utf8'), {
+    '../stores/auth': { useAuthStore: () => ({ token: 'fixture' }) },
+  });
+  const signal = useWebSocket(1024);
+  t.after(() => { signal.disconnect(); globalThis.window = oldWindow; globalThis.WebSocket = oldWebSocket; });
+  signal.connect(42, { deploymentId: 7, replay: true });
+  for (let i = 0; i < 12000; i++) socket.onmessage({ data: 'early output\n' });
+  socket.onmessage({ data: 'recent failure\n' });
+  signal.disconnect();
+  const output = signal.logs.value.join('');
+  assert.ok(output.length < 1200);
+  assert.match(output, /^\[managed\] Earlier output was truncated/);
+  assert.match(output, /recent failure\n$/);
+  signal.clear();
+  assert.deepEqual(signal.logs.value, []);
+});

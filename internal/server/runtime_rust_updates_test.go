@@ -62,6 +62,7 @@ func TestRustCheckRequiresEmptyObjectAndApplyDistinctUUIDs(t *testing.T) {
 	for _, test := range []struct{ suffix, body string }{
 		{"check", "null"},
 		{"apply", `{"plan_id":"00000000-0000-4000-8000-000000000001","request_id":"00000000-0000-4000-8000-000000000001"}`},
+		{"apply", `{"plan_id":"a0000000-0000-4000-8000-000000000001","request_id":"A0000000000040008000000000000001"}`},
 	} {
 		w := httptest.NewRecorder()
 		s.mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/server/rust/updates/"+test.suffix, strings.NewReader(test.body)))

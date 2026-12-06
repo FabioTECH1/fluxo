@@ -2,13 +2,20 @@ package laravelrust
 
 import (
 	"bytes"
+	"context"
 	"crypto"
+	"database/sql"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 
 	"golang.org/x/crypto/openpgp"
 	"golang.org/x/crypto/openpgp/armor"
@@ -36,26 +43,26 @@ func TestRustInventoryDetectsDamagedOrAddedPayload(t *testing.T) {
 	for _, path := range []string{"bin/rustc", "bin/cargo", "lib/rustlib/test/lib/libcore-aaa.rlib", "lib/rustlib/test/lib/libstd-bbb.rlib"} {
 		assetFile(t, root, path, "first")
 	}
-	before, err := managedPayload(root, uint32(os.Geteuid()), false)
+	before, err := managedPayload(t.Context(), root, uint32(os.Geteuid()), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assetFile(t, root, "lib/rustlib/test/lib/libcore-aaa.rlib", "other")
-	after, err := managedPayload(root, uint32(os.Geteuid()), false)
+	after, err := managedPayload(t.Context(), root, uint32(os.Geteuid()), false)
 	if err != nil || slices.Equal(before, after) {
 		t.Fatal("same-size payload change left receipt unchanged")
 	}
 	if err := os.Remove(filepath.Join(root, "lib/rustlib/test/lib/libcore-aaa.rlib")); err != nil {
 		t.Fatal(err)
 	}
-	missing, err := managedPayload(root, uint32(os.Geteuid()), false)
+	missing, err := managedPayload(t.Context(), root, uint32(os.Geteuid()), false)
 	if err != nil || len(missing) != len(before)-1 {
 		t.Fatal("missing native library did not change inventory")
 	}
 	if err := os.Mkdir(filepath.Join(root, "additional"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := managedPayload(root, uint32(os.Geteuid()), false); err == nil {
+	if _, err := managedPayload(t.Context(), root, uint32(os.Geteuid()), false); err == nil {
 		t.Fatal("unknown directory accepted")
 	}
 }
@@ -99,6 +106,37 @@ func TestRustReleaseSignatureTimeAndRevocation(t *testing.T) {
 	if err := verify(good); err != nil {
 		t.Fatal(err)
 	}
+	if err := verify(append(append([]byte(nil), good...), good...)); err == nil {
+		t.Fatal("extra armored signature was accepted")
+	}
+	block, err := armor.Decode(bytes.NewReader(good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packetBytes, err := io.ReadAll(block.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var extended bytes.Buffer
+	writer, err := armor.Encode(&extended, "PGP SIGNATURE", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(append(packetBytes, 0xff, 0x01, 0x00)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(extended.Bytes()); err == nil {
+		t.Fatal("extra unknown OpenPGP packet was accepted")
+	}
+	subkey := entity.Subkeys[0]
+	subkey.Sig.CreationTime = now.Add(-30 * time.Second)
+	signer := openpgp.Key{Entity: entity, PublicKey: subkey.PublicKey, SelfSignature: subkey.Sig}
+	if validSigningKey(signer, now, now.Add(-time.Minute)) {
+		t.Fatal("data signed before subkey binding was accepted")
+	}
 	if err := verify(sign(now.Add(time.Minute), nil)); err == nil {
 		t.Fatal("future signature accepted")
 	}
@@ -118,5 +156,145 @@ func TestRustReleaseSignatureTimeAndRevocation(t *testing.T) {
 	entity.Revocations = []*packet.Signature{{SigType: packet.SigTypeKeyRevocation}}
 	if err := verify(good); err == nil {
 		t.Fatal("revoked signer accepted")
+	}
+}
+
+func TestManagedRustInventoryRejectsSpecialMode(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	assetFile(t, root, "bin/rustc", "inert compiler bytes")
+	assetFile(t, root, "libexec/cc-wrapper", "inert helper bytes")
+	assetFile(t, root, "fluxo-release.json", "{}")
+	for _, target := range []string{"bin/rustc", "libexec/cc-wrapper", "fluxo-release.json", "bin"} {
+		t.Run(target, func(t *testing.T) {
+			path := filepath.Join(root, target)
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := info.Mode().Perm()
+			if _, err := managedPayload(t.Context(), root, uint32(os.Geteuid()), false); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := os.Chmod(path, base); err != nil {
+					t.Error(err)
+				}
+			}()
+			for _, mode := range []os.FileMode{os.ModeSetuid, os.ModeSetgid, os.ModeSticky} {
+				if err := os.Chmod(path, base|mode); err != nil {
+					t.Fatal(err)
+				}
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode()&mode == 0 || info.Mode().Perm() != base {
+					t.Fatalf("fixture did not retain requested mode: %v", info.Mode())
+				}
+				if _, err := managedPayload(t.Context(), root, uint32(os.Geteuid()), false); err == nil {
+					t.Errorf("managed inventory accepted %v on %s", mode, target)
+				}
+			}
+		})
+	}
+}
+
+func TestRetiredRustInventorySurvivesUnknownContentsAndPartialCleanup(t *testing.T) {
+	parent := t.TempDir()
+	retired := filepath.Join(parent, "retired")
+	assetFile(t, retired, "bin/rustc", "approved compiler bytes")
+	assetFile(t, retired, "fluxo-release.json", "approved receipt")
+	dir, err := openDirectory(retired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := dir.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := meta.Sys().(*syscall.Stat_t)
+	uid := uint32(os.Geteuid())
+	entries, err := retirementEntries(t.Context(), dir, uid)
+	dir.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved := Retirement{Identity: Identity{Device: uint64(st.Dev), Inode: st.Ino}, Children: entries}
+	remove := func(sync func(*os.File) error) error {
+		return removeReviewedTree(t.Context(), parent, "retired", approved, uid, sync)
+	}
+	assetFile(t, retired, "operator.txt", "unreviewed")
+	if err := remove((*os.File).Sync); err == nil {
+		t.Fatal("cleanup consumed an unknown child")
+	}
+	for _, name := range []string{"bin/rustc", "fluxo-release.json", "operator.txt"} {
+		if _, err := os.Stat(filepath.Join(retired, name)); err != nil {
+			t.Fatalf("failed cleanup changed %s: %v", name, err)
+		}
+	}
+	for _, name := range []string{"operator.txt", "fluxo-release.json"} {
+		if err := os.Remove(filepath.Join(retired, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data := filepath.Join(retired, "bin/rustc")
+	kept := filepath.Join(parent, "kept")
+	if err := os.Rename(data, kept); err != nil {
+		t.Fatal(err)
+	}
+	assetFile(t, retired, "bin/rustc", "approved compiler bytes")
+	if err := remove((*os.File).Sync); err == nil {
+		t.Fatal("cleanup trusted a same-content replacement")
+	}
+	if err := os.Rename(kept, data); err != nil {
+		t.Fatal(err)
+	}
+	syncFailure := errors.New("injected parent fsync failure")
+	if err := remove(func(*os.File) error { return syncFailure }); !errors.Is(err, syncFailure) {
+		t.Fatalf("unsynced absence reported as success: %v", err)
+	}
+	retried := false
+	if err := remove(func(f *os.File) error { retried = true; return f.Sync() }); err != nil || !retried {
+		t.Fatalf("did not durably recheck absence: %v", err)
+	}
+}
+
+func TestManagedRustInventoryObservesCancellation(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	assetFile(t, root, "bin/rustc", "inert payload")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := managedPayload(ctx, root, uint32(os.Geteuid()), false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("inventory ignored cancellation: %v", err)
+	}
+}
+
+func TestRustStatusDoesNotResolveEveryFailedHistoryPath(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE sites(id INTEGER,domain TEXT,path TEXT,app_type TEXT);
+	   CREATE TABLE deployments(id INTEGER PRIMARY KEY,site_id INTEGER,status TEXT);
+	   CREATE TABLE rust_deployment_compilers(deployment_id INTEGER PRIMARY KEY,version TEXT,artifact_sha256 TEXT,framework_version TEXT);
+	   INSERT INTO sites(id,domain,path,app_type) VALUES(1,'rust-status.test','/home/fluxo/rust-status.test','laravel-rust');
+	   INSERT INTO deployments(id,site_id,status) SELECT x, 1, 'failed' FROM (
+	     WITH RECURSIVE series(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM series WHERE x<12000)
+	     SELECT x FROM series
+	   );
+	   INSERT INTO rust_deployment_compilers(deployment_id,version,artifact_sha256,framework_version)
+	   SELECT id,'1.100.1','retained','0.2.0' FROM deployments;`); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := activeFailedReferences(t.Context(), db, map[string]bool{"1.100.0": true})
+	if err != nil || len(refs) != 1 || !refs["1.100.0"] || refs["1.100.1"] {
+		t.Fatalf("failed-only history changed live compiler references: %v %v", refs, err)
 	}
 }

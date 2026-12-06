@@ -62,6 +62,27 @@ const getToken = () => {
     }
 };
 
+const getSession = () => {
+    try {
+        const auth = useAuthStore();
+        return `${auth.sessionEpoch}:${auth.token}`;
+    } catch {
+        return getToken();
+    }
+};
+
+let cacheSession: string | undefined;
+const syncCacheSession = () => {
+    const session = getSession();
+    if (cacheSession !== session) {
+        cache.clear();
+        pending.clear();
+        cacheVersions.clear();
+        cacheSession = session;
+    }
+    return session;
+};
+
 const clearToken = () => {
     clearLogViewSnapshots();
     try {
@@ -82,6 +103,7 @@ const setToken = (token: string) => {
 
 const cachedFetch = async (url: string, init?: RequestInit & { bypassCache?: boolean; useCache?: boolean }): Promise<any> => {
     assertValidSiteRequest(url);
+    const session = syncCacheSession();
     const cacheKey = `${init?.method || 'GET'}:${url}`;
     const isGet = !init?.method || init.method === 'GET';
     const useCache = isGet && init?.useCache !== false;
@@ -104,6 +126,7 @@ const cachedFetch = async (url: string, init?: RequestInit & { bypassCache?: boo
 
         const res = await fetch(url, { ...init, headers });
 
+        if (isGet && getSession() !== session) throw new Error('Request superseded by a session change');
         if (res.status === 401) {
             clearToken();
             if (window.location.pathname !== '/login') {
@@ -129,7 +152,7 @@ const cachedFetch = async (url: string, init?: RequestInit & { bypassCache?: boo
             data = text;
         }
 
-        if (useCache && (cacheVersions.get(cacheKey) || 0) === cacheVersion) {
+        if (useCache && getSession() === session && (cacheVersions.get(cacheKey) || 0) === cacheVersion) {
             cache.set(cacheKey, { data, ts: Date.now() });
         }
         return data;
@@ -144,6 +167,23 @@ const cachedFetch = async (url: string, init?: RequestInit & { bypassCache?: boo
 
     return request;
 };
+
+async function fetchCurrentSiteData(url: string, bypassCache: boolean): Promise<any> {
+    const key = `GET:${url}`;
+    const session = getSession();
+    while (getSession() === session) {
+        const request = cachedFetch(url, { bypassCache });
+        const revision = cacheVersions.get(key);
+        bypassCache = false;
+        try {
+            const result = await request;
+            if (getSession() === session && cacheVersions.get(key) === revision) return result;
+        } catch (error) {
+            if (getSession() !== session || cacheVersions.get(key) === revision) throw error;
+        }
+    }
+    throw new Error('Site request superseded by a session change');
+}
 
 const authenticatedFetch = async (url: string, init?: RequestInit, fallback = 'Request failed'): Promise<Response> => {
     assertValidSiteRequest(url);
@@ -259,7 +299,7 @@ export const apiClient = {
             return await cachedFetch(`/api/v1/sites/${id}/traffic-analytics`, { method: 'DELETE' });
         } finally { invalidateCachePattern('/traffic-analytics'); }
     },
-    async getSites(bypassCache = false) { return cachedFetch('/api/v1/sites', { bypassCache }); },
+    async getSites(bypassCache = false) { return fetchCurrentSiteData('/api/v1/sites', bypassCache); },
     async getPhpVersions(bypassCache = false) { return cachedFetch('/api/v1/server/php', { bypassCache, useCache: true }); },
     async getSettings(bypassCache = false) { return cachedFetch('/api/v1/settings', { bypassCache, useCache: true }); },
     async getPanelDomain(bypassCache = false) {
@@ -449,6 +489,7 @@ export const apiClient = {
         return result;
     },
     rememberRustCompiler(siteId: number, version: string) {
+        syncCacheSession();
         for (const key of [`GET:/api/v1/sites/${siteId}`, 'GET:/api/v1/sites']) {
             const existing = cache.get(key);
             bumpCacheVersion(key);
@@ -462,7 +503,7 @@ export const apiClient = {
     },
     // Site-Specific APIs
     async getSite(id: string | number, bypassCache = false) {
-        return cachedFetch(`/api/v1/sites/${id}`, { bypassCache });
+        return fetchCurrentSiteData(`/api/v1/sites/${id}`, bypassCache);
     },
     async getSiteNetwork(siteId: string | number): Promise<SiteNetworkState> {
         return cachedFetch(`/api/v1/sites/${siteId}/network`, { useCache: false, cache: 'no-store' });

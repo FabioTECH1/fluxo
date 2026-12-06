@@ -372,6 +372,16 @@ from making a version the default for new sites or selecting it for an existing
 site. Compiler changes take effect at the next deployment. The default,
 site-pinned and deployment-recovery versions are retained.
 
+The optional fresh installer flag is `--rust`. On an installed server, Runtime >
+Rust verifies the GNU linker and native startup files. It can review an
+additive Ubuntu package transaction when prerequisites are missing. Finish
+pending system package maintenance first so that only the reviewed linker
+packages and their required package triggers are applied.
+
+Unpublished development candidates used provisional Rust database tables.
+The installed daemon refuses incomplete or incompatible copies of that
+experimental schema. Preserve those databases with their matching builds.
+
 A first build may take a long time, especially with one CPU. Cached builds
 usually finish sooner. A light reference workload passed on one CPU and 2 GiB
 of RAM before the managed build cap was introduced. Admission measures available

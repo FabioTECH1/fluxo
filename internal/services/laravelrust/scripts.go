@@ -30,15 +30,23 @@ mkdir -p "$FLUXO_ARTIFACT_PATH" "$FLUXO_SITE_PATH/storage"
 ln -s "$FLUXO_SITE_PATH/.env" "$FLUXO_ARTIFACT_PATH/.env"
 ln -s "$FLUXO_SITE_PATH/storage" "$FLUXO_ARTIFACT_PATH/storage"
 
-plan="$("$FLUXO_RUST_BIN/cargo" metadata --format-version 1 --locked --quiet --filter-platform "$FLUXO_RUST_TARGET" |
-  "$FLUXO_RUST_HELPER" laravel-rust-build-plan "$FLUXO_RUST_VERSION")"
+fluxo_rust_plan() (
+  cd "$FLUXO_SITE_PATH"
+  "$FLUXO_RUST_BIN/cargo" metadata --format-version 1 --locked --quiet --filter-platform "$FLUXO_RUST_TARGET" |
+    "$FLUXO_RUST_HELPER" laravel-rust-build-plan "$FLUXO_RUST_VERSION" "$FLUXO_SITE_PATH"
+)
+fluxo_rust_check_features() (
+  cd "$FLUXO_SITE_PATH"
+  "$FLUXO_RUST_BIN/cargo" tree --locked --quiet --target "$FLUXO_RUST_TARGET" --package "$FLUXO_RUST_PACKAGE" --edges normal --depth 1 --prefix none --format '{p}|{f}' |
+    "$FLUXO_RUST_HELPER" laravel-rust-validate-features "$1" "$FLUXO_RUST_DATABASE_FEATURE"
+)
+plan="$(fluxo_rust_plan)"
+readonly plan
 mapfile -t cargo_plan <<< "$plan"
-test "${#cargo_plan[@]}" -eq 4
+test "${#cargo_plan[@]}" -eq 5
 export FLUXO_RUST_PROJECT="${cargo_plan[3]}"
 export FLUXO_RUST_PACKAGE="${cargo_plan[0]}" FLUXO_RUST_BINARY="${cargo_plan[1]}"
-"$FLUXO_RUST_BIN/cargo" tree --locked --quiet --target "$FLUXO_RUST_TARGET"   --package "$FLUXO_RUST_PACKAGE" --edges normal --depth 1 --prefix none --format '{p}|{f}' |
-  "$FLUXO_RUST_HELPER" laravel-rust-validate-features "${cargo_plan[2]}" "$FLUXO_RUST_DATABASE_FEATURE"
-printf '%s\n' "${cargo_plan[2]}" > "$FLUXO_ARTIFACT_PATH/.fluxo-framework"
+fluxo_rust_check_features "${cargo_plan[2]}"
 export FLUXO_RUST_FRONTEND=.
 if [ -f "$FLUXO_RUST_PROJECT/package.json" ]; then
   export FLUXO_RUST_FRONTEND="$FLUXO_RUST_PROJECT"
@@ -86,8 +94,19 @@ const ApplicationCommands = ApplicationBuildCommands + `
 )`
 
 const CaptureCommands = `
+if [ -n "${FLUXO_TARGET_COMMIT:-}" ] && [ "$(/usr/bin/git -C "$FLUXO_SITE_PATH" rev-parse --verify HEAD)" != "$FLUXO_TARGET_COMMIT" ]; then
+  echo "The checkout changed from the selected Rust rollback commit." >&2
+  exit 1
+fi
+actual_plan="$(fluxo_rust_plan)"
+if [ "$actual_plan" != "$plan" ]; then
+  echo "Cargo workspace files changed during the build. Restore the reviewed manifests and Cargo.lock." >&2
+  exit 1
+fi
+fluxo_rust_check_features "${cargo_plan[2]}"
 (
   cd "$FLUXO_ARTIFACT_PATH"
+  set -o noclobber
   test -f app
   test ! -L app
   for runtime_dir in public resources bootstrap; do
@@ -99,6 +118,11 @@ const CaptureCommands = `
       fi
     fi
   done
+  if [ "$FLUXO_RUST_SSR" = true ] && [ ! -s bootstrap/ssr/app.js ]; then
+    echo "Inertia SSR requires a nonempty bootstrap/ssr/app.js in the release." >&2
+    exit 1
+  fi
+  printf '%s\n' "${cargo_plan[2]}" > .fluxo-framework
   ulimit -f 64
   NO_COLOR=1 timeout 15s ./app list > .fluxo-commands
 )

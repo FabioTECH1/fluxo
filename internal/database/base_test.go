@@ -187,3 +187,24 @@ func TestBaseSecretsValidateWithoutConversionOrCiphertextChanges(t *testing.T) {
 		t.Fatal("validation imported PAT", err)
 	}
 }
+
+func TestBaseDatabaseIdentityRejectsLiveReplacement(t *testing.T) {
+	path := baseDB(t)
+	current := DB
+	if err := VerifyOpenBaseFile(current, path); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".opened"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, replacement, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyOpenBaseFile(current, path); err == nil {
+		t.Fatal("the already-open database was confused with a replacement at its canonical path")
+	}
+}

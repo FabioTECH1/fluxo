@@ -228,7 +228,7 @@ test('actual overview uses the extracted PHP controller and resets it when switc
   assert.doesNotMatch(h.text(), /Laravel Features|Laravel v12.2.0/);
 });
 
-async function goFixture(t, initial = core()) {
+async function goFixture(t, initial = core(), rust = false) {
   let features = {...initial}, approval = true;
   const calls = [], confirmations = [], toasts = [], changed = [];
   const props = vue.reactive({siteId:'7',deploymentStatus:'success'});
@@ -244,7 +244,7 @@ async function goFixture(t, initial = core()) {
     '../composables/useConfirm':{useConfirm:()=>({confirm:async options=>{confirmations.push(options);return approval;}})},
     '../composables/useToast':{useToast:()=>({addToast:(...args)=>toasts.push(args)})},
   });
-  const h=host(),app=h.renderer.createApp({render:()=>visible.value?vue.h(Go,{...props,onChanged:()=>changed.push(props.siteId)}):null});
+  const h=host(),app=h.renderer.createApp({render:()=>visible.value?vue.h(Go,{...props,rust,onChanged:()=>changed.push(props.siteId)}):null});
   app.mount(h.root);t.after(()=>app.unmount());await settle();
   const switches=()=>h.all().filter(n=>n.props.role==='switch');
   return {h,api,props,visible,Card,switches,calls,confirmations,toasts,changed,
@@ -635,4 +635,18 @@ test('global Rust completion updates one site pin and deduplicates an already di
   store.track({...discovered,status:'completed',site_id:99},session,22);
   assert.deepEqual(pins,[[42,'1.100.1']]);
   assert.deepEqual(removed,[21,22]);
+});
+
+test('Rust Scheduler pending intent stays on and can be cancelled', async t => {
+  const f = await goFixture(t, { scheduler_available: true, scheduler_configured: true, scheduler_enabled: false, scheduler_state: 'pending_loader' }, true);
+  assert.equal(f.switches()[0].props['aria-checked'], true);
+  assert.match(f.h.text(), /Waiting for cron to load the scheduled job/);
+  f.api.toggleSiteScheduler = async (...args) => {
+    f.calls.push(['Scheduler', ...args]);
+    f.state({ scheduler_available: true, scheduler_configured: false, scheduler_enabled: false, scheduler_state: 'disabled' });
+  };
+  f.switches()[0].props.onClick();
+  await settle();
+  assert.deepEqual(f.calls.find(([action]) => action === 'Scheduler'), ['Scheduler', '7', false]);
+  assert.equal(f.switches()[0].props['aria-checked'], false);
 });

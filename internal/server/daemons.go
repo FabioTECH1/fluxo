@@ -51,7 +51,7 @@ func (s *Server) handleListDaemons() http.HandlerFunc {
 			rows.Scan(&d.ID, &d.SiteID, &d.Name, &d.ManagedKind, &d.Command, &d.Directory, &d.User, &d.Instances, &d.Status, &d.StartSeconds, &d.StopSeconds, &d.StopSignal, &d.RestartOnDeploy)
 
 			// Refresh status from systemd
-			if d.Status != "enable_pending" && d.Status != "enable_publish_pending" && d.Status != "enable_fallback_pending" && d.Status != "enable_cleanup_pending" {
+			if d.Status != "enable_pending" && d.Status != "enable_publish_pending" && d.Status != "enable_fallback_pending" && d.Status != "enable_cleanup_pending" && d.Status != "rust_setup_reserved" && d.Status != "rust_setup_pending" && d.Status != "rust_setup_failed" {
 				d.Status = strings.TrimSpace(daemon.Status(r.Context(), d.ID))
 			}
 
@@ -429,7 +429,7 @@ func (s *Server) handleListAllDaemons() http.HandlerFunc {
 		for rows.Next() {
 			var d DaemonWithSite
 			rows.Scan(&d.ID, &d.SiteID, &d.Name, &d.ManagedKind, &d.Command, &d.Directory, &d.User, &d.Instances, &d.Status, &d.StartSeconds, &d.StopSeconds, &d.StopSignal, &d.RestartOnDeploy, &d.SiteDomain)
-			if d.Status != "enable_pending" && d.Status != "enable_publish_pending" && d.Status != "enable_fallback_pending" && d.Status != "enable_cleanup_pending" {
+			if d.Status != "enable_pending" && d.Status != "enable_publish_pending" && d.Status != "enable_fallback_pending" && d.Status != "enable_cleanup_pending" && d.Status != "rust_setup_reserved" && d.Status != "rust_setup_pending" && d.Status != "rust_setup_failed" {
 				d.Status = daemon.Status(r.Context(), d.ID)
 			}
 			daemons = append(daemons, d)

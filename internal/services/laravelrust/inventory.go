@@ -1,6 +1,7 @@
 package laravelrust
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,10 @@ import (
 )
 
 const maxReceipt = 4 << 20
+
+func UnsafeManagedMode(mode os.FileMode) bool {
+	return mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 || mode.Perm()&0022 != 0
+}
 
 type PayloadFile struct {
 	Path   string
@@ -96,7 +101,10 @@ func TreeIdentity(name string) (Identity, error) {
 func RemoveOwnedTree(name string, expected Identity) error {
 	actual, err := TreeIdentity(name)
 	if os.IsNotExist(err) {
-		return nil
+		if err := compilerAncestry(); err != nil {
+			return err
+		}
+		return SyncDirectory(CompilerRoot)
 	}
 	if err != nil {
 		return err
@@ -164,7 +172,19 @@ func removeContents(dir *os.File) error {
 	}
 }
 
-func managedPayload(root string, uid uint32, syncDirs bool) ([]PayloadFile, error) {
+type cancelReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r cancelReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
+func managedPayload(ctx context.Context, root string, uid uint32, syncDirs bool) ([]PayloadFile, error) {
 	var files []PayloadFile
 	var dirs []string
 	var total int64
@@ -172,12 +192,15 @@ func managedPayload(root string, uid uint32, syncDirs bool) ([]PayloadFile, erro
 		if err != nil {
 			return err
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		info, err := entry.Info()
 		if err != nil {
 			return err
 		}
 		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || st.Uid != uid || info.Mode().Perm()&0022 != 0 {
+		if !ok || st.Uid != uid || UnsafeManagedMode(info.Mode()) {
 			return fmt.Errorf("unsafe Rust payload entry %s", entry.Name())
 		}
 		if entry.IsDir() {
@@ -209,15 +232,15 @@ func managedPayload(root string, uid uint32, syncDirs bool) ([]PayloadFile, erro
 			return err
 		}
 		found, statErr := file.Stat()
-		if statErr != nil || !os.SameFile(info, found) {
+		if statErr != nil || !os.SameFile(info, found) || found.Mode() != info.Mode() {
 			file.Close()
 			return errors.New("Rust payload identity changed")
 		}
 		hash := sha256.New()
-		n, readErr := io.Copy(hash, io.LimitReader(file, info.Size()+1))
+		n, readErr := io.Copy(hash, cancelReader{ctx, io.LimitReader(file, info.Size()+1)})
 		err = errors.Join(readErr, file.Close())
 		if err != nil || n != info.Size() {
-			return fmt.Errorf("could not read Rust payload %s", name)
+			return fmt.Errorf("could not read Rust payload %s: %w", name, errors.Join(err, io.ErrUnexpectedEOF))
 		}
 		files = append(files, PayloadFile{name, uint32(info.Mode().Perm()), n, hex.EncodeToString(hash.Sum(nil))})
 		return nil
@@ -240,6 +263,9 @@ func managedPayload(root string, uid uint32, syncDirs bool) ([]PayloadFile, erro
 	}
 	if syncDirs {
 		for i := len(dirs) - 1; i >= 0; i-- {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if err := SyncDirectory(dirs[i]); err != nil {
 				return nil, err
 			}
@@ -261,7 +287,9 @@ func checkReceipt(receipt Distribution) error {
 	if len(receipt.Payload) == 0 || len(receipt.Payload) > 20000 {
 		return errors.New("invalid Rust payload inventory")
 	}
-	var rustc, cargo, core, std bool
+	commands := map[string]bool{"bin/rustc": false, "bin/rustdoc": false, "bin/cargo": false}
+	libraries := map[string]bool{"libcore-": false, "libstd-": false, "liballoc-": false, "libcompiler_builtins-": false, "libpanic_unwind-": false}
+	var driver bool
 	previous := ""
 	nativePrefix := "lib/rustlib/" + receipt.Target + "/lib/"
 	var total int64
@@ -272,16 +300,31 @@ func checkReceipt(receipt Distribution) error {
 			return errors.New("invalid Rust payload entry")
 		}
 		previous = file.Path
-		rustc = rustc || (file.Path == "bin/rustc" && file.Mode == 0755 && file.Size > 0)
-		cargo = cargo || (file.Path == "bin/cargo" && file.Mode == 0755 && file.Size > 0)
+		if _, tracked := commands[file.Path]; tracked {
+			commands[file.Path] = file.Mode == 0755 && file.Size > 0
+		}
+		driver = driver || strings.HasPrefix(file.Path, "lib/librustc_driver-") && strings.HasSuffix(file.Path, ".so") && file.Size > 0
 		native, ok := strings.CutPrefix(file.Path, nativePrefix)
 		if ok && strings.HasSuffix(native, ".rlib") && file.Size > 0 {
-			core = core || strings.HasPrefix(native, "libcore-")
-			std = std || strings.HasPrefix(native, "libstd-")
+			for base := range libraries {
+				if strings.HasPrefix(native, base) {
+					libraries[base] = true
+				}
+			}
 		}
 	}
-	if !rustc || !cargo || !core || !std {
-		return errors.New("the Rust toolchain is missing the compiler, Cargo, or the native standard library")
+	for name, found := range commands {
+		if !found {
+			return fmt.Errorf("the Rust toolchain is missing %s", name)
+		}
+	}
+	for name, found := range libraries {
+		if !found {
+			return fmt.Errorf("the Rust toolchain is missing native library %s", name)
+		}
+	}
+	if !driver {
+		return errors.New("the Rust toolchain is missing its compiler driver")
 	}
 	return nil
 }

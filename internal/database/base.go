@@ -11,9 +11,41 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 
 	"fluxo/internal/config"
 )
+
+var openedBase struct {
+	sync.Mutex
+	db   *sql.DB
+	path string
+	file *os.File
+}
+
+// VerifyOpenBaseFile binds privileged mutations to the file opened at startup,
+// even if SQLite still reports the same pathname after an operator replaced it.
+func VerifyOpenBaseFile(db *sql.DB, path string) error {
+	openedBase.Lock()
+	defer openedBase.Unlock()
+	if openedBase.db != db || openedBase.path != path || openedBase.file == nil {
+		return errors.New("database is not the bound base installation")
+	}
+	return matchBaseFile(openedBase.file, path)
+}
+
+func matchBaseFile(file *os.File, path string) error {
+	opened, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	current, err := os.Lstat(path)
+	if err != nil || !current.Mode().IsRegular() || !os.SameFile(opened, current) {
+		return errors.New("the open database no longer matches the installed path")
+	}
+	return nil
+}
 
 // InitBaseDB creates the current schema directly on a genuinely absent database.
 // An existing database must already satisfy the supported schema and retain its
@@ -58,6 +90,15 @@ func InitBaseDB(path string) (resultErr error) {
 		}
 	}
 
+	file, err := os.OpenFile(absolute, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if resultErr != nil {
+			file.Close()
+		}
+	}()
 	db, err := sql.Open("sqlite", baseConnectionString(absolute, "rw"))
 	if err != nil {
 		return err
@@ -68,6 +109,9 @@ func InitBaseDB(path string) (resultErr error) {
 		}
 	}()
 	if err = db.Ping(); err != nil {
+		return err
+	}
+	if err := matchBaseFile(file, absolute); err != nil {
 		return err
 	}
 	if fresh {
@@ -107,6 +151,15 @@ func InitBaseDB(path string) (resultErr error) {
 	if _, err = db.Exec("PRAGMA journal_mode = WAL"); err != nil {
 		return err
 	}
+	if err := matchBaseFile(file, absolute); err != nil {
+		return err
+	}
+	openedBase.Lock()
+	if openedBase.file != nil {
+		_ = openedBase.file.Close()
+	}
+	openedBase.db, openedBase.path, openedBase.file = db, absolute, file
+	openedBase.Unlock()
 	previous := DB
 	DB = db
 	defer func() {

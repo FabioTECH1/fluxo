@@ -86,17 +86,30 @@ func readRegular(path string, limit int64) ([]byte, error) {
 // single-link. Ownership, immutable ancestry and before/after identity still
 // apply to the package read, and packageInputs checks the payload digest.
 func readRegularInput(path string, limit int64, packaged bool) ([]byte, error) {
+	var data []byte
+	err := consumeRegular(path, limit, packaged, func(reader io.Reader) (int64, error) {
+		var err error
+		data, err = io.ReadAll(reader)
+		return int64(len(data)), err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return data, err
+}
+
+func consumeRegular(path string, limit int64, packaged bool, consume func(io.Reader) (int64, error)) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return nil, errors.New("Unsafe task path")
+		return errors.New("Unsafe task path")
 	}
 	for p := filepath.Dir(path); ; p = filepath.Dir(p) {
 		st, err := os.Lstat(p)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		s, ok := st.Sys().(*syscall.Stat_t)
 		if !ok || s.Uid != 0 || !st.IsDir() || st.Mode().Perm()&0022 != 0 {
-			return nil, fmt.Errorf("Unsafe task ancestor: %s", p)
+			return fmt.Errorf("Unsafe task ancestor: %s", p)
 		}
 		if p == "/" {
 			break
@@ -104,34 +117,34 @@ func readRegularInput(path string, limit int64, packaged bool) ([]byte, error) {
 	}
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	f := os.NewFile(uintptr(fd), path)
 	defer f.Close()
 	var before, after, current unix.Stat_t
 	if err = unix.Fstat(fd, &before); err != nil {
-		return nil, err
+		return err
 	}
 	if before.Uid != 0 || before.Mode&unix.S_IFMT != unix.S_IFREG || before.Mode&0022 != 0 || before.Nlink < 1 || (!packaged && before.Nlink != 1) || before.Size > limit {
-		return nil, fmt.Errorf("Unsafe task file: %s", path)
+		return fmt.Errorf("Unsafe task file: %s", path)
 	}
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	size, err := consume(io.LimitReader(f, limit+1))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err = unix.Fstat(fd, &after); err != nil {
-		return nil, err
+		return err
 	}
 	if err = unix.Lstat(path, &current); err != nil {
-		return nil, err
+		return err
 	}
 	stable := func(a, b unix.Stat_t) bool {
 		return a.Dev == b.Dev && a.Ino == b.Ino && a.Mode == b.Mode && a.Uid == b.Uid && a.Gid == b.Gid && a.Nlink == b.Nlink && a.Size == b.Size && a.Mtim == b.Mtim && a.Ctim == b.Ctim
 	}
-	if !stable(before, after) || !stable(before, current) || int64(len(b)) != before.Size {
-		return nil, errors.New("Task file changed during read")
+	if !stable(before, after) || !stable(before, current) || size != before.Size {
+		return errors.New("Task file changed during read")
 	}
-	return b, nil
+	return nil
 }
 
 func syncDir(path string) error {

@@ -2,92 +2,129 @@ package rustupdate
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
-	"regexp"
-	"slices"
+	"reflect"
 	"strings"
 	"time"
 
 	"fluxo/internal/services/laravelrust"
+	"fluxo/internal/services/packages"
+	"fluxo/internal/syscmd"
 )
 
-var aptInstall = regexp.MustCompile(`^Inst ([a-z0-9][a-z0-9+.:~-]*) \(([a-zA-Z0-9][a-zA-Z0-9+.:~_-]*) `)
+//go:embed linker_apt.py
+var linkerAPT string
 
-func parseLinkerPlan(output string) ([]string, error) {
-	var install []string
-	for _, line := range strings.Split(output, "\n") {
-		if strings.HasPrefix(line, "Remv ") || strings.HasPrefix(line, "Purg ") {
-			return nil, errors.New("Rust linker setup would remove an installed package")
-		}
-		if !strings.HasPrefix(line, "Inst ") {
-			continue
-		}
-		parts := aptInstall.FindStringSubmatch(line)
-		if parts == nil {
-			return nil, errors.New("Rust linker setup would change an installed package; finish Ubuntu package maintenance first")
-		}
-		install = append(install, parts[1]+"="+parts[2])
-	}
-	if len(install) == 0 || len(install) > 100 {
-		return nil, errors.New("Rust linker prerequisites could not be resolved from configured Ubuntu packages")
-	}
-	slices.Sort(install)
-	return install, nil
+type linkerPackage struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	SHA256  string `json:"sha256"`
+	Size    int64  `json:"size"`
 }
 
-func linkerArgs() []string {
-	return []string{"-o", "Dpkg::Use-Pty=0", "--no-install-recommends", "--no-upgrade", "--no-remove"}
+type linkerPlan struct {
+	Packages  []linkerPackage     `json:"packages"`
+	Triggers  map[string]string   `json:"triggers"`
+	Protected map[string][]string `json:"protected"`
 }
 
-func plannedLinker(ctx context.Context) ([]string, error) {
+func (p linkerPlan) display() []string {
+	var result []string
+	for _, item := range p.Packages {
+		result = append(result, item.ID+"="+item.Version)
+	}
+	return result
+}
+
+func plannedLinker(ctx context.Context) (linkerPlan, error) {
 	if laravelrust.NativeLinkerReady(ctx) == nil {
-		return nil, nil
+		return linkerPlan{}, nil
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	args := append(linkerArgs(), "-s", "install", "gcc", "libc6-dev")
-	out, err := runLinkerAPT(probeCtx, args)
-	if err != nil {
-		return nil, errors.New("Rust linker prerequisites could not be reviewed using the configured Ubuntu packages")
-	}
-	return parseLinkerPlan(out)
+	return runLinkerAPT(probeCtx, "inspect", linkerPlan{})
 }
 
-func setupLinker(ctx context.Context, expected []string) error {
-	if len(expected) == 0 {
-		return nil
+func setupLinker(ctx context.Context, plan linkerPlan) error {
+	if len(plan.Packages) == 0 {
+		return laravelrust.NativeLinkerReady(ctx)
 	}
-	// APT's own lock and existing Fluxo installer/lifecycle admission still
-	// apply. Re-simulate the exact package selections before executing them.
-	simulated, err := runLinkerAPT(ctx, append(append(linkerArgs(), "-s", "install"), expected...))
-	if err != nil {
-		return err
-	}
-	actual, err := parseLinkerPlan(simulated)
-	if err != nil || !slices.Equal(actual, expected) {
-		return errors.New("Rust linker package plan changed; review and retry")
-	}
-	if _, err := runLinkerAPT(ctx, append(append(linkerArgs(), "-y", "install"), expected...)); err != nil {
+	if _, err := runLinkerAPT(ctx, "apply", plan); err != nil {
 		return err
 	}
 	return laravelrust.NativeLinkerReady(ctx)
 }
 
-func runLinkerAPT(ctx context.Context, args []string) (string, error) {
-	cmd := exec.CommandContext(ctx, "/usr/bin/apt-get", args...)
-	cmd.Dir = "/"
-	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LANG=C", "DEBIAN_FRONTEND=noninteractive"}
-	var writer cappedAPTOutput
-	cmd.Stdout, cmd.Stderr = &writer, &writer
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("Ubuntu linker package command failed: %w", err)
+func sameLinkerPlan(a, b linkerPlan) bool { return reflect.DeepEqual(a, b) }
+
+func linkerCommandContext(ctx context.Context, action string) (context.Context, time.Duration, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
 	}
-	if writer.exceeded {
-		return "", errors.New("Ubuntu linker package output exceeded its read limit")
+	budget := 3 * time.Minute
+	if end, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(end))
 	}
-	return writer.content.String(), nil
+	if action == "apply" {
+		// Python bounds acquisition and pre-dpkg verification separately.
+		// Keep this synchronous child and the host lease until dpkg finishes,
+		// even if the deadline expires after the native handoff.
+		ctx = context.WithoutCancel(ctx)
+	}
+	return ctx, budget, nil
+}
+
+func runLinkerAPT(ctx context.Context, action string, plan linkerPlan) (linkerPlan, error) {
+	commandCtx, budget, err := linkerCommandContext(ctx, action)
+	if err != nil {
+		return linkerPlan{}, err
+	}
+	body, err := json.Marshal(struct {
+		Action  string     `json:"action"`
+		Plan    linkerPlan `json:"plan"`
+		Seconds float64    `json:"prepare_seconds"`
+	}{Action: action, Plan: plan, Seconds: budget.Seconds()})
+	if err != nil {
+		return linkerPlan{}, err
+	}
+	source, err := json.Marshal(packages.APTNativeLock + "\n" + linkerAPT)
+	if err != nil {
+		return linkerPlan{}, err
+	}
+	// JSON is used as data inside a Python string, not as executable input.
+	adapter := "import json\nAPT_GUARD_SOURCE = " + string(source) + "\n" + packages.APTNativeLock + "\n" + linkerAPT
+	var output cappedAPTOutput
+	err = syscmd.RunMaintenance(commandCtx, string(body), &output,
+		[]string{"DEBIAN_FRONTEND=noninteractive", "DEBIAN_PRIORITY=critical", "NEEDRESTART_MODE=l", "APT_LISTCHANGES_FRONTEND=none", "SYSTEMD_OFFLINE=1", "UCF_FORCE_CONFFOLD=1"},
+		"/usr/bin/python3", "-I", "-c", adapter)
+	if output.exceeded {
+		return linkerPlan{}, errors.New("Ubuntu linker transaction exceeded its diagnostic limit")
+	}
+	const marker = "FLUXO_RUST_APT:"
+	for _, line := range strings.Split(output.content.String(), "\n") {
+		if response, found := strings.CutPrefix(line, marker); found {
+			var result struct {
+				Plan  linkerPlan `json:"plan"`
+				Error string     `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(response), &result); err != nil {
+				return linkerPlan{}, err
+			}
+			if result.Error != "" {
+				return linkerPlan{}, errors.New(result.Error)
+			}
+			if err == nil {
+				return result.Plan, nil
+			}
+		}
+	}
+	if err != nil {
+		return linkerPlan{}, fmt.Errorf("Ubuntu linker transaction did not report a reviewed result: %w", err)
+	}
+	return linkerPlan{}, errors.New("Ubuntu linker transaction did not report a reviewed result")
 }
 
 type cappedAPTOutput struct {

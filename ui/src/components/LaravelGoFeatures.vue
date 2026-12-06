@@ -19,8 +19,11 @@ const state = ref<{
   scheduler_available?: boolean;
   scheduler_enabled?: boolean;
   scheduler_pending?: boolean;
+  scheduler_configured?: boolean;
+  scheduler_state?: string;
   queue_worker_available?: boolean;
   queue_worker_enabled?: boolean;
+  queue_worker_setup?: string;
   maintenance_available?: boolean;
   in_maintenance?: boolean;
 }>({});
@@ -37,9 +40,22 @@ const controls = computed<LaravelFeatureControl[]>(() => {
     if (!available && !enabled) return;
     list.push({ id, label, description: '', enabled: !!enabled, disabled: busy.value });
   };
-  add('scheduler', 'Scheduler', features.scheduler_available || features.scheduler_pending, features.scheduler_enabled);
-  if (features.scheduler_pending && list[0]?.id === 'scheduler') list[0].label = 'Scheduler (publication pending)';
-  add('queueWorker', 'Queue Worker', features.queue_worker_available, features.queue_worker_enabled);
+  add('scheduler', 'Scheduler', features.scheduler_available || features.scheduler_pending || features.scheduler_state === 'needs_review',
+    features.scheduler_configured ?? features.scheduler_enabled);
+  const scheduler = list.find(item => item.id === 'scheduler');
+  if (scheduler) {
+    if (features.scheduler_state === 'pending_publication') scheduler.description = 'Waiting for the scheduled job to be set up.';
+    if (features.scheduler_state === 'pending_loader') scheduler.description = 'Waiting for cron to load the scheduled job.';
+    if (features.scheduler_state === 'needs_review') scheduler.description = 'The scheduled job needs review before it can run.';
+  }
+  add('queueWorker', 'Queue Worker', features.queue_worker_available || !!features.queue_worker_setup,
+    features.queue_worker_enabled || !!features.queue_worker_setup);
+  const worker = list.find(item => item.id === 'queueWorker');
+  if (worker && features.queue_worker_setup) {
+    worker.description = features.queue_worker_setup === 'pending'
+      ? 'Queue worker setup is still being checked.'
+      : 'Queue worker setup needs recovery.';
+  }
   add('maintenance', 'Maintenance mode', features.maintenance_available, features.in_maintenance);
   return list;
 });
@@ -88,7 +104,9 @@ async function toggle(feature: LaravelFeatureId, enabled: boolean) {
     if (!current()) return;
     addToast(feature === 'maintenance'
       ? `Site ${enabled ? 'put into maintenance mode' : 'brought back online'}`
-      : `${control.label} ${enabled ? 'enabled' : 'disabled'}`, 'success');
+      : feature === 'scheduler' && props.rust && enabled
+        ? 'Scheduler setup requested'
+        : `${control.label} ${enabled ? 'enabled' : 'disabled'}`, 'success');
     emit('changed');
   } catch (failure) {
     if (current()) addToast(apiErrorMessage(failure, 'Could not change this Laravel feature. Try again.'), 'error');

@@ -106,3 +106,33 @@ func TestBridgeAcknowledgementRejectsPriorBootWithoutProviderInspection(t *testi
 		t.Fatalf("reboot was treated as new loader acknowledgement: %v", err)
 	}
 }
+
+func TestOwnedSchedulerWithdrawalNeedsPositiveNewRegistrationHistory(t *testing.T) {
+	original := acknowledgedLaunchFixture()
+	original.Received = false
+	original.Contract = Contract{ID: 9, SiteID: 2, Kind: ApplicationJob, Command: "run scheduler"}
+	original.Predecessor = LegacyContent(original.Contract)
+	original.PredecessorAbsent = true
+	empty := journal{Invocations: map[string]invocation{}}
+	if !withdrawalCandidate(original, empty) {
+		t.Fatal("owned new unacknowledged Scheduler registration cannot be withdrawn")
+	}
+	for name, change := range map[string]func(*registration){
+		"old predecessor":     func(r *registration) { r.PredecessorAbsent = false },
+		"refreshed helper":    func(r *registration) { r.RefreshFrom = &helperRefresh{} },
+		"received":            func(r *registration) { r.Received = true },
+		"changed predecessor": func(r *registration) { r.Predecessor = "unrelated" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			current := original
+			change(&current)
+			if withdrawalCandidate(current, empty) {
+				t.Fatal("withdrawal treated missing current acknowledgement as history proof")
+			}
+		})
+	}
+	empty.Invocations["already admitted"] = invocation{Registration: original}
+	if withdrawalCandidate(original, empty) {
+		t.Fatal("withdrawal ignored a previous invocation")
+	}
+}

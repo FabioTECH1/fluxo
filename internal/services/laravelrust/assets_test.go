@@ -18,10 +18,20 @@ func assetFile(t *testing.T, root, name, data string) {
 	}
 }
 
+func assetCandidate(t *testing.T, root, id string) string {
+	t.Helper()
+	path := filepath.Join(root, ReleaseDirectory, "releases", id)
+	if err := os.MkdirAll(path, 0755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestRustAssetsRefusePrivateSourceLinks(t *testing.T) {
 	for _, name := range []string{"public", "web/public", "resources", "web/resources/views", "public/nested", "web/bootstrap/ssr"} {
 		t.Run(name, func(t *testing.T) {
-			source, dest := t.TempDir(), t.TempDir()
+			source := t.TempDir()
+			dest := assetCandidate(t, source, "20261206121212-1")
 			assetFile(t, source, "storage/app/private/marker", "only private storage")
 			point := filepath.Join(source, name)
 			if err := os.MkdirAll(filepath.Dir(point), 0755); err != nil {
@@ -41,7 +51,8 @@ func TestRustAssetsRefusePrivateSourceLinks(t *testing.T) {
 }
 
 func TestRustSSRFreshBundleAndWorkspaceAssets(t *testing.T) {
-	source, dest := t.TempDir(), t.TempDir()
+	source := t.TempDir()
+	dest := assetCandidate(t, source, "20261206121212-1")
 	assetFile(t, source, "web/bootstrap/ssr/app.js", "stale")
 	assetFile(t, source, "web/resources/views/index.html", "fresh view")
 	assetFile(t, source, "web/public/app.css", "css")
@@ -61,7 +72,7 @@ func TestRustSSRFreshBundleAndWorkspaceAssets(t *testing.T) {
 			t.Fatalf("%s = %q, %v", path, got, err)
 		}
 	}
-	noSSR := t.TempDir()
+	noSSR := assetCandidate(t, source, "20261206121212-2")
 	if err := CopyAssets(source, noSSR, "web", "web", false); err != nil {
 		t.Fatal(err)
 	}
@@ -73,9 +84,50 @@ func TestRustSSRFreshBundleAndWorkspaceAssets(t *testing.T) {
 			t.Fatalf("invalid SSR true %s", v)
 		}
 	}
-	for _, v := range []string{"false", "0", "no", "off", "(false)", ""} {
+	for _, v := range []string{"false", "0", "no", "off", "(false)", "", "null", "(null)", "empty", "(empty)"} {
 		if yes, err := SSREnabled(v); yes || err != nil {
 			t.Fatalf("invalid SSR false %s", v)
 		}
+	}
+}
+
+func TestRustAssetsRejectReplacedDestinationAncestor(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	dest := assetCandidate(t, root, "20261206121212-1")
+	external := assetCandidate(t, outside, "20261206121212-1")
+	assetFile(t, root, "public/app.css", "css")
+	releases := filepath.Dir(dest)
+	if err := os.Rename(releases, releases+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(external), releases); err != nil {
+		t.Fatal(err)
+	}
+	if err := CopyAssets(root, dest, ".", ".", false); err == nil {
+		t.Fatal("changed destination ancestor was accepted")
+	}
+	if _, err := os.Stat(filepath.Join(external, "public")); !os.IsNotExist(err) {
+		t.Fatal("capture wrote assets outside release tree")
+	}
+}
+
+func TestRustAssetsRejectExistingFileAlias(t *testing.T) {
+	root := t.TempDir()
+	dest := assetCandidate(t, root, "20261206121212-1")
+	assetFile(t, root, "public/app.css", "css")
+	assetFile(t, root, "private", "private bytes")
+	if err := os.Mkdir(filepath.Join(dest, "public"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(root, "private")
+	if err := os.Link(private, filepath.Join(dest, "public/app.css")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CopyAssets(root, dest, ".", ".", false); err == nil {
+		t.Fatal("destination alias was accepted")
+	}
+	data, err := os.ReadFile(private)
+	if err != nil || string(data) != "private bytes" {
+		t.Fatalf("capture changed the aliased file: %q, %v", data, err)
 	}
 }

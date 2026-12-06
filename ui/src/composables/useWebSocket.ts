@@ -1,12 +1,50 @@
 import { ref } from 'vue'
 import { useAuthStore } from '../stores/auth'
 
-export function useWebSocket() {
+const truncatedOutput = '[managed] Earlier output was truncated. Showing recent output.\n'
+
+export function useWebSocket(maxHistoryCharacters = 0) {
   const logs = ref<string[]>([])
   const isConnected = ref(false)
   let ws: WebSocket | null = null
   let buf: string[] = []
   let flushTimer: number | null = null
+  let bufferedCharacters = 0
+  let history: string[] = []
+  let historyCharacters = 0
+  let truncated = false
+
+  function retain(parts: string[], size: number, text: string) {
+    if (maxHistoryCharacters && text.length > maxHistoryCharacters) {
+      text = text.slice(-maxHistoryCharacters)
+      truncated = true
+    }
+    parts.push(text)
+    size += text.length
+    if (!maxHistoryCharacters) return size
+    let dropped = 0
+    while (size > maxHistoryCharacters || parts.length - dropped > 4096) {
+      size -= parts[dropped++].length
+    }
+    if (dropped > 0) {
+      parts.splice(0, dropped)
+      truncated = true
+    }
+    return size
+  }
+
+  function flush() {
+    flushTimer = null
+    if (!buf.length) return
+    if (maxHistoryCharacters) {
+      for (const part of buf) historyCharacters = retain(history, historyCharacters, part)
+      logs.value = truncated ? [truncatedOutput, ...history] : [...history]
+    } else {
+      logs.value.push(...buf)
+    }
+    buf = []
+    bufferedCharacters = 0
+  }
 
   function connect(siteId: string | number, options: { deploymentId?: string | number; commandId?: string | number; replay?: boolean } = {}) {
     disconnect()
@@ -35,13 +73,11 @@ export function useWebSocket() {
 
     socket.onmessage = (event) => {
       if (ws !== socket) return
-      buf.push(String(event.data))
+      const line = String(event.data)
+      if (!line) return
+      bufferedCharacters = retain(buf, bufferedCharacters, line)
       if (!flushTimer) {
-        flushTimer = window.setTimeout(() => {
-          logs.value.push(...buf)
-          buf = []
-          flushTimer = null
-        }, 100)
+        flushTimer = window.setTimeout(flush, 100)
       }
     }
 
@@ -54,11 +90,8 @@ export function useWebSocket() {
   }
 
   function disconnect() {
-    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
-    if (buf.length > 0) {
-      logs.value.push(...buf)
-      buf = []
-    }
+    if (flushTimer) clearTimeout(flushTimer)
+    flush()
     ws?.close()
     ws = null
     isConnected.value = false
@@ -68,6 +101,10 @@ export function useWebSocket() {
     if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
     logs.value = []
     buf = []
+    history = []
+    bufferedCharacters = 0
+    historyCharacters = 0
+    truncated = false
   }
 
   return { logs, isConnected, connect, disconnect, clear }

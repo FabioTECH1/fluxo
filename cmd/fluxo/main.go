@@ -76,12 +76,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	if len(os.Args) == 3 && os.Args[1] == "laravel-rust-build-plan" {
+	if len(os.Args) == 4 && os.Args[1] == "laravel-rust-build-plan" {
 		if os.Geteuid() == 0 {
 			fmt.Fprintln(os.Stderr, "Rust build inspection must run without root privileges")
 			os.Exit(1)
 		}
-		if err := laravelrust.BuildPlan(os.Stdin, os.Stdout, os.Args[2]); err != nil {
+		if err := laravelrust.BuildPlan(os.Stdin, os.Stdout, os.Args[2], os.Args[3]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -90,6 +90,15 @@ func main() {
 	if len(os.Args) > 1 {
 		var err error
 		switch os.Args[1] {
+		case "laravel-rust-selection":
+			var digest string
+			digest, err = laravelrust.OfflineSelection(os.Args[2], os.Args[3])
+			if err != nil {
+				fmt.Println("workspace: " + err.Error())
+				err = nil
+			} else {
+				fmt.Println(digest)
+			}
 		case "laravel-rust-prepare-assets":
 			if os.Geteuid() == 0 {
 				os.Exit(2)
