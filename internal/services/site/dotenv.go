@@ -38,10 +38,10 @@ func mergeDotEnvValues(content string, replacements map[string]string) string {
 		bom, content = "\ufeff", strings.TrimPrefix(content, "\ufeff")
 	}
 	newline := "\n"
-	if strings.Contains(content, "\r\n") {
+	if end := strings.IndexByte(content, '\n'); end > 0 && content[end-1] == '\r' {
 		newline = "\r\n"
 	}
-	lines := dotEnvStatements(content, newline)
+	lines := physicalDotEnvStatements(content)
 	databaseKeys := []string{"DB_CONNECTION", "DB_HOST", "DB_PORT", "DB_DATABASE", "DB_USERNAME", "DB_PASSWORD"}
 	grouped := make(map[string]bool)
 	var databaseLines []string
@@ -69,7 +69,7 @@ func mergeDotEnvValues(content string, replacements map[string]string) string {
 	}
 	anchor := -1
 	for i, line := range lines {
-		key, _ := assignmentKey(line)
+		key, _ := assignmentKey(line.text)
 		if key == "DB_CONNECTION" && grouped[key] {
 			anchor = i
 			break
@@ -77,7 +77,7 @@ func mergeDotEnvValues(content string, replacements map[string]string) string {
 	}
 	if anchor == -1 {
 		for i, line := range lines {
-			key, _ := assignmentKey(line)
+			key, _ := assignmentKey(line.text)
 			if grouped[key] {
 				anchor = i
 				break
@@ -85,18 +85,24 @@ func mergeDotEnvValues(content string, replacements map[string]string) string {
 		}
 	}
 	replaced := make(map[string]bool, len(replacements))
-	result := make([]string, 0, len(lines)+len(replacements))
+	result := make([]dotEnvStatement, 0, len(lines)+len(replacements))
 	for i, line := range lines {
 		if i == anchor {
-			result = append(result, databaseLines...)
+			for n, value := range databaseLines {
+				ending := line.ending
+				if ending == "" && n+1 < len(databaseLines) {
+					ending = newline
+				}
+				result = append(result, dotEnvStatement{value, ending})
+			}
 		}
-		key, commented := assignmentKey(line)
+		key, commented := assignmentKey(line.text)
 		if grouped[key] {
 			replaced[key] = true
 			continue
 		}
 		if value, ok := replacements[key]; ok && !commented {
-			result = append(result, key+"="+value)
+			result = append(result, dotEnvStatement{key + "=" + value, line.ending})
 			replaced[key] = true
 		} else {
 			result = append(result, line)
@@ -117,15 +123,65 @@ func mergeDotEnvValues(content string, replacements map[string]string) string {
 		missing = append(missing, key+"="+replacements[key])
 	}
 	if len(missing) > 0 {
-		// Insert before the trailing newline rather than introducing a blank gap.
-		if len(result) > 0 && result[len(result)-1] == "" {
-			result = append(result[:len(result)-1], missing...)
-			result = append(result, "")
-		} else {
-			result = append(result, missing...)
+		trailing := ""
+		if strings.HasSuffix(content, "\n") {
+			trailing = newline
+		}
+		if len(result) > 0 && result[len(result)-1].ending == "" {
+			result[len(result)-1].ending = newline
+		}
+		for n, value := range missing {
+			ending := newline
+			if n+1 == len(missing) {
+				ending = trailing
+			}
+			result = append(result, dotEnvStatement{value, ending})
 		}
 	}
-	return bom + strings.Join(result, newline)
+	var output strings.Builder
+	output.WriteString(bom)
+	for _, statement := range result {
+		output.WriteString(statement.text)
+		output.WriteString(statement.ending)
+	}
+	return output.String()
+}
+
+type dotEnvStatement struct{ text, ending string }
+
+// Preserve each physical terminator, including those inside quoted values.
+func physicalDotEnvStatements(content string) []dotEnvStatement {
+	var statements []dotEnvStatement
+	var quote byte
+	for content != "" {
+		line, ending := content, ""
+		if end := strings.IndexByte(content, '\n'); end >= 0 {
+			line, content, ending = content[:end], content[end+1:], "\n"
+			if strings.HasSuffix(line, "\r") {
+				line, ending = strings.TrimSuffix(line, "\r"), "\r\n"
+			}
+		} else {
+			content = ""
+		}
+		if quote != 0 {
+			last := &statements[len(statements)-1]
+			last.text += last.ending + line
+			last.ending = ending
+			quote = openDotEnvQuote(line, quote)
+			continue
+		}
+		statements = append(statements, dotEnvStatement{line, ending})
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		_, value, ok := strings.Cut(trimmed, "=")
+		value = strings.TrimSpace(value)
+		if ok && len(value) > 0 && (value[0] == '\'' || value[0] == '"' || value[0] == '`') {
+			quote = openDotEnvQuote(value[1:], value[0])
+		}
+	}
+	return statements
 }
 
 // Keep quoted multiline values together: assignment-like text inside a secret

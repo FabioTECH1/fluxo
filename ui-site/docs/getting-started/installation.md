@@ -90,6 +90,11 @@ sudo env FLUXO_VERSION=v0.4.61 bash /root/fluxo-install-0.4.61.sh --reinstall --
 
 Keep any release selection and other options from your original command. `--reinstall` alone selects the latest release; use an explicit `FLUXO_VERSION` to repair a specific published version. These flags repeat your choices; they do not indicate that the selected components were installed successfully. Do not run two installers simultaneously.
 
+For a fresh setup, use the installer shipped for the selected release. Before
+publishing the panel executable, the current installer verifies that its staged
+binary still matches the saved fresh-install origin. If another attempt has
+selected a different release, finish with the installer for that recorded release.
+
 A resumed run performs the final daemon, configured panel-domain, and previously active managed Node.js application checks before reporting success. Missing upgrade snapshots or optional cleanup failures do not suppress the final summary. If first login is still pending, the installer displays the saved bootstrap token; if you already claimed the administrator account, it directs you to your existing login. If credentials cannot be read safely, the summary includes recovery guidance.
 
 ## Install a specific release

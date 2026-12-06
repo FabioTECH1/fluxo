@@ -566,7 +566,7 @@ test('Rust one-core selection preserves fields and preselects the default while 
   const installed=[{version:'1.100.1',ready:true,default:true},{version:'1.99.0',ready:true,default:false},{version:'1.98.0',ready:false,default:false}];
   const status=vue.ref({ready:true,cpus:1,default_version:'1.100.1',installed});
   const Modal=await component('components/CreateSiteModal.vue',{
-    '../composables/useRustCompiler':{useRustCompiler:()=>({status,error:vue.ref(''),refresh:async()=>{}})},
+    '../composables/useRustCompiler':{useRustCompiler:()=>({status,error:vue.ref(''),refresh:async()=>true})},
     '../composables/useConfirm':{useConfirm:()=>({confirm:async options=>{confirmations.push(options);return accepted;}})},
     '../api/client':{apiClient:{
       get:async()=>goCreationInfo(),getSites:async()=>[],getDatabases:async()=>[],
@@ -689,14 +689,14 @@ test('Rust Scheduler pending intent stays on and can be cancelled', async t => {
   assert.equal(f.switches()[0].props['aria-checked'], false);
 });
 
-async function compilerCreationFixture(t, info=goCreationInfo()) {
+async function compilerCreationFixture(t, info=goCreationInfo(), rustCompiler) {
   const oldWindow=globalThis.window,oldDocument=globalThis.document;
   globalThis.window={addEventListener(){},removeEventListener(){}};globalThis.document={addEventListener(){},removeEventListener(){}};
   const opened=vue.ref(true),status=vue.ref({ready:true,cpus:2,default_version:'1.100.1',installed:[{version:'1.100.1',ready:true,default:true},{version:'1.99.0',ready:true,default:false}]}),error=vue.ref('');
-  let refresh=async()=>{};
+  let refresh=async()=>true;
   const payloads=[];
   const Modal=await component('components/CreateSiteModal.vue',{
-    '../composables/useRustCompiler':{useRustCompiler:()=>({status,error,refresh:()=>refresh()})},
+    '../composables/useRustCompiler':rustCompiler??{useRustCompiler:()=>({status,error,refresh:()=>refresh()})},
     '../composables/useConfirm':{useConfirm:()=>({confirm:async()=>true})},
     '../api/client':{apiClient:{get:async()=>info,getSites:async()=>[],getDatabases:async()=>[],getDatabaseEngines:async()=>[],getPhpVersions:async()=>['8.4'],getSettings:async()=>({default_php:'8.4'}),getGithubAccounts:async()=>[{id:1,name:'Owner'}],getGithubRepos:async()=>[{full_name:'owner/app'}],getGithubBranches:async()=>[{name:'main'}]}},
     '../types/domain':{classifyWWWDomain:async()=>({isSubdomain:false}),wwwRedirectSummary:()=>''},
@@ -726,10 +726,10 @@ test('untouched Rust creation follows fresh defaults, explicit choices survive a
   f.status.value={...f.status.value,installed:f.status.value.installed.map(v=>({...v,default:v.version==='1.100.1'}))};await settle();assert.equal(f.selected(),'1.99.0');
   f.opened.value=false;await settle();const fresh=deferred();f.setRefresh(()=>fresh.promise);f.opened.value=true;await settle();
   assert.equal(f.radio('laravel-rust').props.disabled,true,'cached readiness cannot authorize a new opening');
-  f.status.value={...f.status.value,default_version:'1.99.0',installed:f.status.value.installed.map(v=>({...v,default:v.version==='1.99.0'}))};fresh.resolve();await settle();
+  f.status.value={...f.status.value,default_version:'1.99.0',installed:f.status.value.installed.map(v=>({...v,default:v.version==='1.99.0'}))};fresh.resolve(true);await settle();
   await f.choose('laravel-rust');assert.equal(f.selected(),'1.99.0','untouched selection tracks verified default');
   f.status.value={...f.status.value,default_version:'1.100.1',installed:f.status.value.installed.map(v=>({...v,default:v.version==='1.100.1'}))};await settle();assert.equal(f.selected(),'1.100.1');
-  f.opened.value=false;await settle();f.setRefresh(async()=>{f.error.value='Could not refresh';});f.opened.value=true;await settle();
+  f.opened.value=false;await settle();f.setRefresh(async()=>{f.error.value='Could not refresh';return false;});f.opened.value=true;await settle();
   assert.equal(f.radio('laravel-rust').props.disabled,true,'failed refresh must not revive cached readiness');
 });
 
@@ -745,4 +745,28 @@ test('Go can select a ready alternate with an unavailable default while disabled
   const f=await compilerCreationFixture(t,info);assert.equal(f.radio('laravel-go').props.disabled,false);await f.choose('laravel-go');assert.equal(f.selected(),'');
   f.assign(f.version(),'managed:go1.27.3');await f.submit();assert.equal(f.payloads[0].go_version,'go1.27.3');
   info.create_enabled=false;f.opened.value=true;await settle();await settle();assert.equal(f.radio('laravel-go').props.disabled,true);
+});
+
+
+test('Rust creation uses an accepted opening response across the real shared refresh pipeline',async t=>{
+ for(const superseded of [true,false]) await t.test(superseded?'discarded response stays blocked':'accepted response selects new default',async t=>{
+  const state=version=>({ready:true,cpus:2,default_version:version,catalog:[],installed:['1.100.1','1.99.0'].map(v=>({version:v,ready:true,default:v===version}))});
+  const pending=[];
+  const client={apiClient:{get:()=>{const response=deferred();pending.push(response);return response.promise;}}};
+  const toast={useToast:()=>({showToast(){},removeToast(){},updateToast(){}})};
+  const read=async file=>readFile(new URL('../src/composables/'+file+'.ts',import.meta.url),'utf8');
+  const notifications=await load(await read('useRustCompilerNotifications'),{'../api/client':client,'./useToast':toast});
+  const auth=vue.reactive({token:'creation-session'});
+  const compiler=await load(await read('useRustCompiler'),{'../stores/auth':{useAuthStore:()=>auth},'../api/client':client,'./useRustCompilerNotifications':notifications,'./useToast':toast,'./useConfirm':{useConfirm:()=>({confirm:async()=>true})}});
+  const tracker=notifications.useRustCompilerNotifications();t.after(()=>tracker.setSession(''));
+  tracker.setSession(auth.token);pending.shift().resolve(state('1.100.1'));await settle();
+  const f=await compilerCreationFixture(t,goCreationInfo(),compiler);
+  const opening=pending.shift();assert.ok(opening);assert.equal(f.radio('laravel-rust').props.disabled,true);
+  if(superseded){const later=tracker.refresh(true).catch(()=>{});pending.shift().reject(Error('unavailable'));await later;}
+  opening.resolve(state('1.99.0'));await settle();await settle();
+  assert.equal(f.radio('laravel-rust').props.disabled,superseded);
+  await f.choose('laravel-rust');await f.submit();
+  assert.equal(f.payloads.length,superseded?0:1);
+  if(!superseded)assert.equal(f.payloads[0].rust_version,'1.99.0');
+ });
 });

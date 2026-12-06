@@ -55,10 +55,17 @@ func RequireRustPackageCustody(ctx context.Context) error {
 	if err := checkRawCleanupTriggers(ctx, filepath.Dir(cronPath(0)), readRegular); err != nil {
 		return err
 	}
+	retired, err := readRawCleanupRetirement(rawCleanupRetirementPath())
+	if err != nil {
+		return err
+	}
 	// Check a qualified current provider even when no cleanup job remains.
 	// A previously loaded raw trigger can already have started work.
 	host, err := scheduler.QualifyCronBackend(ctx)
 	if err != nil {
+		return err
+	}
+	if err := verifyRawCleanupRetirement(retired, host.Boot); err != nil {
 		return err
 	}
 	if err := scheduler.VerifyCronBackendEmpty(ctx, host); err != nil {

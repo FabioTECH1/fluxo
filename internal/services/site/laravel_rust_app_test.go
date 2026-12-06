@@ -1,6 +1,7 @@
 package site
 
 import (
+	"encoding/base64"
 	"fluxo/internal/services/laravelrust"
 	"os"
 	"path/filepath"
@@ -122,5 +123,68 @@ func TestCompiledTemplateBOMCannotOverrideManagedValues(t *testing.T) {
 		if after != "\ufeffAPP_URL="+scheme+"bom.test\r\nCUSTOM=keep\r\n" {
 			t.Fatal("BOM URL transition failed")
 		}
+	}
+}
+
+func TestRustTemplateUsesFirstEffectiveApplicationValues(t *testing.T) {
+	for _, firstEmpty := range []bool{false, true} {
+		for _, newline := range []string{"\n", "\r\n"} {
+			path := t.TempDir()
+			first, last := "base64:existing-project-key", ""
+			if firstEmpty {
+				first, last = last, first
+			}
+			example := "\ufeffAPP_KEY=" + first + newline + "APP_KEY=" + last + newline + "APP_NAME=First" + newline + "APP_NAME=" + newline + "CUSTOM=preserved" + newline
+			if err := os.WriteFile(filepath.Join(path, ".env.example"), []byte(example), 0600); err != nil {
+				t.Fatal(err)
+			}
+			root, err := os.OpenRoot(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := new(LaravelRustApp).initialEnvironment(root, ProvisionRequest{Domain: "keys.test", AppPort: 8081})
+			root.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			key, err := laravelrust.ParseEnvValue([]byte(result), "APP_KEY")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if firstEmpty {
+				raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(key, "base64:"))
+				if err != nil || len(raw) != 32 {
+					t.Fatal("missing first key did not receive a generated application key")
+				}
+			} else if key != first {
+				t.Fatal("populated first application key was replaced")
+			}
+			if name, err := laravelrust.ParseEnvValue([]byte(result), "APP_NAME"); err != nil || name != "First" {
+				t.Fatal("first application name was replaced")
+			}
+			if !strings.Contains(result, "CUSTOM=preserved"+newline) {
+				t.Fatal("unrelated bytes changed")
+			}
+			if err := os.WriteFile(filepath.Join(path, ".env"), []byte(result), 0600); err != nil {
+				t.Fatal(err)
+			}
+			root, err = os.OpenRoot(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = new(LaravelRustApp).initialEnvironment(root, ProvisionRequest{Domain: "keys.test", AppPort: 8081})
+			root.Close()
+			if err == nil {
+				t.Fatal("existing application environment could be regenerated")
+			}
+			after, err := os.ReadFile(filepath.Join(path, ".env"))
+			if err != nil || string(after) != result {
+				t.Fatal("existing key or bytes changed")
+			}
+		}
+	}
+	// The shared Go initializer keeps its independently verified last-value policy.
+	if hasDotEnvValue("APP_NAME=first\nAPP_NAME=\n", "APP_NAME") {
+		t.Fatal("Go/PHP helper changed duplicate precedence")
 	}
 }

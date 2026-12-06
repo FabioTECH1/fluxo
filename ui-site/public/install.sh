@@ -3249,6 +3249,12 @@ preflight_base_installation() {
         fresh|fresh-pending|bridge|base|base-recovery) ;;
         *) echo "ERROR: Unsupported base admission response."; exit 1 ;;
     esac
+    if [ "$BASE_INSTALL_MODE" = fresh ] || [ "$BASE_INSTALL_MODE" = fresh-pending ]; then
+        if [ "$(sudo timeout 5 "$PREPARED_BINARY" base-install supports-fresh-publication 2>/dev/null || true)" != 1 ]; then
+            echo "The selected release requires its own installer for a fresh setup. Run only one installer at a time." >&2
+            exit 1
+        fi
+    fi
     if [ "$BASE_INSTALL_MODE" = bridge ]; then
         fluxo_message success "Completed bridge verified. Continuing to the base automatically."
     fi
@@ -5037,7 +5043,12 @@ install_fluxo_binary() {
 
     INSTALLER_REPORT_STAGE=binary
     installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" binary_install
-    installer_report_run sudo mv -f "$CANDIDATE_BINARY" /usr/local/bin/fluxo
+    case "${BASE_INSTALL_MODE:-}" in
+        fresh|fresh-pending)
+            installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$CANDIDATE_BINARY" base-install publish-fresh || return
+            ;;
+        *) installer_report_run sudo mv -f "$CANDIDATE_BINARY" /usr/local/bin/fluxo || return ;;
+    esac
     CANDIDATE_BINARY=""
 }
 

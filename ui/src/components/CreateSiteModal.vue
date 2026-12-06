@@ -621,8 +621,8 @@ async function refreshRust(force = true) {
   rustStatusFresh.value = false;
   rustRuntimeLoading.value = true;
   try {
-    await loadRustStatus(force);
-    if (request === rustRuntimeRequest && visible.value) rustStatusFresh.value = !rustError.value && !!rustStatus.value;
+    const accepted = await loadRustStatus(force);
+    if (request === rustRuntimeRequest && visible.value) rustStatusFresh.value = accepted && !rustError.value && !!rustStatus.value;
   } finally {
     if (request === rustRuntimeRequest) rustRuntimeLoading.value = false;
   }

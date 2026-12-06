@@ -394,10 +394,16 @@ does not repeat the transaction automatically.
 For an existing Rust checkout, changing the compiler requires Cargo to resolve
 the selected app with its lockfile and locally cached dependencies.
 Review and apply use the existing local cache and installed compiler.
+New Rust sites start from the repository's `.env.example` and apply the
+selected production settings. Rust uses the first active assignment for a
+duplicate key. Fluxo preserves a populated effective application key and
+generates a unique key when it is missing. Existing `.env` files are retained.
+
 Set managed database, SSR and queue values in the site's `.env`. Use literal
 values or expand aliases defined earlier in that file. Fluxo refuses an
 expansion used by a managed setting if it references a variable supplied by
-its build, command or runtime environment. It preserves unused aliases and
+its build, command or runtime environment, including systemd invocation and
+journal identifiers. It preserves unused aliases and
 literal text in the file.
 
 Unpublished development candidates used provisional Rust database tables.

@@ -71,3 +71,49 @@ func TestRustCheckRequiresEmptyObjectAndApplyDistinctUUIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestRustFeatureDispatchKeepsLegacyPHPDefault(t *testing.T) {
+	old := database.DB
+	if err := database.InitDB(filepath.Join(t.TempDir(), "legacy.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.DB.Close(); database.DB = old })
+	if _, err := database.DB.Exec("INSERT INTO sites(id,domain,path,app_type) VALUES(1,'legacy.test','/unused',NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	panel := &Server{}
+	calls := 0
+	php := func(w http.ResponseWriter, _ *http.Request) { calls++; w.WriteHeader(http.StatusNoContent) }
+	handler := panel.withRustFeature(panel.withLaravelGoFeature(php, func(http.ResponseWriter, *http.Request, int, bool) { t.Fatal("legacy PHP routed to Go") }, false), "maintenance", false)
+	for _, appType := range []any{nil, "", "php"} {
+		if _, err := database.DB.Exec("UPDATE sites SET app_type=? WHERE id=1", appType); err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/sites/1/features/maintenance/disable", nil)
+		r.SetPathValue("id", "1")
+		response := httptest.NewRecorder()
+		handler(response, r)
+		if response.Code != http.StatusNoContent {
+			t.Fatalf("legacy delegation returned %d", response.Code)
+		}
+	}
+	if calls != 3 {
+		t.Fatal("legacy feature handler was skipped")
+	}
+	if _, err := database.DB.Exec("UPDATE sites SET app_type=NULL WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/sites/1/features/scheduler/disable", nil)
+	r.SetPathValue("id", "1")
+	response := httptest.NewRecorder()
+	panel.withRustFeature(panel.withLaravelGoFeature(panel.handleDisableScheduler(), panel.setLaravelGoScheduler, false), "scheduler", false)(response, r)
+	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "Scheduler not found") {
+		t.Fatal("actual PHP Scheduler handler was not reached")
+	}
+	r.SetPathValue("id", "999")
+	response = httptest.NewRecorder()
+	handler(response, r)
+	if response.Code != http.StatusNotFound {
+		t.Fatal("missing site did not remain404")
+	}
+}

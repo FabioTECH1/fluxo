@@ -143,6 +143,23 @@ func TestFreshBaseOnlyPublishesCurrentEmptyCores(t *testing.T) {
 	}
 }
 
+func TestFreshRecoveryAuthenticatesItsExactActivationPlan(t *testing.T) {
+	plan := freshCreationFixture()
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := BaseFreshIntent{Format: 1, ImageSHA256: plan.BinarySHA256, Version: plan.Version, Phase: "activating",
+		InstallationID: plan.InstallationID, OperationID: plan.ID, PlanSHA256: digest(raw)}
+	if err := validateInstallerPlan(intent.activationRecovery(), raw); err != nil {
+		t.Fatalf("exact fresh activation cannot be resumed: %v", err)
+	}
+	intent.ImageSHA256 = strings.Repeat("c", 64)
+	if err := validateInstallerPlan(intent.activationRecovery(), raw); err == nil {
+		t.Fatal("accepted an activation plan for another installer image")
+	}
+}
+
 func TestFreshBaseDatabaseCannotAdoptHistory(t *testing.T) {
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "fresh.db"))
 	if err != nil {

@@ -1916,6 +1916,13 @@ An unknown operation returns `404`, malformed JSON or an invalid operation
 UUID returns `400`, and unauthenticated requests return `401`.
 Updating the compiler catalog or installing a version does not redeploy sites. Exact signed stable versions can be reviewed through the API even when outside the recent catalog.
 
+Optional linker package installation can return `409` after an unregistered
+Fluxo package-cleanup trigger is removed or replaced. An older cron dispatch
+may still be queued. After a verified host reboot, retry the operation. Fluxo
+still checks the current cron provider and waits for earlier work to drain.
+An installation that already has the required linker packages does not use
+this package admission check.
+
 Feature responses use `laravel_rust_available`, `laravel_rust_version`,
 `queue_worker_available`, `queue_worker_enabled`, `queue_worker_setup`, `queue_connection`,
 `scheduler_available`, `scheduler_configured`, `scheduler_enabled`, `scheduler_pending`,

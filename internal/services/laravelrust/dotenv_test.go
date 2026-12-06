@@ -52,3 +52,18 @@ func TestManagedDotenvInterpolationCannotBorrowProcessOverrides(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedServiceEnvironmentAliasesRefuseEffectiveValueGuessing(t *testing.T) {
+	for _, key := range []string{"INVOCATION_ID", "SYSTEMD_EXEC_PID", "JOURNAL_STREAM", "SHELL", "MEMORY_PRESSURE_WATCH", "MEMORY_PRESSURE_WRITE"} {
+		input := key + "=sqlite\nDRIVER=${" + key + "}\nDATABASE_URL=${DRIVER}::memory:\n"
+		if _, err := ParseEnvValue([]byte(input), "DATABASE_URL"); err == nil {
+			t.Fatalf("managed service variable %s was treated as a file-only alias", key)
+		}
+		if got, err := ParseEnvValue([]byte(input+"INERTIA_SSR=false\n"), "INERTIA_SSR"); err != nil || got != "false" {
+			t.Fatal("unused service alias blocked unrelated setting")
+		}
+	}
+	if got, err := ParseEnvValue([]byte("SERVICE_DRIVER=sqlite\nDATABASE_URL=${SERVICE_DRIVER}::memory:\n"), "DATABASE_URL"); err != nil || got != "sqlite::memory:" {
+		t.Fatal("ordinary file-only alias refused")
+	}
+}

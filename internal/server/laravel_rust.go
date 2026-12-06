@@ -46,7 +46,7 @@ func (s *Server) withRustFeature(next http.HandlerFunc, feature string, enabled 
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.Atoi(r.PathValue("id"))
 		var appType string
-		if err := database.DB.QueryRow("SELECT app_type FROM sites WHERE id=?", id).Scan(&appType); err != nil {
+		if err := database.DB.QueryRow("SELECT COALESCE(NULLIF(app_type,''),'php') FROM sites WHERE id=?", id).Scan(&appType); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				http.Error(w, "Site not found", 404)
 			} else {

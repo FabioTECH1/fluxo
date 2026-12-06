@@ -20,11 +20,15 @@ func baseInstallCommand(args []string) bool {
 		return false
 	}
 	if len(args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: fluxo base-install inspect|inspect-installer|bridge-command|prepare-fresh|initialize-fresh|accept")
+		fmt.Fprintln(os.Stderr, "usage: fluxo base-install inspect|inspect-installer|bridge-command|supports-fresh-publication|prepare-fresh|publish-fresh|initialize-fresh|accept")
 		os.Exit(2)
 	}
 	if args[1] == "bridge-command" {
 		fmt.Fprintln(os.Stdout, bridge.BaseBridgeInstallCommand())
+		return true
+	}
+	if args[1] == "supports-fresh-publication" {
+		fmt.Fprintln(os.Stdout, "1")
 		return true
 	}
 	dataDir := os.Getenv("FLUXO_DATA_DIR")
@@ -41,6 +45,8 @@ func baseInstallCommand(args []string) bool {
 		result, err = bridge.BaseInspect(ctx, dataDir)
 	case "prepare-fresh":
 		err = bridge.BasePrepareFresh(ctx, dataDir, version)
+	case "publish-fresh":
+		err = bridge.BasePublishFresh(ctx, dataDir, version)
 	case "initialize-fresh":
 		result, err = bridge.BaseInitializeFresh(ctx, dataDir, version, func() error {
 			if err := database.InitBaseDB(filepath.Join(dataDir, "fluxo.db")); err != nil {

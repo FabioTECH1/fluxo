@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/processlog"
 	"fluxo/internal/services/scheduler"
+	"golang.org/x/sys/unix"
 )
 
 var ErrRustSchedulerOwned = errors.New("use the site's Rust Scheduler control for this job")
@@ -51,7 +53,7 @@ func GuardGenericMutation(ctx context.Context, cronID int) error {
 }
 
 // Create writes a cron file to /etc/cron.d for the given cron job.
-func Create(cronID int, workingDirectory, expression, command, cronUser string, siteIDs ...int) error {
+func Create(cronID int, workingDirectory, expression, command, cronUser string, siteIDs ...int) (err error) {
 	ctx := context.Background()
 	release, err := packages.Lifecycle(ctx, true)
 	if err != nil {
@@ -109,6 +111,13 @@ func Create(cronID int, workingDirectory, expression, command, cronUser string, 
 		return err
 	}
 	content := fmt.Sprintf("# Fluxo Cron ID: %d\n%s %s %s%s >> %s 2>&1\n", cronID, expression, cronUser, cdPrefix, escapedCommand, logPath)
+	retirement, err := recordReplacedRawCleanup(ctx, cronID, path, content)
+	if err != nil {
+		return err
+	}
+	if retirement {
+		defer func() { err = errors.Join(err, syncCronDirectory(path)) }()
+	}
 
 	if isScheduler {
 		err := scheduler.Materialize(context.Background(), entry, content, true)
@@ -132,6 +141,32 @@ func Create(cronID int, workingDirectory, expression, command, cronUser string, 
 		return fmt.Errorf("failed to write cron file: %w", err)
 	}
 	return nil
+}
+
+func recordReplacedRawCleanup(ctx context.Context, id int, path, replacement string) (bool, error) {
+	// Probe only for the fixed generated cleanup contract. Read through a
+	// nonblocking no-follow descriptor before the task layer authenticates it.
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false, errors.Join(errors.New("cron predecessor must be a regular file"), err)
+	}
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return false, err
+	}
+	if len(data) > limit {
+		return false, errors.New("cron predecessor exceeds its replacement inspection limit")
+	}
+	return maintenancetask.RecordRawCleanupRetirement(ctx, id, string(data), replacement)
 }
 
 func writeCronConfig(path, content string) error {
@@ -159,6 +194,15 @@ func writeCronConfig(path, content string) error {
 	return os.Rename(tempPath, path)
 }
 
+func syncCronDirectory(path string) error {
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
 // Delete removes the cron file for the given cron ID.
 func Delete(cronID int) error {
 	ctx := context.Background()
@@ -181,7 +225,11 @@ func Delete(cronID int) error {
 		return maintenancetask.Retire(context.Background(), cronID)
 	}
 
+	var retirement bool
 	if raw, err := os.ReadFile(scheduler.CronPath(cronID)); err == nil {
+		if retirement, err = maintenancetask.RecordRawCleanupRetirement(ctx, cronID, string(raw), ""); err != nil {
+			return err
+		}
 		if err = scheduler.RetireLegacy(context.Background(), string(raw)); err != nil {
 			return err
 		}
@@ -194,6 +242,9 @@ func Delete(cronID int) error {
 	path := filepath.Join("/etc/cron.d", fmt.Sprintf("fluxo-cron-%d", cronID))
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
+	}
+	if retirement {
+		return syncCronDirectory(path)
 	}
 	return nil
 }

@@ -26,10 +26,12 @@ func TestInstallerBaseGateBeforeRecoveryAndProvisioning(t *testing.T) {
 		env                               []string
 		exit                              int
 	}{
-		{"new server", "fresh", "stage\nauth\ninspect\nformats\nskip\nhost\n", "MODE=fresh", nil, 0},
-		{"interrupted fresh", "fresh-pending", "stage\nauth\ninspect\nformats\nskip\nhost\n", "MODE=fresh-pending", nil, 0},
+		{"new server", "fresh", "stage\nauth\ninspect\nfresh-publication\nformats\nskip\nhost\n", "MODE=fresh", nil, 0},
+		{"interrupted fresh", "fresh-pending", "stage\nauth\ninspect\nfresh-publication\nformats\nskip\nhost\n", "MODE=fresh-pending", nil, 0},
+		{"older fresh candidate", "fresh", "stage\nauth\ninspect\nfresh-publication\n", "requires its own installer", []string{"TEST_FRESH_PUBLICATION=0"}, 1},
+		{"older interrupted fresh candidate", "fresh-pending", "stage\nauth\ninspect\nfresh-publication\n", "requires its own installer", []string{"TEST_FRESH_PUBLICATION=0"}, 1},
 		{"completed bridge", "bridge", "stage\nauth\ninspect\nformats\nskip\nhost\n", "Completed bridge verified. Continuing to the base automatically.", nil, 0},
-		{"ordinary base update", "base", "stage\nauth\ninspect\nresume\nformats\nskip\nhost\n", "MODE=base", nil, 0},
+		{"ordinary base update", "base", "stage\nauth\ninspect\nresume\nformats\nskip\nhost\n", "MODE=base", []string{"TEST_FRESH_PUBLICATION=0"}, 0},
 		{"base recovery", "base-recovery", "stage\nauth\ninspect\nresume\ninspect\nformats\nskip\nhost\n", "MODE=base-recovery", nil, 0},
 		{"old installation", "refuse", "stage\nauth\ninspect\n", "2. Once step 1 finishes successfully, run the latest installer:", nil, 1},
 		{"partial installation", "refuse", "stage\nauth\ninspect\n", "This attempt did not change your installed Fluxo version,", nil, 1},
@@ -47,6 +49,7 @@ func TestInstallerBaseGateBeforeRecoveryAndProvisioning(t *testing.T) {
 set -euo pipefail
 case "$*" in
  '--base-support') printf '%s\n' "${TEST_BASE_SUPPORT:-fluxo.base.v1}" ;;
+ 'base-install supports-fresh-publication') echo fresh-publication >> "$TRACE"; printf '%s\n' "${TEST_FRESH_PUBLICATION:-1}" ;;
  'base-install inspect-installer')
    echo inspect >> "$TRACE"
    [ "$TEST_MODE" != refuse ] || { echo 'original bridge evidence incomplete: GitHub account index' >&2; printf '{"refusal_action":"%s"}\n' "${TEST_ACTION:-bridge}"; exit 1; }

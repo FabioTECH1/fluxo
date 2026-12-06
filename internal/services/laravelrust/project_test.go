@@ -344,3 +344,114 @@ func TestRustArtifactDigestObservesCancelledDeployment(t *testing.T) {
 		t.Fatalf("cancelled deployment still hashed its candidate: %v", err)
 	}
 }
+
+func TestRustOfflineSelectionMatchesCargoBinaryRequiredFeatures(t *testing.T) {
+	cargo := os.Getenv("FLUXO_TEST_CARGO")
+	if cargo == "" {
+		t.Skip("set FLUXO_TEST_CARGO to an exact local Cargo executable")
+	}
+	root := t.TempDir()
+	const header = `[package]
+name = "root-tool"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.110"
+[workspace]
+members = ["web", "other"]
+default-members = ["web", "other"]
+resolver = "2"
+[workspace.package]
+rust-version = "`
+	const dependencies = `"
+[workspace.dependencies]
+backend = { package = "laravel-rust", version = "0.2.0" }
+`
+	assetFile(t, root, "Cargo.toml", header+"1.99"+dependencies)
+	assetFile(t, root, "src/main.rs", "fn main() {}")
+	assetFile(t, root, "vendor/laravel-rust/Cargo.toml", "[package]\nname='laravel-rust'\nversion='0.2.0'\nedition='2021'\n")
+	assetFile(t, root, "vendor/laravel-rust/src/lib.rs", "")
+	assetFile(t, root, "vendor/laravel-rust/.cargo-checksum.json", `{"package":null,"files":{}}`)
+	assetFile(t, root, ".cargo/config.toml", `[source.crates-io]
+replace-with = "fixture"
+[source.fixture]
+directory = "vendor"
+`)
+	target, _, err := HostTarget()
+	if err != nil {
+		t.Skip(err)
+	}
+	rustc := filepath.Join(filepath.Dir(cargo), "rustc")
+	generate := func(t *testing.T) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), cargo, "generate-lockfile", "--offline")
+		cmd.Dir = root
+		cmd.Env = []string{"CARGO_HOME=" + filepath.Join(root, ReleaseDirectory, "cargo"), "RUSTC=" + rustc, "PATH=/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("generate fixture lock: %v: %s", err, out)
+		}
+	}
+	inspect := func() (string, error) { return inspectOfflineSelection(root, "1.100.1", target, cargo, rustc) }
+	assetFile(t, root, "web/Cargo.toml", `[package]
+name="web"
+version="0.1.0"
+edition="2021"
+default-run="web"
+[dependencies]
+laravel-rust="0.2"
+[features]
+serve=[]
+[[bin]]
+name="web"
+path="src/main.rs"
+required-features=["serve"]
+`)
+
+	manifest, err := os.ReadFile(filepath.Join(root, "web/Cargo.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"sibling example":     strings.Replace(string(manifest), "required-features=[\"serve\"]", "[[example]]\nname='web'\npath='examples/web.rs'\nrequired-features=['serve']", 1),
+		"dependency feature":  strings.Replace(strings.Replace(string(manifest), "laravel-rust=\"0.2\"", "laravel-rust={version='0.2',features=['serve']}", 1), "required-features=[\"serve\"]", "required-features=['laravel-rust/serve']", 1),
+		"active root feature": strings.Replace(string(manifest), "serve=[]", "default=['serve']\nserve=[]", 1),
+	}
+	cases["renamed normal dependency"] = strings.Replace(strings.Replace(string(manifest), "laravel-rust=\"0.2\"", "rust-backend={package='laravel-rust',version='0.2',features=['serve']}", 1), "required-features=[\"serve\"]", "required-features=['rust-backend/serve']", 1)
+	qualified := strings.Replace(cases["renamed normal dependency"], ",features=['serve']", "", 1)
+	qualified = strings.Replace(qualified, "serve=[]", "serve=['rust-backend/serve']", 1)
+	cases["renamed sibling only"] = qualified
+	cases["renamed dev only"] = qualified + "\n[dev-dependencies]\nother={path='../other'}\n"
+	assetFile(t, root, "web/src/main.rs", "fn main() {}")
+	assetFile(t, root, "other/src/main.rs", "fn main() {}")
+	assetFile(t, root, "web/examples/web.rs", "fn main() {}")
+	assetFile(t, root, "vendor/laravel-rust/Cargo.toml", "[package]\nname='laravel-rust'\nversion='0.2.0'\nedition='2021'\n[features]\nserve=[]\n")
+	assetFile(t, root, "web/src/lib.rs", "")
+	assetFile(t, root, "other/src/lib.rs", "")
+	assetFile(t, root, "other/Cargo.toml", "[package]\nname='other'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nweb={path='../web',features=['serve']}\n")
+	cases["sibling only"] = string(manifest)
+	cases["dev only"] = string(manifest) + "\n[dev-dependencies]\nother={path='../other'}\n"
+	for name, m := range cases {
+		t.Run(name, func(t *testing.T) {
+			assetFile(t, root, "web/Cargo.toml", m)
+			generate(t)
+			_, review := inspect()
+			cmd := exec.CommandContext(t.Context(), cargo, "build", "--offline", "--locked", "--release", "--target", target, "--package", "web", "--bin", "web")
+			cmd.Dir = root
+			cmd.Env = []string{"RUSTC=" + rustc, "CARGO_HOME=" + filepath.Join(root, ReleaseDirectory, "cargo"), "PATH=/usr/bin:/bin"}
+			output, e := cmd.CombinedOutput()
+			if strings.HasSuffix(name, " only") {
+				if review == nil || e == nil || !strings.Contains(string(output), "requires the features") {
+					t.Fatalf("inspection=%v; build=%v: %s", review, e, output)
+				}
+				t.Log("both native release build and inspection refused the inactive feature")
+				return
+			}
+			if e != nil {
+				t.Fatal(string(output))
+			}
+			t.Logf("selected native bin built; inspection=%v", review)
+			if review != nil {
+				t.Fatalf("valid selected binary was refused: %v", review)
+			}
+		})
+	}
+}

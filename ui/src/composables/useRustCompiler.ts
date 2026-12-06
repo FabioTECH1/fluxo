@@ -36,14 +36,17 @@ export function useRustCompiler() {
     return notifications.session() === session && view === request;
   }
 
-  async function refresh(force = false) {
-    if (!auth.token || (!force && notifications.snapshot.value)) return;
+  async function refresh(force = false): Promise<boolean> {
+    if (!auth.token || (!force && notifications.snapshot.value)) return false;
     const session = notifications.session(), request = view;
     try {
-      await notifications.refresh(force);
-      if (valid(session, request)) error.value = '';
+      const accepted = await notifications.refresh(force);
+      if (!accepted || !valid(session, request)) return false;
+      error.value = '';
+      return true;
     } catch (cause) {
       if (valid(session, request)) error.value = apiErrorMessage(cause, 'Couldn’t check Rust setup. Try again.');
+      return false;
     }
   }
 

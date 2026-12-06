@@ -23,7 +23,7 @@ let session = 0;
 let epoch = 0;
 let tracked: { id: string; toast: number } | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
-let pending: Promise<void> | undefined;
+let pending: Promise<boolean> | undefined;
 
 function progressTitle(change: RustOperation) {
   switch (change.action) {
@@ -80,17 +80,17 @@ function remember(status: RustStatus, generation: number, request: number) {
   return true;
 }
 
-async function refresh(force = false) {
-  if (!token) return;
+async function refresh(force = false): Promise<boolean> {
+  if (!token) return false;
   if (!force && pending) return pending;
   const generation = session;
   const request = ++epoch;
   const next = (async () => {
     const state: RustStatus = await apiClient.get(rustUpdatesEndpoint, { useCache: false, bypassCache: true });
-    remember(state, generation, request);
+    return remember(state, generation, request);
   })();
   pending = next;
-  try { await next; }
+  try { return await next; }
   finally { if (pending === next) pending = undefined; }
 }
 

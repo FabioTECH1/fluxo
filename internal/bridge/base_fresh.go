@@ -36,6 +36,10 @@ type BaseFreshIntent struct {
 	PlanSHA256     string `json:"plan_sha256"`
 }
 
+func (v BaseFreshIntent) activationRecovery() installerExecutionIntent {
+	return installerExecutionIntent{Format: 1, Image: v.ImageSHA256, Version: v.Version, InstallationID: v.InstallationID, Operation: v.OperationID, Plan: v.PlanSHA256}
+}
+
 // BaseFreshStatus is read-only, including for interrupted initialization.
 func BaseFreshStatus(dataDir string) (*BaseFreshIntent, error) {
 	raw, err := readProtected(filepath.Join(dataDir, baseFreshRecord), 16<<10)
@@ -334,7 +338,7 @@ func BaseInitializeFresh(ctx context.Context, dataDir, version string, initializ
 	} else {
 		// Archive authentication precedes any publication/repair. This reuses the
 		// exact same plan and image; a missing floor never means a new operation.
-		recovery := installerExecutionIntent{Image: intent.ImageSHA256, Version: intent.Version, InstallationID: intent.InstallationID, Operation: intent.OperationID, Plan: intent.PlanSHA256}
+		recovery := intent.activationRecovery()
 		if _, err = inspectInstallerRecoveryArchive(dataDir, recovery); err != nil {
 			return empty, err
 		}

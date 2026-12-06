@@ -109,12 +109,15 @@ type cargoPackage struct {
 	DefaultRun                string `json:"default_run"`
 	RustVersion               string `json:"rust_version"`
 	Targets                   []cargoTarget
+	Dependencies              []cargoManifestDependency
 }
+type cargoManifestDependency struct{ Name, Rename, Kind, Target string }
 type cargoDependency struct {
+	Name  string
 	Pkg   string
 	Kinds []cargoDependencyKind `json:"dep_kinds"`
 }
-type cargoDependencyKind struct{ Kind string }
+type cargoDependencyKind struct{ Kind, Target string }
 type cargoNode struct {
 	ID       string
 	Deps     []cargoDependency
@@ -140,7 +143,7 @@ func BuildPlan(input io.Reader, output io.Writer, version string, checkout ...st
 	return writeBuildPlan(m, output, version, nil, checkout...)
 }
 
-func writeBuildPlan(m cargoMetadata, output io.Writer, version string, active func(string, string, []string) (bool, error), checkout ...string) error {
+func writeBuildPlan(m cargoMetadata, output io.Writer, version string, active func(string) (cargoFeatureTree, error), checkout ...string) error {
 	nodes := make(map[string]cargoNode, len(m.Resolve.Nodes))
 	for _, node := range m.Resolve.Nodes {
 		nodes[node.ID] = node
@@ -150,35 +153,41 @@ func writeBuildPlan(m cargoMetadata, output io.Writer, version string, active fu
 		packages[p.ID] = p
 	}
 	var graphErr error
+	trees := make(map[string]cargoFeatureTree)
 	candidate, bin, framework, err := selectCargoApplication(m, version, func(p cargoPackage) string {
+		if graphErr != nil {
+			return ""
+		}
 		for _, edge := range nodes[p.ID].Deps {
 			dependency := packages[edge.Pkg]
 			if !frameworkDependency(dependency.Name, dependency.Source) {
 				continue
 			}
-			for _, kind := range edge.Kinds {
-				if kind.Kind == "" || kind.Kind == "normal" {
-					if active == nil {
-						return dependency.Version
-					}
-					// Cargo's display name loses source identity. A second
-					// dependency with the same name/version cannot attest it.
-					for _, other := range nodes[p.ID].Deps {
-						item := packages[other.Pkg]
-						if item.ID != dependency.ID && item.Name == dependency.Name && item.Version == dependency.Version {
-							graphErr = errors.New("ambiguous Cargo framework package identity")
-							return ""
-						}
-					}
-					present, err := active(p.Name, dependency.Version, nil)
-					if err != nil {
-						graphErr = err
-						return ""
-					}
-					if present {
-						return dependency.Version
-					}
+			if !edge.normal() {
+				continue
+			}
+			if active == nil {
+				return dependency.Version
+			}
+			tree, loaded := trees[p.ID]
+			if !loaded {
+				tree, graphErr = active(p.Name)
+				if graphErr != nil {
+					return ""
 				}
+				trees[p.ID] = tree
+			}
+			// A tree display name cannot attest two different package IDs.
+			if !uniqueCargoDisplay(dependency, nodes[p.ID], packages) {
+				graphErr = errors.New("ambiguous Cargo framework package identity")
+				return ""
+			}
+			if features, present := tree.direct[dependency.display()]; present {
+				if features == nil {
+					graphErr = errors.New("ambiguous native Cargo framework dependency")
+					return ""
+				}
+				return dependency.Version
 			}
 		}
 		return ""
@@ -190,18 +199,19 @@ func writeBuildPlan(m cargoMetadata, output io.Writer, version string, active fu
 		return err
 	}
 	for _, target := range candidate.Targets {
-		if target.Name != bin || len(target.RequiredFeatures) == 0 {
+		if !target.binary() || target.Name != bin || len(target.RequiredFeatures) == 0 {
 			continue
 		}
-		if active != nil {
-			present, err := active(candidate.Name, framework, target.RequiredFeatures)
-			if err != nil {
-				return err
+		tree := trees[candidate.ID]
+		if active == nil {
+			tree = cargoFeatureTree{root: nodes[candidate.ID].Features, direct: make(map[string][]string)}
+			for _, edge := range nodes[candidate.ID].Deps {
+				if edge.normal() {
+					tree.direct[packages[edge.Pkg].display()] = nodes[edge.Pkg].Features
+				}
 			}
-			if !present {
-				return errors.New("the selected Cargo framework dependency changed during inspection")
-			}
-		} else if err := requireCargoBinFeatures(nodes[candidate.ID].Features, target.RequiredFeatures); err != nil {
+		}
+		if err := requireCargoBinFeatures(candidate, nodes[candidate.ID], packages, tree, target.RequiredFeatures); err != nil {
 			return err
 		}
 	}
@@ -258,7 +268,7 @@ func selectCargoApplication(m cargoMetadata, version string, dependency func(car
 		}
 		var bins []cargoTarget
 		for _, target := range p.Targets {
-			if len(target.Kind) == 1 && target.Kind[0] == "bin" {
+			if target.binary() {
 				bins = append(bins, target)
 			}
 		}
@@ -378,46 +388,128 @@ func resolvedBuildPlan(ctx context.Context, path, version, target, cargo string,
 	}, "metadata", "--format-version", "1", "--filter-platform", target); err != nil {
 		return err
 	}
-	return writeBuildPlan(m, output, version, func(name, framework string, required []string) (bool, error) {
+	return writeBuildPlan(m, output, version, func(name string) (cargoFeatureTree, error) {
 		if !targetName.MatchString(name) {
-			return false, errors.New("unsupported Cargo application package name")
+			return cargoFeatureTree{}, errors.New("unsupported Cargo application package name")
 		}
-		var found bool
+		var tree cargoFeatureTree
 		err := run(func(input io.Reader) error {
-			if len(required) > 0 {
-				body, err := io.ReadAll(io.LimitReader(input, (1<<20)+1))
-				if err != nil || len(body) > 1<<20 {
-					return errors.New("Cargo dependency tree exceeded its read limit")
-				}
-				line, _, _ := strings.Cut(string(body), "\n")
-				root, features, ok := strings.Cut(line, "|")
-				if !ok || !strings.HasPrefix(root, "0"+name+" v") {
-					return errors.New("could not identify the selected Cargo package features")
-				}
-				if err := requireCargoBinFeatures(strings.Split(features, ","), required); err != nil {
-					return err
-				}
-				input = strings.NewReader(string(body))
-			}
 			var err error
-			found, err = selectedFramework(input, framework, "")
+			tree, err = readCargoFeatureTree(input, name)
 			return err
 		}, "tree", "--target", target, "--package", name, "--edges", "normal", "--depth", "1", "--prefix", "depth", "--format", "{p}|{f}")
-		return found, err
+		return tree, err
 	}, path)
 }
 
-func requireCargoBinFeatures(enabled, required []string) error {
-	for _, feature := range required {
-		found := false
-		for _, active := range enabled {
-			found = found || active == feature
-		}
-		if !found {
-			return fmt.Errorf("the selected Cargo binary requires inactive feature %s", feature)
+func (t cargoTarget) binary() bool     { return len(t.Kind) == 1 && t.Kind[0] == "bin" }
+func (p cargoPackage) display() string { return p.Name + " v" + p.Version }
+
+func (d cargoDependency) normal() bool {
+	return slices.ContainsFunc(d.Kinds, func(k cargoDependencyKind) bool { return k.Kind == "" || k.Kind == "normal" })
+}
+
+func uniqueCargoDisplay(p cargoPackage, root cargoNode, packages map[string]cargoPackage) bool {
+	for _, edge := range root.Deps {
+		if other := packages[edge.Pkg]; other.ID != p.ID && other.display() == p.display() {
+			return false
 		}
 	}
+	return true
+}
+
+type cargoFeatureTree struct {
+	root   []string
+	direct map[string][]string
+}
+
+func readCargoFeatureTree(input io.Reader, name string) (cargoFeatureTree, error) {
+	const limit = 1 << 20
+	bounded := &io.LimitedReader{R: input, N: limit + 1}
+	scanner := bufio.NewScanner(bounded)
+	tree := cargoFeatureTree{direct: make(map[string][]string)}
+	if !scanner.Scan() {
+		return tree, errors.Join(errors.New("could not identify the selected Cargo package features"), scanner.Err())
+	}
+	root, features, ok := strings.Cut(scanner.Text(), "|")
+	if !ok || !strings.HasPrefix(root, "0"+name+" v") {
+		return tree, errors.New("could not identify the selected Cargo package features")
+	}
+	tree.root = strings.Split(features, ",")
+	for scanner.Scan() {
+		entry, features, ok := strings.Cut(scanner.Text(), "|")
+		if !ok || !strings.HasPrefix(entry, "1") {
+			return tree, errors.New("invalid selected Cargo dependency tree")
+		}
+		display, _, _ := strings.Cut(entry[1:], " (")
+		enabled := strings.Split(strings.TrimSuffix(features, " (*)"), ",")
+		if previous, exists := tree.direct[display]; exists && !slices.Equal(previous, enabled) {
+			// Keep unrelated duplicate display labels from making a valid
+			// binary ineligible. An ambiguous match grants no feature proof.
+			tree.direct[display] = nil
+			continue
+		}
+		tree.direct[display] = enabled
+	}
+	if bounded.N == 0 {
+		return tree, errors.New("Cargo dependency tree exceeded its read limit")
+	}
+	return tree, scanner.Err()
+}
+
+func requireCargoBinFeatures(candidate cargoPackage, node cargoNode, packages map[string]cargoPackage, tree cargoFeatureTree, required []string) error {
+	for _, feature := range required {
+		alias, dependencyFeature, qualified := strings.Cut(feature, "/")
+		if !qualified && slices.Contains(tree.root, feature) {
+			continue
+		}
+		if qualified && selectedDependencyFeature(candidate, node, packages, tree, alias, dependencyFeature) {
+			continue
+		}
+		return fmt.Errorf("the selected Cargo binary requires inactive feature %s", feature)
+	}
 	return nil
+}
+
+func selectedDependencyFeature(candidate cargoPackage, node cargoNode, packages map[string]cargoPackage, tree cargoFeatureTree, alias, feature string) bool {
+	for _, declared := range candidate.Dependencies {
+		if declared.Kind != "" && declared.Kind != "normal" {
+			continue
+		}
+		if declared.Rename != alias && (declared.Rename != "" || declared.Name != alias) {
+			continue
+		}
+		for _, edge := range node.Deps {
+			dep := packages[edge.Pkg]
+			normalTarget := slices.ContainsFunc(edge.Kinds, func(k cargoDependencyKind) bool {
+				return (k.Kind == "" || k.Kind == "normal") && k.Target == declared.Target
+			})
+			if dep.Name != declared.Name || !normalTarget || !uniqueCargoDisplay(dep, node, packages) {
+				continue
+			}
+			if declared.Rename != "" && edge.Name != strings.ReplaceAll(alias, "-", "_") {
+				continue
+			}
+			// For an unrenamed dependency Cargo can report a custom library
+			// crate name rather than the package's manifest name.
+			if declared.Rename == "" && !cargoUsesUnrenamedEdge(dep, edge.Name) {
+				continue
+			}
+			if slices.Contains(tree.direct[dep.display()], feature) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func cargoUsesUnrenamedEdge(dep cargoPackage, edge string) bool {
+	if edge == strings.ReplaceAll(dep.Name, "-", "_") {
+		return true
+	}
+	return slices.ContainsFunc(dep.Targets, func(target cargoTarget) bool {
+		return target.Name == edge && (slices.Contains(target.Kind, "lib") || slices.Contains(target.Kind, "proc-macro"))
+	})
 }
 
 func workspaceDigest(path string, m cargoMetadata, member cargoPackage, bin string) (string, error) {

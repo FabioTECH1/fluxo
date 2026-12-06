@@ -35,8 +35,11 @@ func (*LaravelRustApp) DefaultEnv(req ProvisionRequest) string {
 }
 
 func (app *LaravelRustApp) initialEnvironment(root *os.Root, req ProvisionRequest) (string, error) {
-	return initialCompiledEnvironment(root, app.DefaultEnv(req), map[string]string{
+	return initialCompiledEnvironmentWithLookup(root, app.DefaultEnv(req), map[string]string{
 		"DB_READ_HOSTS": "", "DB_WRITE_URL": "",
+	}, func(content, name string) (bool, error) {
+		value, err := laravelrust.ParseEnvValue([]byte(content), name)
+		return value != "", err
 	})
 }
 

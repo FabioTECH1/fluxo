@@ -144,6 +144,12 @@ func (app *LaravelGoApp) initialEnvironment(root *os.Root, req ProvisionRequest)
 }
 
 func initialCompiledEnvironment(root *os.Root, defaults string, additional map[string]string) (string, error) {
+	return initialCompiledEnvironmentWithLookup(root, defaults, additional, func(content, name string) (bool, error) {
+		return hasDotEnvValue(content, name), nil
+	})
+}
+
+func initialCompiledEnvironmentWithLookup(root *os.Root, defaults string, additional map[string]string, populated func(string, string) (bool, error)) (string, error) {
 	if _, err := root.Lstat(".env"); !os.IsNotExist(err) {
 		return "", fmt.Errorf("refusing to replace an existing environment file")
 	}
@@ -175,11 +181,19 @@ func initialCompiledEnvironment(root *os.Root, defaults string, additional map[s
 		replacements[key] = value
 	}
 	for _, key := range []string{"APP_NAME", "LOG_CHANNEL"} {
-		if !hasDotEnvValue(content, key) {
+		hasValue, err := populated(content, key)
+		if err != nil {
+			return "", fmt.Errorf("inspect .env.example %s: %w", key, err)
+		}
+		if !hasValue {
 			replacements[key] = map[string]string{"APP_NAME": "Fluxo", "LOG_CHANNEL": "stderr"}[key]
 		}
 	}
-	if !hasDotEnvValue(content, "APP_KEY") {
+	hasKey, err := populated(content, "APP_KEY")
+	if err != nil {
+		return "", fmt.Errorf("inspect .env.example APP_KEY: %w", err)
+	}
+	if !hasKey {
 		key := make([]byte, 32)
 		if _, err := rand.Read(key); err != nil {
 			return "", err

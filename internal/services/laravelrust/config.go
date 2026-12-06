@@ -101,6 +101,15 @@ func EnvValue(path, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return ParseEnvValue(data, name)
+}
+
+// ParseEnvValue shares the framework's effective-value rules with new-site
+// template provisioning, without creating or replacing an environment file.
+func ParseEnvValue(data []byte, name string) (string, error) {
+	if len(data) > 1<<20 {
+		return "", errors.New("Laravel Rust .env exceeds its size limit")
+	}
 	return dotenvValue(data, name)
 }
 
@@ -126,6 +135,11 @@ func managedDotenvVariable(name string) bool {
 	case "APP_BASE_PATH", "SERVER_HOST", "SERVER_PORT", "HOME", "USER", "LOGNAME", "PATH", "LANG",
 		"PWD", "OLDPWD", "SHLVL", "_", "GIT_SSH_COMMAND", "NO_COLOR", "CARGO_HOME", "CARGO_TARGET_DIR",
 		"RUSTC", "RUSTDOC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER":
+		return true
+	// systemd supplies these independently of the site's dotenv file. The
+	// invocation and journal identifiers apply to the generated app/worker units.
+	case "SHELL", "INVOCATION_ID", "SYSTEMD_EXEC_PID", "JOURNAL_STREAM",
+		"MEMORY_PRESSURE_WATCH", "MEMORY_PRESSURE_WRITE":
 		return true
 	}
 	return false
