@@ -68,3 +68,52 @@ func TestMixedCasePartialRustSchemaIsNotAdopted(t *testing.T) {
 		t.Fatal("refusal wrote sibling Rust tables")
 	}
 }
+
+func TestRustOnlyIndexPreventsLossyLegacyAdoption(t *testing.T) {
+	for _, damaged := range []bool{true, false} {
+		t.Run(map[bool]string{true: "index without tables", false: "tables without derived index"}[damaged], func(t *testing.T) {
+			path := publishedPreGoDatabase(t)
+			db, err := sql.Open("sqlite", baseConnectionString(path, "rwc"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(RustToolchainSchema); err != nil {
+				t.Fatal(err)
+			}
+			if damaged {
+				_, err = db.Exec(`INSERT INTO rust_toolchain_default VALUES(1,'1.100.1');
+DROP TABLE rust_site_schedulers; DROP TABLE rust_rollback_targets; DROP TABLE rust_deployment_compilers;
+DROP TABLE rust_site_compilers; DROP TABLE rust_toolchain_operations; DROP TABLE rust_toolchain_default; DROP TABLE rust_catalog;`)
+			} else {
+				_, err = db.Exec("DROP INDEX idx_rust_retained_deployments")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			db.Close()
+			err = InitBaseDB(path)
+			if damaged {
+				if err == nil {
+					t.Fatal("index-only Rust history was silently recreated")
+				}
+				db, err = sql.Open("sqlite", baseConnectionString(path, "ro"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				var count int
+				if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='rust_toolchain_default'").Scan(&count); err != nil || count != 0 {
+					t.Fatal("refusal wrote empty Rust history")
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer DB.Close()
+				if err := ValidateCurrentSchema(t.Context(), DB); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}

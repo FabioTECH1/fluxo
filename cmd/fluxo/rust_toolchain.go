@@ -18,8 +18,8 @@ import (
 const installerRustVersion = "1.100.1"
 
 func installRustToolchain(args []string) error {
-	const usage = "Usage: fluxo rust-toolchain install [--installer-lease UUID]"
-	if (len(args) != 1 && len(args) != 3) || args[0] != "install" {
+	const usage = "Usage: fluxo rust-toolchain phase | install [--installer-lease UUID]"
+	if (len(args) != 1 && len(args) != 3) || args[0] != "install" && (args[0] != "phase" || len(args) != 1) {
 		return errors.New(usage)
 	}
 	if os.Geteuid() != 0 || os.Getenv("FLUXO_ENV") != "prod" {
@@ -34,11 +34,32 @@ func installRustToolchain(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
+	if args[0] == "phase" {
+		inspect, stop := context.WithTimeout(ctx, 15*time.Second)
+		defer stop()
+		provision, err := rustBootstrapPhase(inspect)
+		if err != nil {
+			return err
+		}
+		if provision {
+			fmt.Println("provision")
+		} else {
+			fmt.Println("verify")
+		}
+		return nil
+	}
 	release, err := admitInstallerCompiler(ctx, args, usage)
 	if err != nil {
 		return err
 	}
 	defer release()
+	if len(args) == 3 {
+		packagesDone, err := packages.Acquire(ctx)
+		if err != nil {
+			return err
+		}
+		defer packagesDone()
+	}
 	unlock, err := packages.GoBuild(ctx)
 	if err != nil {
 		return err
@@ -47,20 +68,8 @@ func installRustToolchain(args []string) error {
 	if err := packages.GoBuildIdle(); err != nil {
 		return err
 	}
-	const dataDir = "/var/lib/fluxo"
-	admission, err := bridge.BaseInspect(ctx, dataDir)
+	provision, err := rustBootstrapPhase(ctx)
 	if err != nil {
-		return err
-	}
-	intent, err := bridge.BaseFreshStatus(dataDir)
-	if err != nil {
-		return err
-	}
-	provision, err := rustBootstrapProvisioning(admission.Mode, intent)
-	if err != nil {
-		return err
-	}
-	if err := bridge.BaseValidateFreshImage(dataDir, version); err != nil {
 		return err
 	}
 	if err := laravelrust.NativeLinkerReady(ctx); err != nil {
@@ -71,21 +80,48 @@ func installRustToolchain(args []string) error {
 		// Its original toolchain must already be selected and verified.
 		return laravelrust.VerifyBootstrap(ctx, installerRustVersion)
 	}
+	verify := func() error {
+		provision, err := rustBootstrapPhase(ctx)
+		if err != nil {
+			return err
+		}
+		if !provision {
+			return errors.New("fresh Rust bootstrap phase changed before publication")
+		}
+		return nil
+	}
 	distribution, err := laravelrust.SignedManifest(ctx, installerRustVersion)
 	if err != nil {
 		return err
 	}
-	if err := laravelrust.InstallDistribution(ctx, distribution); err != nil {
+	if err := laravelrust.InstallDistribution(ctx, distribution, verify); err != nil {
 		return err
 	}
 	if err := laravelrust.Ready(ctx, installerRustVersion); err != nil {
 		return err
 	}
-	if err := laravelrust.SelectBootstrap(installerRustVersion); err != nil {
+	if err := laravelrust.SelectBootstrap(installerRustVersion, verify); err != nil {
 		return err
 	}
 	fmt.Println("Verified Laravel Rust compiler", installerRustVersion)
 	return nil
+}
+
+func rustBootstrapPhase(ctx context.Context) (bool, error) {
+	const dataDir = "/var/lib/fluxo"
+	admission, err := bridge.BaseInspect(ctx, dataDir)
+	if err != nil {
+		return false, err
+	}
+	intent, err := bridge.BaseFreshStatus(dataDir)
+	if err != nil {
+		return false, err
+	}
+	provision, err := rustBootstrapProvisioning(admission.Mode, intent)
+	if err != nil {
+		return false, err
+	}
+	return provision, bridge.BaseValidateFreshImage(dataDir, version)
 }
 
 func rustBootstrapProvisioning(mode string, intent *bridge.BaseFreshIntent) (bool, error) {

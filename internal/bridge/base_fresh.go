@@ -15,6 +15,7 @@ import (
 
 	"fluxo/internal/services/executiondomain"
 	"fluxo/internal/services/maintenancetask"
+	"fluxo/internal/services/packages"
 	"fluxo/internal/services/scheduler"
 	"github.com/google/uuid"
 	"golang.org/x/mod/semver"
@@ -111,10 +112,20 @@ func BaseValidateFreshImage(dataDir, version string) error {
 
 // BasePrepareFresh runs from the authenticated candidate before provisioning.
 // A partial or damaged installation cannot acquire a new fresh origin marker.
-func BasePrepareFresh(dataDir, version string) error {
+func BasePrepareFresh(ctx context.Context, dataDir, version string) error {
 	if os.Geteuid() != 0 || dataDir != "/var/lib/fluxo" || !semver.IsValid("v"+version) {
 		return errors.New("fresh base preparation requires root, the installed data directory and a versioned image")
 	}
+	release, err := packages.Lifecycle(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer release()
+	packagesDone, err := packages.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer packagesDone()
 	image, err := readCertifyingExecutable()
 	if err != nil {
 		return err
@@ -124,7 +135,7 @@ func BasePrepareFresh(dataDir, version string) error {
 		return err
 	}
 	if intent != nil {
-		if err = validatePendingFreshOrigin(context.Background(), dataDir, *intent); err != nil {
+		if err = validatePendingFreshOrigin(ctx, dataDir, *intent); err != nil {
 			return err
 		}
 		if requireFreshImage(*intent, digest(image), version) == nil {
@@ -271,11 +282,16 @@ func freshInitializationRuntimeAbsent(lstat func(string) (os.FileInfo, error), g
 // have been installed, before the first panel start. It publishes current empty
 // cores directly through the existing durable absent-state activation protocol.
 // First startup establishes loader epochs; no cron acknowledgement is invented.
-func BaseInitializeFresh(ctx context.Context, dataDir, version string) (ExecutionActivationReport, error) {
+func BaseInitializeFresh(ctx context.Context, dataDir, version string, initializeData func() error) (ExecutionActivationReport, error) {
 	var empty ExecutionActivationReport
 	if os.Geteuid() != 0 || dataDir != "/var/lib/fluxo" {
 		return empty, errors.New("fresh base initialization requires the installed root scope")
 	}
+	release, err := packages.Lifecycle(ctx, false)
+	if err != nil {
+		return empty, err
+	}
+	defer release()
 	intent, err := BaseFreshStatus(dataDir)
 	if err != nil || intent == nil {
 		return empty, errors.New("fresh base initialization requires its protected pre-provisioning origin")
@@ -287,8 +303,11 @@ func BaseInitializeFresh(ctx context.Context, dataDir, version string) (Executio
 	if err = requireFreshImage(*intent, digest(image), version); err != nil {
 		return empty, err
 	}
-	request := activationRequest{}
+	request := activationRequest{LifecycleOwned: true}
 	if intent.Phase == "pending" {
+		if err = initializeData(); err != nil {
+			return empty, err
+		}
 		if err = freshDatabaseEmpty(ctx, dataDir); err != nil {
 			return empty, err
 		}

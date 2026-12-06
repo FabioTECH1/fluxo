@@ -33,6 +33,10 @@ func databaseDotEnvReplacements(req ProvisionRequest) map[string]string {
 }
 
 func mergeDotEnvValues(content string, replacements map[string]string) string {
+	bom := ""
+	if strings.HasPrefix(content, "\ufeff") {
+		bom, content = "\ufeff", strings.TrimPrefix(content, "\ufeff")
+	}
 	newline := "\n"
 	if strings.Contains(content, "\r\n") {
 		newline = "\r\n"
@@ -121,7 +125,7 @@ func mergeDotEnvValues(content string, replacements map[string]string) string {
 			result = append(result, missing...)
 		}
 	}
-	return strings.Join(result, newline)
+	return bom + strings.Join(result, newline)
 }
 
 // Keep quoted multiline values together: assignment-like text inside a secret
@@ -152,6 +156,7 @@ func dotEnvStatements(content, newline string) []string {
 // Inspect the last active assignment without treating multiline secret contents
 // as assignments. Do not rewrite a supplied non-empty application name.
 func hasDotEnvValue(content, name string) bool {
+	content = strings.TrimPrefix(content, "\ufeff")
 	value := ""
 	for _, statement := range dotEnvStatements(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
 		line := strings.TrimSpace(statement)

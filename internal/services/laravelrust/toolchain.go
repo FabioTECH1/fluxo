@@ -358,13 +358,16 @@ func bootstrapVersion() (string, error) {
 	return v, nil
 }
 
-func SelectBootstrap(version string) error {
+func SelectBootstrap(version string, verify func() error) error {
 	if _, err := Installation(version); err != nil {
 		return err
 	}
 	if defaultVersion, err := bootstrapVersion(); err != nil {
 		return err
 	} else if defaultVersion == version {
+		if err := verify(); err != nil {
+			return err
+		}
 		return SyncDirectory(CompilerRoot)
 	} else if defaultVersion != "" {
 		return errors.New("an existing Rust bootstrap selection must be kept")
@@ -376,6 +379,9 @@ func SelectBootstrap(version string) error {
 	defer os.Remove(file.Name())
 	_, err = fmt.Fprintln(file, version)
 	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	if err := verify(); err != nil {
 		return err
 	}
 	if err := os.Rename(file.Name(), filepath.Join(CompilerRoot, ".bootstrap-version")); err != nil {

@@ -168,6 +168,15 @@ func CheckRustRoleUnit(ctx context.Context, siteID, unitID int, kind, status str
 	if config.AppType != laravelrust.AppType || !laravelrust.IsRole(kind) {
 		return errors.New("Rust service has the wrong site owner")
 	}
+	roles, err := checkedRustRoles(ctx, siteID, config)
+	if err != nil {
+		return err
+	}
+	for _, role := range roles {
+		if !role.present || rustRolePending(role.status) {
+			return errors.New("Rust service setup needs recovery before controlling this site")
+		}
+	}
 	present, _, _, err := checkRustRole(ctx, siteID, config, unitID, kind, status, false)
 	if err == nil && !present {
 		return ErrRustWorkerUnitAbsent

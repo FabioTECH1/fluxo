@@ -462,7 +462,8 @@ def qualify_native_execution(config):
         ("Dir::Bin::Solvers", "/usr/lib/apt/solvers"),
         ("Dir::Bin::Planners", "/usr/lib/apt/planners"),
     ):
-        if config.find_dir(key, expected).rstrip("/") != expected:
+        if (config.find_dir(key, expected).rstrip("/") != expected
+                or any(value.rstrip("/") != expected for value in config.value_list(key))):
             raise RuntimeError("Rust linker setup does not support alternate APT helpers: " + key)
     for key in ("APT::Solver", "APT::Planner"):
         if config.find(key, "internal") not in ("", "internal"):

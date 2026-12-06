@@ -37,6 +37,8 @@ class RustLinkerGuard(unittest.TestCase):
             ("Dir::Bin::Methods", "/unqualified/methods"),
             ("Dir::Bin::Solvers", "/unqualified/solvers"),
             ("Dir::Bin::Planners", "/unqualified/planners"),
+            ("Dir::Bin::Solvers::", "/unqualified/solvers"),
+            ("Dir::Bin::Planners::", "/unqualified/planners"),
             ("APT::Solver", "unqualified"),
             ("APT::Planner", "unqualified"),
             ("Acquire::http::Proxy-Auto-Detect", "/unqualified/proxy"),
@@ -56,6 +58,10 @@ class RustLinkerGuard(unittest.TestCase):
                     expected = RuntimeError if key else ReachedLock
                     with self.assertRaises(expected):
                         adapter["run"]({"prepare_seconds": 1, "action": "inspect"})
+            stock = pkg.Configuration()
+            for key, path in (("Dir::Bin::Solvers::", "/usr/lib/apt/solvers/"), ("Dir::Bin::Planners::", "/usr/lib/apt/planners/")):
+                stock.set(key, path)
+            adapter["qualify_native_execution"](stock)
         finally:
             pkg.config, pkg.init = original_config, original_init
             adapter["system_lock"] = original_lock

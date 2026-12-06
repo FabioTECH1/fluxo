@@ -16,6 +16,41 @@ type deploymentPageResponse struct {
 	UnresolvedFailure *database.Deployment  `json:"unresolved_failure"`
 }
 
+func TestLegacyNullSiteTypeCanQueueARealRollback(t *testing.T) {
+	oldDB, oldEnqueue := database.DB, enqueueRollback
+	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	called := 0
+	enqueueRollback = func(id int) {
+		if id != 1 {
+			t.Fatal("wrong site")
+		}
+		called++
+	}
+	t.Cleanup(func() { database.DB.Close(); database.DB = oldDB; enqueueRollback = oldEnqueue })
+	if _, err := database.DB.Exec(`INSERT INTO sites(id,domain,path,app_type) VALUES(1,'legacy.test','/home/fluxo/legacy.test',NULL);
+INSERT INTO deployments(id,site_id,status,commit_hash,branch) VALUES(1,1,'success','abc123','main');`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id   string
+		want int
+	}{{"1", 202}, {"99", 404}} {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/sites/1/deployments/"+tc.id+"/rollback", nil)
+		r.SetPathValue("id", "1")
+		r.SetPathValue("depId", tc.id)
+		w := httptest.NewRecorder()
+		(&Server{}).handleRollbackDeployment()(w, r)
+		if w.Code != tc.want {
+			t.Fatalf("rollback %s: %d %s", tc.id, w.Code, w.Body.String())
+		}
+	}
+	if called != 1 {
+		t.Fatalf("valid legacy rollback enqueued %d times", called)
+	}
+}
+
 func TestDeploymentFailureLifecycle(t *testing.T) {
 	if err := database.InitDB(filepath.Join(t.TempDir(), "fluxo.db")); err != nil {
 		t.Fatalf("initialize database: %v", err)

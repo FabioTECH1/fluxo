@@ -59,6 +59,28 @@ function text(root) { return (root.type === '#comment' ? '' : root.text) + root.
 function findButton(root, label) { return nodes(root, item => item.type === 'button' && text(item) === label)[0]; }
 async function settle() { await new Promise(resolve => setImmediate(resolve)); await nextTick(); }
 const toast = { showToast: () => 1, addToast() {}, updateToast() {}, removeToast() {} };
+
+test('late GET and mutation 401 responses preserve a newer session and never replay the mutation',async t=>{
+  const oldFetch=globalThis.fetch,oldWindow=globalThis.window;
+  t.after(()=>{globalThis.fetch=oldFetch;globalThis.window=oldWindow;});
+  for(const method of ['GET','POST'])for(const superseded of [false,true]){
+    const effects=[];let finish,calls=0;
+    const auth={token:'old',sessionEpoch:1,clearToken(){effects.push('clear');this.token='';this.sessionEpoch++;}};
+    globalThis.window={location:{pathname:'/sites'}};
+    globalThis.fetch=async()=>{calls++;return new Promise(resolve=>{finish=resolve;});};
+    const {apiClient}=await loadModule(await readFile(new URL('../src/api/client.ts',import.meta.url),'utf8'),{
+      '../stores/auth':{useAuthStore:()=>auth},'../router':{router:{push:()=>effects.push('login')}},
+      '../composables/useToast':{useToast:()=>({addToast:()=>effects.push('toast')})},
+      '../utils/logViewCache':{clearLogViewSnapshots(){}},
+    });
+    const request=method==='GET'?apiClient.get('/api/v1/server/rust/updates',{useCache:false}):apiClient.post('/api/v1/server/rust/updates/check',{});
+    if(superseded){auth.token='new';auth.sessionEpoch++;}
+    finish(new Response('expired',{status:401}));await assert.rejects(request);
+    assert.equal(calls,1,'unauthorized mutation is never replayed');
+    assert.deepEqual(effects,superseded?[]:['clear','toast','login'],method+' current session side effects');
+    assert.equal(auth.token,superseded?'new':'');
+  }
+});
 const noticeBanner = await component('components/NoticeBanner.vue', { '@heroicons/vue/24/outline': { ArrowUpTrayIcon: box, XCircleIcon: box } });
 const errorAlert = await component('components/ErrorAlert.vue', { './NoticeBanner.vue': noticeBanner });
 

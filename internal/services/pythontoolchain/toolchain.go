@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"fluxo/internal/services/packages"
+	"fluxo/internal/services/scheduler"
 	"fluxo/internal/syscmd"
 )
 
@@ -88,20 +91,34 @@ func Inspect(ctx context.Context) Status {
 	return status
 }
 
-func Install(ctx context.Context) (Status, error) {
+func Install(ctx context.Context, lifecycle *packages.APTLifecycle) (Status, error) {
+	if lifecycle == nil {
+		return Status{}, errors.New("Python application support requires a lifecycle lease")
+	}
+	return install(ctx, lifecycle, nil)
+}
+
+// InstallForInstaller reuses the installer's exclusive lifecycle owner. Each
+// new native command must still have live installer authority after acquiring
+// package custody. An already-started command drains under that package lease.
+func InstallForInstaller(ctx context.Context, leaseID string) (Status, error) {
+	if err := scheduler.VerifyInstallerLease(ctx, leaseID); err != nil {
+		return Status{}, err
+	}
+	return install(ctx, nil, func(ctx context.Context) error {
+		return scheduler.VerifyInstallerLease(ctx, leaseID)
+	})
+}
+
+func install(ctx context.Context, lifecycle *packages.APTLifecycle, verifyInstaller func(context.Context) error) (Status, error) {
 	installMu.Lock()
 	defer installMu.Unlock()
 
 	if _, err := user.Lookup("fluxo"); err != nil {
 		return Inspect(ctx), fmt.Errorf("the fluxo system user must exist before installing Python application support: %w", err)
 	}
-	packages := []string{"python3", "python3-venv", "python3-dev", "build-essential", "pkg-config", "ca-certificates"}
-	if out, err := syscmd.Run(ctx, 5*time.Minute, "apt-get", "update"); err != nil {
-		return Inspect(ctx), fmt.Errorf("update package metadata: %s %w", out, err)
-	}
-	args := append([]string{"install", "-y"}, packages...)
-	if out, err := syscmd.Run(ctx, 10*time.Minute, "apt-get", args...); err != nil {
-		return Inspect(ctx), fmt.Errorf("install Python prerequisites: %s %w", out, err)
+	if err := installPrerequisites(ctx, lifecycle, verifyInstaller); err != nil {
+		return Inspect(ctx), err
 	}
 	if err := installUV(ctx); err != nil {
 		return Inspect(ctx), err
@@ -114,6 +131,29 @@ func Install(ctx context.Context) (Status, error) {
 		return status, fmt.Errorf("Python application support remains incomplete: %s", strings.Join(status.Missing, ", "))
 	}
 	return status, nil
+}
+
+func installPrerequisites(ctx context.Context, lifecycle *packages.APTLifecycle, verifyInstaller func(context.Context) error) error {
+	apt, err := packages.AcquireAPT(ctx, lifecycle)
+	if err != nil {
+		return err
+	}
+	defer apt.Close()
+	run := func(budget time.Duration, args ...string) (string, error) {
+		if verifyInstaller != nil {
+			if err := verifyInstaller(ctx); err != nil {
+				return "", err
+			}
+		}
+		return apt.Run(ctx, budget, args...)
+	}
+	if _, err := run(5*time.Minute, "update"); err != nil {
+		return fmt.Errorf("update package metadata: %w", err)
+	}
+	if _, err := run(10*time.Minute, "install", "-y", "python3", "python3-venv", "python3-dev", "build-essential", "pkg-config", "ca-certificates"); err != nil {
+		return fmt.Errorf("install Python prerequisites: %w", err)
+	}
+	return nil
 }
 
 func RemoveManagedTools(ctx context.Context) error {

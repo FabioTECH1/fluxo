@@ -14,7 +14,7 @@ async function fixture(t,type){
       '../composables/useRustCompiler': { useRustCompiler: () => ({ status: vue.ref(null), error: vue.ref(''), refresh: async () => {} }) },
       '../composables/useConfirm': { useConfirm: () => ({ confirm: async () => true }) },
   '../api/client':{apiClient:{getSites:bypass=>{assert.equal(bypass,true);const d=deferred();lookups.push(d);return d.promise;},
-   get:async url=>url==='/api/v1/server/go/updates'?{default_version:'go1.27.3',default_source:'managed',installed:[{release:{version:'go1.27.3'}}]}:{enabled:true,toolchain_ready:true},invalidate(){},getDatabases:async()=>[],getDatabaseEngines:async()=>[],getPhpVersions:async()=>['8.4'],getSettings:async()=>({}),getGithubAccounts:async()=>[{id:1,name:'Owner'}],getGithubRepos:async()=>[{full_name:'owner/app'}],getGithubBranches:async()=>[{name:'main'}]}},
+   get:async()=>({enabled:true,toolchain_ready:true,create_enabled:true,compilers:[{version:'go1.27.3',source:'managed',ready:true,default:true}]}),invalidate(){},getDatabases:async()=>[],getDatabaseEngines:async()=>[],getPhpVersions:async()=>['8.4'],getSettings:async()=>({}),getGithubAccounts:async()=>[{id:1,name:'Owner'}],getGithubRepos:async()=>[{full_name:'owner/app'}],getGithubBranches:async()=>[{name:'main'}]}},
   '../types/domain':{classifyWWWDomain:async()=>({isSubdomain:false,defaultRedirect:'none'}),wwwRedirectSummary:()=>''},
   '../composables/useToast':{useToast:()=>({addToast(){}})},
   './BaseModal.vue':{props:['modelValue','confirmDisabled'],setup:(p,{slots})=>()=>p.modelValue?vue.h('section',{'data-blocked':p.confirmDisabled},slots.default?.()):null},

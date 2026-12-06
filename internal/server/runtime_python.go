@@ -40,7 +40,15 @@ func (s *Server) handleInstallPython() http.HandlerFunc {
 		defer runtimePackageMutationMu.Unlock()
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
 		defer cancel()
-		status, err := pythontoolchain.Install(ctx)
+		authority, local, err := serverAPTLifecycle(ctx)
+		if err != nil {
+			runtimeMutationLeaseError(w, err)
+			return
+		}
+		if local {
+			defer authority.closeRequest()
+		}
+		status, err := pythontoolchain.Install(ctx, authority.lease)
 		if err != nil {
 			w.Header().Set("Cache-Control", "no-store, max-age=0")
 			http.Error(w, err.Error(), http.StatusInternalServerError)

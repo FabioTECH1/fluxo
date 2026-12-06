@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"fluxo/internal/services/deploy"
 	"fluxo/internal/services/laravelrust"
 )
+
+var enqueueRollback = deploy.Enqueue
 
 const deploymentSelectColumns = `id, site_id, commit_hash, commit_message, commit_author, branch,
 	trigger_source, target_commit_hash, status, output, failure_reason, created_at, updated_at, started_at, finished_at,
@@ -98,9 +101,13 @@ func (s *Server) handleRollbackDeployment() http.HandlerFunc {
 		// Fetch the target deployment and verify it belongs to this site
 		var commitHash, targetBranch sql.NullString
 		var status, appType string
-		err = database.DB.QueryRow("SELECT d.status, d.commit_hash, d.branch, s.app_type FROM deployments d JOIN sites s ON s.id=d.site_id WHERE d.id=? AND d.site_id=?", depID, siteID).Scan(&status, &commitHash, &targetBranch, &appType)
+		err = database.DB.QueryRow("SELECT d.status, d.commit_hash, d.branch, COALESCE(NULLIF(s.app_type,''),'php') FROM deployments d JOIN sites s ON s.id=d.site_id WHERE d.id=? AND d.site_id=?", depID, siteID).Scan(&status, &commitHash, &targetBranch, &appType)
 		if err != nil {
-			http.Error(w, "Deployment not found", http.StatusNotFound)
+			if errors.Is(err, sql.ErrNoRows) {
+				http.Error(w, "Deployment not found", http.StatusNotFound)
+			} else {
+				http.Error(w, "Could not read the deployment", http.StatusInternalServerError)
+			}
 			return
 		}
 
@@ -122,7 +129,7 @@ func (s *Server) handleRollbackDeployment() http.HandlerFunc {
 				http.Error(w, "The selected Rust deployment could not be retained for rollback", http.StatusConflict)
 				return
 			}
-			deploy.Enqueue(siteID)
+			enqueueRollback(siteID)
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
@@ -144,7 +151,7 @@ func (s *Server) handleRollbackDeployment() http.HandlerFunc {
 			return
 		}
 
-		deploy.Enqueue(siteID)
+		enqueueRollback(siteID)
 
 		w.WriteHeader(http.StatusAccepted)
 	}

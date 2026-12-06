@@ -111,6 +111,26 @@ type dotenvAssignment struct {
 
 var dotenvKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
 
+// These names are supplied by at least one managed build, command, Scheduler
+// or service environment. Dotenvy prefers the process value when expanding
+// them, so a file-only preview cannot safely infer the resulting app setting.
+func managedDotenvVariable(name string) bool {
+	switch name {
+	case "FLUXO_APPLICATION_SCRIPT", "FLUXO_PHP_VERSION", "FLUXO_PHP", "FLUXO_COMPOSER", "FLUXO_SITE_PATH",
+		"FLUXO_ACTIVE_SITE_PATH", "FLUXO_DEPLOY_PATH", "FLUXO_WEB_ROOT", "FLUXO_BRANCH", "FLUXO_REPO",
+		"FLUXO_DOMAIN", "FLUXO_APP_TYPE", "FLUXO_APP_PORT", "FLUXO_RELEASE_ID", "FLUXO_MANAGED_LIFECYCLE",
+		"FLUXO_TARGET_COMMIT", "FLUXO_RUST_HELPER", "FLUXO_RUST_BIN", "FLUXO_RUST_VERSION", "FLUXO_RUST_TARGET",
+		"FLUXO_RUST_DATABASE_FEATURE", "FLUXO_RUST_SSR", "FLUXO_ARTIFACT_PATH", "FLUXO_RUST_PROJECT",
+		"FLUXO_RUST_PACKAGE", "FLUXO_RUST_BINARY", "FLUXO_RUST_FRONTEND":
+		return true
+	case "APP_BASE_PATH", "SERVER_HOST", "SERVER_PORT", "HOME", "USER", "LOGNAME", "PATH", "LANG",
+		"PWD", "OLDPWD", "SHLVL", "_", "GIT_SSH_COMMAND", "NO_COLOR", "CARGO_HOME", "CARGO_TARGET_DIR",
+		"RUSTC", "RUSTDOC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER":
+		return true
+	}
+	return false
+}
+
 // Match the pinned framework's dotenv assignments and first-value lookup.
 // Managed release inputs may expand earlier file assignments. The panel does
 // not borrow its own process environment to guess the service's inputs.
@@ -166,7 +186,7 @@ func dotenvValue(data []byte, name string) (string, error) {
 		earlier[key] = assignment
 	}
 	if wanted.unresolved {
-		return "", fmt.Errorf("%s must use literal values or earlier .env assignments", name)
+		return "", fmt.Errorf("%s must use literal values or .env variables that are not set by the managed runtime", name)
 	}
 	value := wanted.value
 	if len(value) >= 2 && (value[0] == '\'' || value[0] == '"') && value[0] == value[len(value)-1] {
@@ -242,7 +262,7 @@ func parseDotenvValue(input string, earlier map[string]dotenvAssignment) (dotenv
 				}
 			}
 			assignment, found := earlier[key]
-			unresolved = unresolved || key != "" && (!found || assignment.unresolved)
+			unresolved = unresolved || key != "" && (managedDotenvVariable(key) || !found || assignment.unresolved)
 			out.WriteString(assignment.value)
 			if delimiter != 0 {
 				out.WriteRune(delimiter)

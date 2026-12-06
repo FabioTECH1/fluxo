@@ -12,8 +12,8 @@ import (
 	"fluxo/internal/config"
 	"fluxo/internal/database"
 	"fluxo/internal/services/mysql"
+	"fluxo/internal/services/packages"
 	"fluxo/internal/services/postgres"
-	"fluxo/internal/syscmd"
 )
 
 // handleGetEngines returns a list of installed database engines.
@@ -84,76 +84,104 @@ func markEngineCredentialsPending(engine string) error {
 	return err
 }
 
-// handleInstallMySQL installs MariaDB server asynchronously.
+type requestAPTLifecycleKey struct{}
+
+type requestAPTLifecycle struct {
+	lease    *packages.APTLifecycle
+	detached bool
+}
+
+func requestUsesAPTCustody(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/v1/server/engines/mysql/install", "/api/v1/server/engines/postgres/install", "/api/v1/server/engines/redis/install",
+		"/api/v1/server/python/install":
+		return true
+	}
+	return false
+}
+
+func (a *requestAPTLifecycle) closeRequest() {
+	if !a.detached {
+		a.lease.Close()
+	}
+}
+
+func serverAPTLifecycle(ctx context.Context) (*requestAPTLifecycle, bool, error) {
+	if authority, ok := ctx.Value(requestAPTLifecycleKey{}).(*requestAPTLifecycle); ok {
+		return authority, false, nil
+	}
+	lease, err := packages.AcquireAPTLifecycle(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	return &requestAPTLifecycle{lease: lease}, true, nil
+}
+
 func (s *Server) handleInstallMySQL() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if _, err := exec.LookPath("mysql"); err == nil {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-
-		w.WriteHeader(http.StatusAccepted)
-
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-			defer cancel()
-
-			syscmd.Run(ctx, 10*time.Minute, "apt-get", "update")
-			_, err := syscmd.Run(ctx, 10*time.Minute, "apt-get", "install", "-y", "mariadb-server")
-			if err == nil {
-				if err := syncDatabaseCredentials("mysql"); err != nil {
-					log.Printf("MySQL installed but credential sync failed: %v", err)
-				} else if err := markEngineCredentialsPending("mysql"); err != nil {
-					log.Printf("MySQL installed but one-time credentials could not be queued: %v", err)
-				}
-			}
-		}()
-	}
+	return s.installEngine("mysql", "mysql", "mariadb-server")
 }
 
-// handleInstallPostgres installs PostgreSQL server asynchronously.
 func (s *Server) handleInstallPostgres() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if _, err := exec.LookPath("psql"); err == nil {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-
-		w.WriteHeader(http.StatusAccepted)
-
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-			defer cancel()
-
-			syscmd.Run(ctx, 10*time.Minute, "apt-get", "update")
-			_, err := syscmd.Run(ctx, 10*time.Minute, "apt-get", "install", "-y", "postgresql")
-			if err == nil {
-				if err := syncDatabaseCredentials("postgres"); err != nil {
-					log.Printf("PostgreSQL installed but credential sync failed: %v", err)
-				} else if err := markEngineCredentialsPending("postgres"); err != nil {
-					log.Printf("PostgreSQL installed but one-time credentials could not be queued: %v", err)
-				}
-			}
-		}()
-	}
+	return s.installEngine("postgres", "psql", "postgresql")
 }
 
-// handleInstallRedis installs Redis server asynchronously.
 func (s *Server) handleInstallRedis() http.HandlerFunc {
+	return s.installEngine("redis", "redis-server", "redis-server")
+}
+
+func (s *Server) installEngine(engine, binary, dependency string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, err := exec.LookPath("redis-server"); err == nil {
+		if _, err := exec.LookPath(binary); err == nil {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
-
+		admission, cancelAdmission := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancelAdmission()
+		authority, local, err := serverAPTLifecycle(admission)
+		if err != nil {
+			runtimeMutationLeaseError(w, err)
+			return
+		}
+		if local {
+			defer authority.closeRequest()
+		}
+		apt, err := packages.AcquireAPT(admission, authority.lease)
+		if err != nil {
+			runtimeMutationLeaseError(w, err)
+			return
+		}
+		if err := admission.Err(); err != nil {
+			apt.Close()
+			runtimeMutationLeaseError(w, err)
+			return
+		}
+		// The handler now owns both leases. The middleware and any local
+		// fallback must leave both with the accepted native operation.
+		authority.detached = true
 		w.WriteHeader(http.StatusAccepted)
-
 		go func() {
+			defer authority.lease.Close()
+			defer apt.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 			defer cancel()
 
-			syscmd.Run(ctx, 10*time.Minute, "apt-get", "update")
-			syscmd.Run(ctx, 10*time.Minute, "apt-get", "install", "-y", "redis-server")
+			if _, err := apt.Run(ctx, 10*time.Minute, "update"); err != nil {
+				log.Printf("Package metadata refresh for %s returned: %v", engine, err)
+			}
+			if _, err := apt.Run(ctx, 10*time.Minute, "install", "-y", dependency); err != nil {
+				log.Printf("Package setup for %s failed: %v", engine, err)
+				return
+			}
+			if engine != "redis" {
+				if err := syncDatabaseCredentials(engine); err != nil {
+					log.Printf("%s installed but credential sync failed: %v", engine, err)
+				} else if err := markEngineCredentialsPending(engine); err != nil {
+					log.Printf("%s installed but one-time credentials could not be queued: %v", engine, err)
+				}
+			}
 		}()
 	}
 }

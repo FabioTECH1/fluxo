@@ -7,6 +7,8 @@ export interface GoRuntimeStatus {
   node_version: string;
   npm_version: string;
   go_source: 'managed' | 'configured' | 'path';
+  create_enabled?: boolean;
+  compilers?: { version: string; source: string; default: boolean; ready: boolean }[];
 }
 
 export interface GoRelease {

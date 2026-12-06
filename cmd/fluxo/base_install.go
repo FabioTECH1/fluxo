@@ -40,31 +40,17 @@ func baseInstallCommand(args []string) bool {
 	case "inspect", "inspect-installer":
 		result, err = bridge.BaseInspect(ctx, dataDir)
 	case "prepare-fresh":
-		err = bridge.BasePrepareFresh(dataDir, version)
+		err = bridge.BasePrepareFresh(ctx, dataDir, version)
 	case "initialize-fresh":
-		if os.Geteuid() != 0 || dataDir != "/var/lib/fluxo" {
-			err = errors.New("fresh initialization requires installed root scope")
-			break
-		}
-		if err = bridge.BaseValidateFreshImage(dataDir, version); err != nil {
-			break
-		}
-		intent, _ := bridge.BaseFreshStatus(dataDir)
-		if intent.Phase != "pending" {
-			result, err = bridge.BaseInitializeFresh(ctx, dataDir, version)
-			break
-		}
-		if err = database.InitBaseDB(filepath.Join(dataDir, "fluxo.db")); err != nil {
-			break
-		}
-		err = database.DB.Close()
-		if err != nil {
-			break
-		}
-		if err = config.InitEncryption(dataDir); err != nil {
-			break
-		}
-		result, err = bridge.BaseInitializeFresh(ctx, dataDir, version)
+		result, err = bridge.BaseInitializeFresh(ctx, dataDir, version, func() error {
+			if err := database.InitBaseDB(filepath.Join(dataDir, "fluxo.db")); err != nil {
+				return err
+			}
+			if err := database.DB.Close(); err != nil {
+				return err
+			}
+			return config.InitEncryption(dataDir)
+		})
 	case "accept":
 		result, err = bridge.BaseAccept(ctx, dataDir, os.Getenv("FLUXO_BASE_INSTALLER_LEASE_ID"))
 	default:

@@ -362,6 +362,18 @@ failure returns HTTP `500` text and preserves the saved job for review in
 publication may need. Invalid/missing Laravel remains HTTP `422`, and a missing
 site returns HTTP `404`.
 
+## Database engine installation
+
+`POST /api/v1/server/engines/{engine}/install` requires `Authorization: Bearer <token>`. Use `mysql` for MariaDB, `postgres` for PostgreSQL, or `redis` for Redis. The request takes no body or query parameters.
+
+The response body is empty on success. `200 OK` means the engine is already installed. `202 Accepted` means Fluxo acquired package admission and accepted the background install. Once native work starts, Fluxo lets it settle before releasing admission. Read `GET /api/v1/server/engines` to see when the engine is available.
+
+The request returns `401` for invalid or missing authentication, `409` while runtime maintenance is busy, or `503` if Fluxo cannot verify package admission. For example, a competing package install can return `409` with this body.
+
+```json
+{"code":"maintenance_busy","message":"Runtime maintenance access is busy. Try again shortly."}
+```
+
 ## Database user grants
 
 Both endpoints require `Authorization: Bearer YOUR_JWT`. They have no path parameters.
@@ -851,15 +863,36 @@ are disabled.
 {"go":"/opt/fluxo/go-toolchain/go1.27.4/bin/go","node_bin":"/opt/fluxo/node-toolchain/node-v24.11.0/bin"}
 ```
 
-`GET /server/go/info` requires a Bearer token and accepts no path variables,
-query parameters, or body. It returns `200 OK` with `Cache-Control: no-store`
+`GET /server/go/info` requires a Bearer token and accepts no path variables
+or body. It returns `200 OK` with `Cache-Control: no-store`
 and the observed build tools. `go_source` is `managed`, `configured`, or
 `path`. Missing tools are represented by empty version strings and
-`toolchain_ready: false`. `compiler_ready` checks only the enabled compatible Go compiler and is the site-creation gate. `frontend_ready` checks Node.js and npm independently; `toolchain_ready` retains the combined result. An unauthenticated request returns `401`.
+`toolchain_ready: false`. `compiler_ready` checks the selected default Go compiler. `frontend_ready` checks Node.js and npm independently; `toolchain_ready` retains the combined result. An unauthenticated request returns `401`.
 
 ```json
 {"enabled":true,"toolchain_ready":true,"compiler_ready":true,"frontend_ready":true,"go_version":"go1.27.4","node_version":"v24.11.0","npm_version":"11.6.1","go_source":"managed"}
 ```
+
+For site creation, optional query parameter `versions=1` adds `create_enabled`
+and `compilers`. Each compiler has its exact `version`, `source` (`managed`,
+`configured`, or `path`), `default` and `ready` values. This explicit read checks
+at most 32 installed compilers, including their protected receipt, hash,
+executable mode and native version, under a 30-second cooperative budget.
+Normal runtime polling does not perform these per-version checks. A healthy
+managed alternate can be chosen when the default is unavailable. An explicit
+feature disable keeps `create_enabled` false. Frontend tools remain independent.
+
+```json
+{"enabled":true,"compiler_ready":false,"frontend_ready":false,"toolchain_ready":false,"go_version":"","node_version":"","npm_version":"","go_source":"managed","create_enabled":true,"compilers":[{"version":"go1.27.4","source":"managed","default":true,"ready":false},{"version":"go1.27.3","source":"managed","default":false,"ready":true}]}
+```
+
+Other or repeated `versions` values return `400` (`versions must be 1 when supplied`).
+An incomplete, timed-out or oversized compiler check returns `503`
+(`Could not check installed Go compilers`). No check installs or changes a
+compiler. Creation still revalidates and pins the selected compiler under its
+mutation lock. A configured/PATH default and a managed compiler with the same
+patch are distinct choices: omission preserves the external default, while
+`go_version` explicitly selects the managed compiler.
 
 ### Go toolchain updates
 

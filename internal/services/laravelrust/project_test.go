@@ -323,6 +323,16 @@ web = { path = "../web", features = ["framework"] }
 	if _, err := inspect(); err != nil {
 		t.Fatalf("web's native active framework refused: %v", err)
 	}
+	// Workspace framework metadata alone cannot make a selected binary's own
+	// required feature active. Review must match the actual package build.
+	assetFile(t, root, "web/Cargo.toml", string(web)+"default = ['framework']\nserve = []\n[[bin]]\nname = 'web'\npath = 'src/main.rs'\nrequired-features = ['serve']\n")
+	if _, err := inspect(); err == nil || !strings.Contains(err.Error(), "inactive feature serve") {
+		t.Fatalf("inactive bin feature passed review: %v", err)
+	}
+	assetFile(t, root, "web/Cargo.toml", string(web)+"default = ['framework', 'serve']\nserve = []\n[[bin]]\nname = 'web'\npath = 'src/main.rs'\nrequired-features = ['serve']\n")
+	if _, err := inspect(); err != nil {
+		t.Fatalf("default-enabled bin feature refused: %v", err)
+	}
 }
 
 func TestRustArtifactDigestObservesCancelledDeployment(t *testing.T) {

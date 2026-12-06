@@ -348,11 +348,7 @@ func Run(ctx context.Context, timeout time.Duration, name string, args ...string
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if name == "apt-get" || name == "/usr/bin/apt-get" {
-		unlock, err := packages.Acquire(ctx)
-		if err != nil {
-			return "", err
-		}
-		defer unlock()
+		return packages.RunAPTCommand(ctx, name, nil, args...)
 	}
 
 	cmd := exec.CommandContext(ctx, name, args...)
@@ -377,11 +373,7 @@ func RunEnv(ctx context.Context, timeout time.Duration, env []string, name strin
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if name == "apt-get" || name == "/usr/bin/apt-get" {
-		unlock, err := packages.Acquire(ctx)
-		if err != nil {
-			return "", err
-		}
-		defer unlock()
+		return packages.RunAPTCommand(ctx, name, env, args...)
 	}
 
 	cmd := exec.CommandContext(ctx, name, args...)

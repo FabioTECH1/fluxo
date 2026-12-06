@@ -1,6 +1,7 @@
 package site
 
 import (
+	"fluxo/internal/services/laravelrust"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,5 +62,65 @@ func TestRustProvisioningMergesDotEnvAndSupportsOptionalDatabase(t *testing.T) {
 				t.Fatal("existing .env would be overwritten")
 			}
 		})
+	}
+}
+
+func TestCompiledTemplateBOMCannotOverrideManagedValues(t *testing.T) {
+	for _, engine := range []string{"", "mysql", "postgres"} {
+		t.Run(engine, func(t *testing.T) {
+			path := t.TempDir()
+			example := "\ufeffDATABASE_URL=sqlite::memory:\r\nAPP_KEY=base64:keep\r\nCUSTOM='keep me'\r\n"
+			if err := os.WriteFile(filepath.Join(path, ".env.example"), []byte(example), 0600); err != nil {
+				t.Fatal(err)
+			}
+			root, err := os.OpenRoot(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			req := ProvisionRequest{Domain: "bom.test", AppPort: 8081, DatabaseEngine: engine}
+			if engine != "" {
+				req.DatabaseName = "app"
+				req.DatabaseUser = "app_user"
+				req.DatabasePassword = "example"
+			}
+			app := &LaravelRustApp{}
+			result, err := app.initialEnvironment(root, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(result, "DATABASE_URL=") != 1 || !strings.HasPrefix(result, "\ufeff") || !strings.Contains(result, "CUSTOM='keep me'\r\n") || !strings.Contains(result, "APP_KEY=base64:keep") {
+				t.Fatal("BOM merge duplicated assignment or changed custom settings")
+			}
+			if err := os.WriteFile(filepath.Join(path, ".env"), []byte(result), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := laravelrust.EnvValue(path, "DATABASE_URL")
+			if err != nil {
+				t.Fatal(err)
+			}
+			line := strings.Split(strings.Split(app.DefaultEnv(req), "DATABASE_URL=")[1], "\n")[0]
+			if got != strings.Trim(line, "'") {
+				t.Fatalf("template overrode selected database: %q", got)
+			}
+			if _, err := app.initialEnvironment(root, req); err == nil {
+				t.Fatal("existing environment was regenerated")
+			}
+			if after, err := os.ReadFile(filepath.Join(path, ".env")); err != nil || string(after) != result {
+				t.Fatal("existing environment bytes changed")
+			}
+		})
+	}
+	for _, key := range []string{"APP_NAME", "APP_KEY"} {
+		if !hasDotEnvValue("\ufeff"+key+"='keep'\n", key) {
+			t.Fatalf("BOM hid existing %s", key)
+		}
+	}
+	for _, scheme := range []string{"https://", "http://"} {
+		before := "\ufeffAPP_URL=http://old.test\r\nCUSTOM=keep\r\n"
+		after := mergeDotEnvValues(before, map[string]string{"APP_URL": scheme + "bom.test"})
+		if after != "\ufeffAPP_URL="+scheme+"bom.test\r\nCUSTOM=keep\r\n" {
+			t.Fatal("BOM URL transition failed")
+		}
 	}
 }

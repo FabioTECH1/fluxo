@@ -29,3 +29,26 @@ func TestRustDotenvUsesFrameworkAssignmentsAtCapture(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedDotenvInterpolationCannotBorrowProcessOverrides(t *testing.T) {
+	for _, input := range []struct{ body, key string }{
+		{"APP_BASE_PATH=sqlite\nDATABASE_URL=${APP_BASE_PATH}::memory:\n", "DATABASE_URL"},
+		{"APP_BASE_PATH=sqlite\nDRIVER=${APP_BASE_PATH}\nDATABASE_URL=${DRIVER}::memory:\n", "DATABASE_URL"},
+		{"FLUXO_MANAGED_LIFECYCLE=false\nINERTIA_SSR=${FLUXO_MANAGED_LIFECYCLE}\n", "INERTIA_SSR"},
+		{"HOME=sqlite\nDATABASE_URL=${HOME}::memory:\n", "DATABASE_URL"},
+	} {
+		if _, err := dotenvValue([]byte(input.body), input.key); err == nil {
+			t.Fatalf("accepted process-dependent %s", input.key)
+		}
+	}
+	for _, input := range []struct{ body, key, want string }{
+		{"APP_BASE_PATH=sqlite\nUNUSED=${APP_BASE_PATH}\nDATABASE_URL=sqlite::memory:\n", "DATABASE_URL", "sqlite::memory:"},
+		{"WEB_DRIVER=sqlite\nALIAS=${WEB_DRIVER}\nDATABASE_URL=${ALIAS}::memory:\n", "DATABASE_URL", "sqlite::memory:"},
+		{"FLUXO_CUSTOM_DRIVER=sqlite\nDATABASE_URL=${FLUXO_CUSTOM_DRIVER}::memory:\n", "DATABASE_URL", "sqlite::memory:"},
+		{"DATABASE_URL='literal ${APP_BASE_PATH}'\n", "DATABASE_URL", "literal ${APP_BASE_PATH}"},
+	} {
+		if got, err := dotenvValue([]byte(input.body), input.key); err != nil || got != input.want {
+			t.Fatalf("file-only/literal value: %q %v", got, err)
+		}
+	}
+}

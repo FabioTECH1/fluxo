@@ -245,7 +245,7 @@ func processDeploymentWithRunners(parent context.Context, deployID int64, siteID
 	var appPortValue sql.NullInt64
 	var exposeEnv, hasDatabase bool
 	err = database.DB.QueryRow(`SELECT deployment_strategy, domain, path, repository, branch, php_version,
-		app_type, app_port, deploy_script, COALESCE(deploy_script_mode, 'legacy'), COALESCE(expose_env, 0),
+		COALESCE(NULLIF(app_type,''),'php'), app_port, deploy_script, COALESCE(deploy_script_mode, 'legacy'), COALESCE(expose_env, 0),
 		web_root, node_preset, node_mode, COALESCE(python_preset, ''), COALESCE(python_entrypoint, ''),
 		COALESCE(app_directory, '.'), package_manager, build_command, start_command, static_output_dir,
 		COALESCE(deletion_status, ''), EXISTS(SELECT 1 FROM databases d WHERE d.site_id = sites.id)

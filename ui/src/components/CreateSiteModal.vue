@@ -71,18 +71,21 @@
             </template>
           </p>
           <p v-if="!rustReady" class="mt-2 text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
-            <span class="font-medium text-amber-700 dark:text-amber-400">{{ rustError || 'A ready Rust compiler is required.' }}</span>
-            <RouterLink to="/runtime/rust" class="ml-1 text-blue-600 hover:underline dark:text-blue-400">Check Rust setup</RouterLink>
-            <button type="button" class="ml-2 text-blue-600 hover:underline dark:text-blue-400" @click="refreshRust(true)">Check again</button>
+            <template v-if="rustRuntimeLoading">Checking Rust build tools…</template>
+            <template v-else>
+              <span class="font-medium text-amber-700 dark:text-amber-400">{{ rustError || 'A ready Rust compiler is required.' }}</span>
+              <RouterLink to="/runtime/rust" class="ml-1 text-blue-600 hover:underline dark:text-blue-400">Check Rust setup</RouterLink>
+              <button type="button" class="ml-2 text-blue-600 hover:underline dark:text-blue-400" @click="refreshRust(true)">Check again</button>
+            </template>
           </p>
         </FormGroup>
         <FormGroup v-if="['laravel-go', 'laravel-rust'].includes(form.app_type)"
           :label="form.app_type === 'laravel-rust' ? 'Rust version' : 'Go version'" :for-attr="`create-site-${form.app_type === 'laravel-rust' ? 'rust' : 'go'}-version`">
           <select :id="`create-site-${form.app_type === 'laravel-rust' ? 'rust' : 'go'}-version`" v-model="selectedCompilerVersion"
-            :disabled="form.app_type === 'laravel-go' && goRuntimeLoading"
+            :disabled="form.app_type === 'laravel-go' ? goRuntimeLoading : rustRuntimeLoading"
             class="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800">
             <option v-if="!selectedCompilerVersion" value="" disabled>Select a version</option>
-            <option v-for="version in compilerVersions" :key="version.version" :value="version.version">
+            <option v-for="version in compilerVersions" :key="version.value" :value="version.value">
               {{ version.label }}{{ version.default ? ' (default)' : '' }}
             </option>
           </select>
@@ -404,7 +407,7 @@ import ToggleSwitch from './ToggleSwitch.vue';
 import AppTypeIcon from './AppTypeIcon.vue';
 import DomainConfigurationModal from './DomainConfigurationModal.vue';
 import { classifyWWWDomain, wwwRedirectSummary } from '../types/domain';
-import type { GoCompilerStatus, GoRuntimeStatus } from '../types/goRuntime';
+import type { GoRuntimeStatus } from '../types/goRuntime';
 import { useConfirm } from '../composables/useConfirm';
 import { useRustCompiler } from '../composables/useRustCompiler';
 import type { WWWRedirectBehavior } from '../types/domain';
@@ -570,45 +573,60 @@ let pythonRuntimeRequest = 0;
 let pythonRuntimeRefreshQueued = false;
 
 const goRuntime = ref<GoRuntimeStatus | null>(null);
-const goStatus = ref<GoCompilerStatus | null>(null);
 const goVersion = ref('');
 const rustVersion = ref('');
+let goVersionChosen = false;
+let rustVersionChosen = false;
 const goRuntimeLoading = ref(false);
 const goRuntimeError = ref('');
 let goRuntimeRequest = 0;
-const goVersions = computed(() => {
-  const versions = goStatus.value?.installed?.filter(version => !version.needs_attention).map(version => version.release.version) || [];
-  const status = goStatus.value;
-  if (status?.default_version && status.default_source !== 'managed' &&
-    (goRuntime.value?.compiler_ready ?? goRuntime.value?.toolchain_ready) && !versions.includes(status.default_version)) {
-    return [status.default_version, ...versions];
-  }
-  return versions;
-});
-const goReady = computed(() => (goRuntime.value?.compiler_ready ?? goRuntime.value?.toolchain_ready) === true && goVersions.value.length > 0);
-const { status: rustStatus, error: rustError, refresh: refreshRust } = useRustCompiler();
+const compilerChoiceKey = (version: { source: string; version: string }) => `${version.source}:${version.version}`;
+const goVersions = computed(() => goRuntime.value?.compilers?.filter(version => version.ready) || []);
+const goReady = computed(() => goRuntime.value?.create_enabled === true && goVersions.value.length > 0);
+const { status: rustStatus, error: rustError, refresh: loadRustStatus } = useRustCompiler();
+const rustRuntimeLoading = ref(false);
+const rustStatusFresh = ref(false);
+let rustRuntimeRequest = 0;
 const { confirm: confirmRust } = useConfirm();
 const rustVersions = computed(() => rustStatus.value?.installed.filter(version => version.ready) || []);
-const rustReady = computed(() => rustStatus.value?.ready === true && rustVersions.value.length > 0);
+const rustReady = computed(() => rustStatusFresh.value && rustStatus.value?.ready === true && rustVersions.value.length > 0);
 const selectedCompilerVersion = computed({
   get: () => form.value.app_type === 'laravel-rust' ? rustVersion.value : goVersion.value,
-  set: (version: string) => { if (form.value.app_type === 'laravel-rust') rustVersion.value = version; else goVersion.value = version; },
+  set: (version: string) => {
+    if (form.value.app_type === 'laravel-rust') { rustVersionChosen = true; rustVersion.value = version; }
+    else { goVersionChosen = true; goVersion.value = version; }
+  },
 });
 const compilerVersions = computed(() => form.value.app_type === 'laravel-rust'
-  ? rustVersions.value.map(version => ({ version: version.version, label: `Rust ${version.version}`, default: version.default }))
-  : goVersions.value.map(version => ({ version, label: `Go ${version.replace(/^go/, '')}`, default: version === goStatus.value?.default_version })));
-watch([goVersions, () => goStatus.value?.default_version], () => {
-  if (!goVersions.value.includes(goVersion.value)) {
-    goVersion.value = goVersions.value.includes(goStatus.value?.default_version || '') ? goStatus.value!.default_version : '';
+  ? rustVersions.value.map(version => ({ value: version.version, label: `Rust ${version.version}`, default: version.default }))
+  : goVersions.value.map(version => ({ value: compilerChoiceKey(version), label: `Go ${version.version.replace(/^go/, '')}${version.source === 'managed' ? '' : ' (server default)'}`, default: version.default && version.source === 'managed' })));
+watch(goVersions, () => {
+  if (!goVersionChosen || !goVersions.value.some(version => compilerChoiceKey(version) === goVersion.value)) {
+    goVersionChosen = false;
+    const current = goVersions.value.find(version => version.default);
+    goVersion.value = current ? compilerChoiceKey(current) : '';
   }
 });
 watch([rustVersions, () => rustStatus.value?.default_version], () => {
-  if (!rustVersions.value.some(version => version.version === rustVersion.value)) {
+  if (!rustVersionChosen || !rustVersions.value.some(version => version.version === rustVersion.value)) {
+    rustVersionChosen = false;
     rustVersion.value = rustVersions.value.find(version => version.default)?.version || '';
   }
 }, { immediate: true });
 let rustWarningPending = false;
 let rustWarningAccepted = false;
+
+async function refreshRust(force = true) {
+  const request = ++rustRuntimeRequest;
+  rustStatusFresh.value = false;
+  rustRuntimeLoading.value = true;
+  try {
+    await loadRustStatus(force);
+    if (request === rustRuntimeRequest && visible.value) rustStatusFresh.value = !rustError.value && !!rustStatus.value;
+  } finally {
+    if (request === rustRuntimeRequest) rustRuntimeLoading.value = false;
+  }
+}
 
 async function chooseLaravelLanguage(language: string, event: Event) {
   if (language === 'laravel-rust' && rustStatus.value?.cpus === 1 && !rustWarningAccepted) {
@@ -649,15 +667,11 @@ async function refreshGoRuntime() {
   goRuntimeLoading.value = true;
   goRuntimeError.value = '';
   try {
-    const [result, status] = await Promise.all([
-      apiClient.get('/api/v1/server/go/info', { useCache: false, bypassCache: true }),
-      apiClient.get('/api/v1/server/go/updates', { useCache: false, bypassCache: true }),
-    ]);
-    if (request === goRuntimeRequest) { goRuntime.value = result; goStatus.value = status; }
+    const result = await apiClient.get('/api/v1/server/go/info?versions=1', { useCache: false, bypassCache: true });
+    if (request === goRuntimeRequest) goRuntime.value = result;
   } catch {
     if (request === goRuntimeRequest) {
       goRuntime.value = null;
-      goStatus.value = null;
       goRuntimeError.value = 'Couldn’t check Go setup. Try again.';
     }
   } finally {
@@ -666,7 +680,7 @@ async function refreshGoRuntime() {
 }
 
 const goCreationBlocked = computed(() => form.value.app_type === 'laravel-go' &&
-  (!goReady.value || goRuntimeLoading.value || !goVersions.value.includes(goVersion.value) || !form.value.repository || !selectedAccountId.value || !form.value.app_port));
+  (!goReady.value || goRuntimeLoading.value || !goVersions.value.some(version => compilerChoiceKey(version) === goVersion.value) || !form.value.repository || !selectedAccountId.value || !form.value.app_port));
 
 const nodeCreationBlocked = computed(() => {
   return form.value.app_type === 'node' && (nodeRuntimeLoading.value || !nodeRuntime.value?.toolchain_ready);
@@ -1042,7 +1056,11 @@ const resetSiteCreationForm = () => {
   goRuntimeRequest++;
   goRuntimeLoading.value = false;
   goRuntime.value = null;
-  goStatus.value = null;
+  rustRuntimeRequest++;
+  rustStatusFresh.value = false;
+  rustRuntimeLoading.value = false;
+  goVersionChosen = false;
+  rustVersionChosen = false;
   goVersion.value = '';
   rustVersion.value = '';
   goRuntimeError.value = '';
@@ -1166,6 +1184,7 @@ const refreshAvailableDatabases = async () => {
 
 watch(visible, (isOpen) => {
   if (isOpen) {
+    rustVersionChosen = false;
     rustVersion.value = rustVersions.value.find(version => version.default)?.version || '';
     void refreshGoRuntime();
     void refreshRust(true);
@@ -1346,7 +1365,10 @@ const submit = () => {
   } else {
     if (['laravel-go', 'laravel-rust'].includes(payload.app_type)) {
       if (payload.app_type === 'laravel-rust') payload.rust_version = rustVersion.value;
-      else if (!(goStatus.value?.default_source !== 'managed' && goVersion.value === goStatus.value?.default_version)) payload.go_version = goVersion.value;
+      else {
+        const selected = goVersions.value.find(version => compilerChoiceKey(version) === goVersion.value);
+        if (selected?.source === 'managed') payload.go_version = selected.version;
+      }
       delete payload.php_version;
       delete payload.install_composer;
     } else {

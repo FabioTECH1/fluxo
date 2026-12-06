@@ -4,7 +4,7 @@ import "context"
 
 func absentRustToolchainSchema(ctx context.Context, q SchemaQueryer) (bool, error) {
 	var count int
-	err := q.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name COLLATE NOCASE IN ('rust_toolchain_default','rust_site_compilers','rust_deployment_compilers','rust_toolchain_operations','rust_rollback_targets','rust_site_schedulers','rust_catalog')").Scan(&count)
+	err := q.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name COLLATE NOCASE IN ('rust_toolchain_default','rust_site_compilers','rust_deployment_compilers','rust_toolchain_operations','rust_rollback_targets','rust_site_schedulers','rust_catalog','idx_rust_retained_deployments')").Scan(&count)
 	return count == 0, err
 }
 

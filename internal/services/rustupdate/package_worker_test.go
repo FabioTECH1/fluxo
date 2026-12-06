@@ -76,6 +76,14 @@ func TestRustPackageSupervisorUsesExactObservedUnit(t *testing.T) {
 	if err := requirePackageUnitIdle(t.Context()); err != nil {
 		t.Fatalf("collected unit could not be reused: %v", err)
 	}
+	complete := output
+	for _, key := range []string{"ControlGroup", "FragmentPath"} {
+		output = strings.Replace(complete, key+"=\n", "", 1)
+		if err := requirePackageUnitIdle(t.Context()); err == nil {
+			t.Fatalf("missing %s proved idle", key)
+		}
+	}
+	output = complete
 	inspectPackageUnit = func(context.Context) (string, error) { return output, errors.New("systemctl exit status 1") }
 	if err := requirePackageUnitIdle(t.Context()); err == nil {
 		t.Fatal("a nonzero command exit proved the unit was idle")

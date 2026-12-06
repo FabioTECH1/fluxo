@@ -18,6 +18,49 @@ actual_fstat = os.fstat
 
 
 class InstallerCustody(unittest.TestCase):
+    def test_fresh_phase_is_rechecked_inside_the_package_lease(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            adapter.update(PACKAGE_LOCK=root / "packages", RUST_WORKER=root / "domain", RUST_HOLD=root / "hold",
+                           RUST_UNIT_FILES=())
+            candidate = "/usr/local/bin/.fluxo-install.a123Z9"
+            native = []
+            phase = (0, b"provision\n")
+
+            def fstat(fd):
+                st = actual_fstat(fd)
+                return types.SimpleNamespace(st_mode=st.st_mode, st_nlink=st.st_nlink, st_uid=0)
+
+            def inert(argv, **options):
+                with open(root / "packages", "rb+") as competitor, self.assertRaises(BlockingIOError):
+                    fcntl.flock(competitor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if argv == [candidate, "rust-toolchain", "phase"]:
+                    self.assertEqual(options["env"]["FLUXO_DATA_DIR"], "/var/lib/fluxo")
+                    self.assertEqual(options["timeout"], 20)
+                    return types.SimpleNamespace(returncode=phase[0], stdout=phase[1])
+                native.append(argv)
+                return types.SimpleNamespace(returncode=0)
+
+            adapter["subprocess"].run = inert
+            adapter["os"].fstat = fstat
+            try:
+                for flags in (["--download-only"], ["--no-download"], []):
+                    args = ["--fresh-rust-candidate", candidate] + flags + ["install", "gcc"]
+                    for phase in ((0, b"verify\n"), (1, b""), (0, b"unexpected\n")):
+                        with self.assertRaisesRegex(RuntimeError, "changed before package admission"):
+                            adapter["run_apt"](args)
+                    self.assertFalse(native)
+                phase = (0, b"provision\n")
+                self.assertEqual(adapter["run_apt"](args), 0)
+                self.assertEqual(len(native), 1)
+                self.assertEqual(native[0][-2:], ["install", "gcc"])
+                with self.assertRaisesRegex(RuntimeError, "invalid staged Rust installer candidate"):
+                    adapter["run_apt"](["--fresh-rust-candidate", "/usr/local/bin/fluxo", "install", "gcc"])
+                self.assertEqual(len(native), 1)
+            finally:
+                adapter["subprocess"].run = actual_run
+                adapter["os"].fstat = actual_fstat
+
     def test_real_flock_spans_child_and_keeps_exit_status(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

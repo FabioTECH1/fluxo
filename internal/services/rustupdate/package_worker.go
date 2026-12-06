@@ -99,6 +99,11 @@ func requirePackageUnitIdle(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	for _, key := range []string{"LoadState", "ActiveState", "SubState", "MainPID", "ControlPID", "ControlGroup", "FragmentPath"} {
+		if _, present := p[key]; !present {
+			return errors.New("incomplete Rust package supervisor idle status")
+		}
+	}
 	if p["LoadState"] != "not-found" || p["ActiveState"] != "inactive" || p["SubState"] != "dead" ||
 		p["MainPID"] != "0" || p["ControlPID"] != "0" || p["ControlGroup"] != "" || p["FragmentPath"] != "" {
 		return errors.New("Rust package supervisor is still active, uncollected, or has an unknown unit at its reserved name")

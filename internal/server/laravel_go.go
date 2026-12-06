@@ -218,6 +218,21 @@ SELECT ?,?,'* * * * *',?,'fluxo' WHERE NOT EXISTS(SELECT 1 FROM crons WHERE site
 }
 
 func (s *Server) handleGoToolchainInfo(w http.ResponseWriter, r *http.Request) {
+	if versions, supplied := r.URL.Query()["versions"]; supplied {
+		if len(versions) != 1 || versions[0] != "1" {
+			http.Error(w, "versions must be 1 when supplied", http.StatusBadRequest)
+			return
+		}
+		status, err := laravelgo.InspectCreationToolchains(r.Context(), database.DB)
+		if err != nil {
+			http.Error(w, "Could not check installed Go compilers", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(status)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(laravelgo.InspectToolchain(r.Context(), database.DB))

@@ -35,7 +35,6 @@ import (
 	"fluxo/internal/services/nodeupdate"
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/phpupdate"
-	"fluxo/internal/services/pythontoolchain"
 	"fluxo/internal/services/rustupdate"
 	"fluxo/internal/terminal"
 	"github.com/google/uuid"
@@ -664,7 +663,7 @@ normalStartup:
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
-		status, err := pythontoolchain.Install(ctx)
+		status, err := installPythonToolchain(ctx)
 		if err != nil {
 			terminal.Println(os.Stderr, terminal.Error, "Python application support installation failed:", err)
 			os.Exit(1)

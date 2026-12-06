@@ -3358,11 +3358,17 @@ sudo chmod 0700 "${CREDS_DIR}"
 # rejects every PHP archive before dpkg starts, and disables package removals.
 # It is inherited explicitly by optional toolchain commands as well.
 installer_apt() (
+    local -a custody=(/usr/bin/python3 -I "$INSTALLER_APT_GUARD_DIR/custody.py")
+    if [ "${1:-}" = --fresh-rust-candidate ]; then
+        [ "$#" -ge 3 ] || exit 2
+        custody+=("$1" "$2")
+        shift 2
+    fi
     local report_apt_stage="${INSTALLER_REPORT_STAGE:-packages}" report_apt_step="${INSTALLER_REPORT_STEP:-package_install}"
     if [ "${*: -1}" = update ]; then report_apt_step=apt_indexes; fi
     installer_report_context "$report_apt_stage" "$report_apt_step"
     if [ "${1:-}" != install ]; then
-        installer_report_run sudo env "${INSTALLER_APT_ENV[@]}" DEBIAN_FRONTEND=noninteractive /usr/bin/python3 -I "$INSTALLER_APT_GUARD_DIR/custody.py" "$@"
+        installer_report_run sudo env "${INSTALLER_APT_ENV[@]}" DEBIAN_FRONTEND=noninteractive "${custody[@]}" "$@"
         exit "$?"
     fi
 
@@ -3375,13 +3381,13 @@ installer_apt() (
     for attempt in 1 2; do
         installer_report_context "$report_apt_stage" "$report_apt_step"
         if sudo env "${INSTALLER_APT_ENV[@]}" DEBIAN_FRONTEND=noninteractive LC_ALL=C \
-            /usr/bin/python3 -I "$INSTALLER_APT_GUARD_DIR/custody.py" -o Acquire::Retries=0 -o Acquire::http::Timeout=25 \
+            "${custody[@]}" -o Acquire::Retries=0 -o Acquire::http::Timeout=25 \
             -o Acquire::https::Timeout=25 -o DPkg::Lock::Timeout=120 \
             --download-only "$@" 2>&1 | tee "$download_log"; then
             # Use verified cached archives. If the package selection changes or
             # installation fails, stop rather than downloading or replaying dpkg.
             if installer_report_run sudo env "${INSTALLER_APT_ENV[@]}" DEBIAN_FRONTEND=noninteractive \
-                /usr/bin/python3 -I "$INSTALLER_APT_GUARD_DIR/custody.py" --no-download "$@"; then
+                "${custody[@]}" --no-download "$@"; then
                 exit 0
             else
                 status=$?
@@ -3406,7 +3412,7 @@ installer_apt() (
             echo "A package repository returned HTTP 404. Refreshing package indexes and retrying downloads once..."
             installer_report_context "$report_apt_stage" apt_indexes
             if installer_report_run sudo env "${INSTALLER_APT_ENV[@]}" DEBIAN_FRONTEND=noninteractive \
-                /usr/bin/python3 -I "$INSTALLER_APT_GUARD_DIR/custody.py" -o APT::Update::Error-Mode=any -o Acquire::Retries=0 \
+                "${custody[@]}" -o APT::Update::Error-Mode=any -o Acquire::Retries=0 \
                 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25 \
                 -o DPkg::Lock::Timeout=120 update; then
                 continue
@@ -3505,6 +3511,7 @@ EOF
     sudo tee "$INSTALLER_APT_GUARD_DIR/custody.py" >/dev/null <<'PY_INSTALLER_APT_CUSTODY'
 import fcntl
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -3519,6 +3526,11 @@ RUST_UNIT_FILES = tuple(prefix + RUST_UNIT for prefix in ("/run/systemd/transien
 
 
 def run_apt(args):
+    candidate = None
+    if args[:1] == ["--fresh-rust-candidate"]:
+        if len(args) < 3 or not re.fullmatch(r"/usr/local/bin/\.fluxo-install\.[a-zA-Z0-9]{6}", args[1]):
+            raise RuntimeError("invalid staged Rust installer candidate")
+        candidate, args = args[1], args[2:]
     lock = os.open(PACKAGE_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         info = os.fstat(lock)
@@ -3539,6 +3551,12 @@ def run_apt(args):
             except FileNotFoundError:
                 continue
             raise RuntimeError("Rust package worker or its outcome still requires reconciliation")
+        if candidate is not None:
+            phase = subprocess.run([candidate, "rust-toolchain", "phase"], check=False, stdout=subprocess.PIPE, timeout=20,
+                                   env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C",
+                                        "FLUXO_ENV": "prod", "FLUXO_DATA_DIR": "/var/lib/fluxo"})
+            if phase.returncode != 0 or phase.stdout != b"provision\n":
+                raise RuntimeError("fresh Rust installer candidate changed before package admission")
         # Do not put a second lock in apt or acquire the lifecycle lock here.
         # A foreground interrupt can reach apt, but the wrapper waits for its
         # real outcome before releasing the Fluxo lease.
@@ -3561,7 +3579,7 @@ def run_apt(args):
 if __name__ == "__main__":
     try:
         sys.exit(run_apt(sys.argv[1:]))
-    except (OSError, RuntimeError) as error:
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         sys.exit("Fluxo installer package admission refused: " + str(error))
 PY_INSTALLER_APT_CUSTODY
     sudo chmod 0600 "$INSTALLER_APT_GUARD_DIR/custody.py"
@@ -4977,7 +4995,11 @@ install_fluxo_binary() {
         verify_scheduler_installer_admission
         installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" python_toolchain
         echo "Installing and verifying Python application support..."
-        installer_report_run sudo env "${INSTALLER_APT_ENV[@]}" "$CANDIDATE_BINARY" python-toolchain install
+        local -a python_env=("${INSTALLER_APT_ENV[@]}")
+        if [ -n "$SCHEDULER_LEASE_ID" ]; then
+            python_env+=(FLUXO_PYTHON_INSTALLER_LEASE_ID="$SCHEDULER_LEASE_ID")
+        fi
+        installer_report_run sudo env "${python_env[@]}" "$CANDIDATE_BINARY" python-toolchain install
         fluxo_message success "Python application support installed successfully."
         echo ""
     fi
@@ -4994,9 +5016,17 @@ install_fluxo_binary() {
 
     if [ "${INSTALL_RUST:-false}" = true ]; then
         verify_scheduler_installer_admission
-        installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" package_install
-        echo "Installing the C linker and pinned compiler for Laravel Rust..."
-        installer_apt install -y --no-install-recommends gcc libc6-dev
+        local rust_phase
+        rust_phase="$(sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$CANDIDATE_BINARY" rust-toolchain phase)" || return
+        case "$rust_phase" in
+            provision)
+                installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" package_install
+                echo "Installing the C linker and pinned compiler for Laravel Rust..."
+                installer_apt --fresh-rust-candidate "$CANDIDATE_BINARY" install -y --no-install-recommends gcc libc6-dev || return
+                ;;
+            verify) ;;
+            *) echo "Could not establish the fresh Rust installer phase." >&2; return 1 ;;
+        esac
         installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" binary_install
         local rust_args=(rust-toolchain install)
         if [ -n "$SCHEDULER_LEASE_ID" ]; then

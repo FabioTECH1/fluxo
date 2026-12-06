@@ -126,7 +126,7 @@ const cachedFetch = async (url: string, init?: RequestInit & { bypassCache?: boo
 
         const res = await fetch(url, { ...init, headers });
 
-        if (isGet && getSession() !== session) throw new Error('Request superseded by a session change');
+        if (getSession() !== session) throw new Error('Request superseded by a session change');
         if (res.status === 401) {
             clearToken();
             if (window.location.pathname !== '/login') {
@@ -187,11 +187,13 @@ async function fetchCurrentSiteData(url: string, bypassCache: boolean): Promise<
 
 const authenticatedFetch = async (url: string, init?: RequestInit, fallback = 'Request failed'): Promise<Response> => {
     assertValidSiteRequest(url);
+    const session = getSession();
     const headers = new Headers(init?.headers);
     const token = getToken();
     if (token) headers.set('Authorization', `Bearer ${token}`);
 
     const res = await fetch(url, { ...init, headers });
+    if (getSession() !== session) throw new Error('Request superseded by a session change');
     if (res.status === 401) {
         clearToken();
         if (window.location.pathname !== '/login') {

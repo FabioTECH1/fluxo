@@ -220,7 +220,7 @@ unsupported recovery formats and pending PHP recovery remain explicit blockers.
 
 The installer reports the active phase and shows percentage checkpoints for large Node.js and Bun downloads. A healthy installation commonly takes one to seven minutes depending on the package mirror, network, disk, and server size; 15 minutes is the overall safety limit, not the expected duration.
 
-Fluxo `v0.4.23` and earlier can appear to stop after `Checking Node.js system prerequisites...` while a silent `apt-get install` waits on package configuration or a package-manager lock. Current releases first inspect `ca-certificates`, `xz-utils`, and `unzip`, skip APT when all three are ready, and print a heartbeat every 15 seconds during required package operations. Required APT commands run noninteractively and stop after a finite lock and command timeout.
+Fluxo `v0.4.23` and earlier can appear to stop after `Checking Node.js system prerequisites...` while a silent `apt-get install` waits on package configuration or a package-manager lock. Current releases first inspect `ca-certificates`, `xz-utils`, and `unzip`, skip APT when all three are ready, and print a heartbeat every 15 seconds during required package operations. APT runs noninteractively with a finite native lock wait. If the command deadline expires after APT starts, Fluxo waits for the package work to settle before reporting the timeout or releasing package access.
 
 On an older release, open a second SSH session and check whether Ubuntu is still running package maintenance. Do not kill an active `apt`, `dpkg`, `unattended-upgrade`, or provider initialization process:
 

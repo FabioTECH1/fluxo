@@ -402,7 +402,19 @@ func (s *Server) phpMaintenanceGuard(next http.Handler) http.Handler {
 		if s.migrateLegacyCredentials {
 			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 			defer cancel()
-			unlock, err := packages.Lifecycle(ctx, true)
+			var unlock func()
+			var err error
+			if requestUsesAPTCustody(r) {
+				var lease *packages.APTLifecycle
+				lease, err = packages.AcquireAPTLifecycle(ctx)
+				if err == nil {
+					authority := &requestAPTLifecycle{lease: lease}
+					unlock = authority.closeRequest
+					r = r.WithContext(context.WithValue(r.Context(), requestAPTLifecycleKey{}, authority))
+				}
+			} else {
+				unlock, err = packages.Lifecycle(ctx, true)
+			}
 			if err != nil {
 				runtimeMutationLeaseError(w, err)
 				return

@@ -10,6 +10,34 @@ import (
 	"fluxo/internal/database"
 )
 
+func TestLegacyNullSiteTypeReachesPHPDeploymentRunner(t *testing.T) {
+	old := database.DB
+	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.DB.Close(); database.DB = old })
+	t.Setenv("FLUXO_ENV", "dev")
+	if _, err := database.DB.Exec(`INSERT INTO sites(id,domain,path,app_type,repository,branch,php_version,deployment_strategy,web_root,deploy_script,deploy_script_mode,node_preset,node_mode,package_manager,build_command,start_command,static_output_dir)
+VALUES(1,'legacy.test','/home/fluxo/legacy.test',NULL,'','main','8.4','standard','/public','true','legacy','','','','','','');
+INSERT INTO deployments(id,site_id,status) VALUES(1,1,'pending');`); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	run := func(_ context.Context, _ int, _ int64, _ string, _ string, _ string, env map[string]string, _ LogBroadcaster) (string, error) {
+		calls++
+		if env["FLUXO_APP_TYPE"] != "php" {
+			t.Error("legacy site did not resolve to PHP")
+		}
+		return "", errors.New("inert legacy deployment stop")
+	}
+	processDeploymentWithRunner(1, 1, run)
+	if calls != 1 {
+		var reason string
+		database.DB.QueryRow("SELECT failure_reason FROM deployments WHERE id=1").Scan(&reason)
+		t.Fatalf("legacy deployment never reached runner: %d %s", calls, reason)
+	}
+}
+
 func TestRustQueueShutdownDrainsBlockedAdmissionWithoutClaim(t *testing.T) {
 	oldDB := database.DB
 	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {

@@ -51,6 +51,17 @@ func TestRustEstablishedRolesAreVerifiedTogetherBeforeControl(t *testing.T) {
 				t.Errorf("%s reached mutation with replaced role %d: %v", name, replaced, err)
 			}
 		}
+		for i, kind := range []string{laravelrust.AppKind, laravelrust.QueueKind} {
+			if err := CheckRustRoleUnit(t.Context(), 1, i+31, kind, "active"); !errors.Is(err, unknown) {
+				t.Errorf("generic role control ignored replaced sibling %d: %v", replaced, err)
+			}
+		}
+	}
+	observeRustWorker = func(context.Context, int, string, string) (bool, bool, bool, error) { return true, true, true, nil }
+	for i, kind := range []string{laravelrust.AppKind, laravelrust.QueueKind} {
+		if err := CheckRustRoleUnit(t.Context(), 1, i+31, kind, "active"); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

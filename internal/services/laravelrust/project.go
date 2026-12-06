@@ -98,9 +98,10 @@ func checkMinimum(requirement, version string) error {
 }
 
 type cargoTarget struct {
-	Name    string
-	Kind    []string
-	SrcPath string `json:"src_path"`
+	Name             string
+	Kind             []string
+	SrcPath          string   `json:"src_path"`
+	RequiredFeatures []string `json:"required-features"`
 }
 type cargoPackage struct {
 	ID, Name, Version, Source string
@@ -115,8 +116,9 @@ type cargoDependency struct {
 }
 type cargoDependencyKind struct{ Kind string }
 type cargoNode struct {
-	ID   string
-	Deps []cargoDependency
+	ID       string
+	Deps     []cargoDependency
+	Features []string
 }
 type cargoMetadata struct {
 	Packages                []cargoPackage
@@ -138,7 +140,7 @@ func BuildPlan(input io.Reader, output io.Writer, version string, checkout ...st
 	return writeBuildPlan(m, output, version, nil, checkout...)
 }
 
-func writeBuildPlan(m cargoMetadata, output io.Writer, version string, active func(string, string) (bool, error), checkout ...string) error {
+func writeBuildPlan(m cargoMetadata, output io.Writer, version string, active func(string, string, []string) (bool, error), checkout ...string) error {
 	nodes := make(map[string]cargoNode, len(m.Resolve.Nodes))
 	for _, node := range m.Resolve.Nodes {
 		nodes[node.ID] = node
@@ -168,7 +170,7 @@ func writeBuildPlan(m cargoMetadata, output io.Writer, version string, active fu
 							return ""
 						}
 					}
-					present, err := active(p.Name, dependency.Version)
+					present, err := active(p.Name, dependency.Version, nil)
 					if err != nil {
 						graphErr = err
 						return ""
@@ -186,6 +188,22 @@ func writeBuildPlan(m cargoMetadata, output io.Writer, version string, active fu
 	}
 	if err != nil {
 		return err
+	}
+	for _, target := range candidate.Targets {
+		if target.Name != bin || len(target.RequiredFeatures) == 0 {
+			continue
+		}
+		if active != nil {
+			present, err := active(candidate.Name, framework, target.RequiredFeatures)
+			if err != nil {
+				return err
+			}
+			if !present {
+				return errors.New("the selected Cargo framework dependency changed during inspection")
+			}
+		} else if err := requireCargoBinFeatures(nodes[candidate.ID].Features, target.RequiredFeatures); err != nil {
+			return err
+		}
 	}
 	if !semver.IsValid("v" + framework) {
 		return errors.New("invalid Laravel Rust dependency version")
@@ -360,18 +378,46 @@ func resolvedBuildPlan(ctx context.Context, path, version, target, cargo string,
 	}, "metadata", "--format-version", "1", "--filter-platform", target); err != nil {
 		return err
 	}
-	return writeBuildPlan(m, output, version, func(name, framework string) (bool, error) {
+	return writeBuildPlan(m, output, version, func(name, framework string, required []string) (bool, error) {
 		if !targetName.MatchString(name) {
 			return false, errors.New("unsupported Cargo application package name")
 		}
 		var found bool
 		err := run(func(input io.Reader) error {
+			if len(required) > 0 {
+				body, err := io.ReadAll(io.LimitReader(input, (1<<20)+1))
+				if err != nil || len(body) > 1<<20 {
+					return errors.New("Cargo dependency tree exceeded its read limit")
+				}
+				line, _, _ := strings.Cut(string(body), "\n")
+				root, features, ok := strings.Cut(line, "|")
+				if !ok || !strings.HasPrefix(root, "0"+name+" v") {
+					return errors.New("could not identify the selected Cargo package features")
+				}
+				if err := requireCargoBinFeatures(strings.Split(features, ","), required); err != nil {
+					return err
+				}
+				input = strings.NewReader(string(body))
+			}
 			var err error
 			found, err = selectedFramework(input, framework, "")
 			return err
 		}, "tree", "--target", target, "--package", name, "--edges", "normal", "--depth", "1", "--prefix", "depth", "--format", "{p}|{f}")
 		return found, err
 	}, path)
+}
+
+func requireCargoBinFeatures(enabled, required []string) error {
+	for _, feature := range required {
+		found := false
+		for _, active := range enabled {
+			found = found || active == feature
+		}
+		if !found {
+			return fmt.Errorf("the selected Cargo binary requires inactive feature %s", feature)
+		}
+	}
+	return nil
 }
 
 func workspaceDigest(path string, m cargoMetadata, member cargoPackage, bin string) (string, error) {

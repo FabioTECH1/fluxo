@@ -380,10 +380,11 @@ packages and their required package triggers are applied.
 
 The Runtime transaction checks the installed Ubuntu series, authenticates the
 archive index and selected package bytes against the bundled Ubuntu signer
-fingerprint, and verifies its APT hook configuration. It also verifies that
-enabled Fluxo package-cleanup jobs use a retained helper that supports Rust
-package custody. If the helper needs refreshing, use the existing
-execution-compatibility workflow before retrying the linker installation.
+fingerprint, and verifies its APT hook configuration. Enabled Fluxo
+package-cleanup jobs must have an acknowledged guarded trigger and a
+retained helper that supports Rust package custody. If the helper needs
+refreshing, use the existing execution-compatibility workflow before retrying
+the linker installation.
 A supervised service owns the transaction independently of the web panel.
 Preparation checks its deadline before handing work to native package tools.
 An interrupted transaction with an uncertain package or post-install hook
@@ -393,9 +394,11 @@ does not repeat the transaction automatically.
 For an existing Rust checkout, changing the compiler requires Cargo to resolve
 the selected app with its lockfile and locally cached dependencies.
 Review and apply use the existing local cache and installed compiler.
-Set the managed `DATABASE_URL` and `INERTIA_SSR` values in the site's
-`.env`. These values can use literal text or expand earlier assignments in
-the same file.
+Set managed database, SSR and queue values in the site's `.env`. Use literal
+values or expand aliases defined earlier in that file. Fluxo refuses an
+expansion used by a managed setting if it references a variable supplied by
+its build, command or runtime environment. It preserves unused aliases and
+literal text in the file.
 
 Unpublished development candidates used provisional Rust database tables.
 The installed daemon refuses incomplete or incompatible copies of that

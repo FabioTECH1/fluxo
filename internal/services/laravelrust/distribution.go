@@ -412,7 +412,10 @@ func checkDistribution(distribution Distribution) error {
 
 const bootstrapOperation = "7ad19c9a-078d-43b9-b774-276c2fb9ba13"
 
-func InstallDistribution(ctx context.Context, distribution Distribution) error {
+func InstallDistribution(ctx context.Context, distribution Distribution, verify func() error) error {
+	if err := verify(); err != nil {
+		return err
+	}
 	// The stopped-panel installer has its lease; retain a separate durable file
 	// for its owned stage because the new panel database may not exist yet.
 	path := filepath.Join(CompilerRoot, ".bootstrap-stage.json")
@@ -466,7 +469,7 @@ func InstallDistribution(ctx context.Context, distribution Distribution) error {
 	if err := WriteStageReceipt(path, Identity{}); err != nil {
 		return err
 	}
-	identity, err := StageDistribution(ctx, distribution, bootstrapOperation, func(identity Identity) error { return WriteStageReceipt(path, identity) })
+	identity, err := StageDistribution(ctx, distribution, bootstrapOperation, func(identity Identity) error { return WriteStageReceipt(path, identity) }, verify)
 	if err != nil {
 		if cleanup := CleanupStage(bootstrapOperation, identity); cleanup != nil {
 			return errors.Join(err, cleanup)
