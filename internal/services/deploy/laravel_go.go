@@ -26,8 +26,11 @@ func runLaravelGoRuntimeHook(ctx context.Context, siteID int, deploymentID int64
 	}
 	release := filepath.Join(config.Path, ".fluxo-go", "releases", env["FLUXO_RELEASE_ID"])
 	capabilities, err := laravelgo.DetectCapabilities(release)
-	if err != nil || !capabilities.Detected {
-		return "", errors.New("candidate is not a supported Laravel Go artifact")
+	if !capabilities.Detected {
+		return "", errors.New("candidate is not a Go binary with an unreplaced go.laravel.com dependency")
+	}
+	if err != nil || !capabilities.InventoryRecorded {
+		return "", errors.New("candidate did not produce a supported Laravel Go command inventory")
 	}
 	compiler := laravelgo.ArtifactCompiler(filepath.Join(release, "app"))
 	if compiler != env["FLUXO_GO_VERSION"] {

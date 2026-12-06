@@ -48,12 +48,39 @@ Do not clone the repository, switch the `current` symlink, restart the managed N
 | `FLUXO_PHP_VERSION` | Site PHP version |
 | `FLUXO_PHP` | Version-specific PHP executable |
 | `FLUXO_COMPOSER` | Composer invoked with the site PHP version |
-| `FLUXO_APP_TYPE` | `laravel`, `php`, `wordpress`, `node`, `python`, or `html` |
-| `FLUXO_APP_PORT` | Internal Node.js, Python, or Octane port when applicable |
+| `FLUXO_APP_TYPE` | `laravel`, `laravel-go`, `php`, `wordpress`, `node`, `python`, or `html` |
+| `FLUXO_APP_PORT` | Internal Laravel Go, Node.js, Python, or Octane port when applicable |
 
 Node sites additionally receive package-manager, install, build, start, preset, mode, and static-output variables.
 
 Python sites receive `FLUXO_PYTHON_PRESET`, `FLUXO_PYTHON_ENTRYPOINT`, `FLUXO_APP_DIRECTORY`, `FLUXO_PACKAGE_MANAGER`, `FLUXO_PYTHON_INSTALL_COMMAND`, `FLUXO_PYTHON_BUILD_COMMAND`, and `FLUXO_PYTHON_START_COMMAND`. Managed application commands change into `FLUXO_APP_DIRECTORY` before installing dependencies or running the build command.
+
+## Laravel Go application commands
+
+Fluxo runs one editable script in the checkout. `FLUXO_GO_COMPILER` points to
+the site's selected compiler. `FLUXO_ARTIFACT_PATH` is the candidate release.
+Fluxo sets `GOTOOLCHAIN=local`, a per-site `GOCACHE`, and `GOMAXPROCS=2` for
+the build. Export a different `GOMAXPROCS` in the editor to change CPU
+parallelism for that build. Compiler package parallelism is independently
+editable through `-p=1` in the default build command.
+
+The default script builds frontend assets only when `package.json` exists,
+compiles the binary, and copies release files. If a database was attached
+when the site was created, the default runs `./app migrate --force` from
+the candidate release. Fluxo sets `APP_BASE_PATH` to that candidate and
+links the site's saved `.env` and storage. The copied `go.mod` lets Laravel
+locate the candidate root when it loads `.env`. To add migrations for SQLite
+or a remote database, configure the connection in Environment and add:
+
+```bash
+(
+  cd "$FLUXO_ARTIFACT_PATH"
+  ./app migrate --force
+)
+```
+
+Existing saved scripts stay as written. Fluxo verifies the candidate and restarts
+managed processes only after the application commands succeed.
 
 ## Shell behavior
 

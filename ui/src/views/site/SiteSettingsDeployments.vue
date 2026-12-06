@@ -157,28 +157,32 @@ const managedHooks = computed(() => {
 });
 
 const deployPlaceholder = computed(() => {
-  if (isLaravelGo.value) {
-    const commands = [
-      'export GOTOOLCHAIN=local GOMAXPROCS=2',
-      '',
-      '"$FLUXO_GO_COMPILER" mod download',
-      '',
-      'if [ -f package.json ]; then',
-      '  npm ci --no-audit --no-fund',
-      '  npm run --if-present build',
-      'fi',
-      '',
-      '"$FLUXO_GO_COMPILER" build -mod=readonly -p=1 -o "$FLUXO_ARTIFACT_PATH/app" .',
-      '',
-      'mkdir -p "$FLUXO_ARTIFACT_PATH/public"',
-      'if [ -d public ]; then',
-      '  cp -a public/. "$FLUXO_ARTIFACT_PATH/public/"',
-      'fi',
-      'cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"',
-    ];
-    if (site.value?.db_engine) commands.push('', '(cd "$FLUXO_ARTIFACT_PATH" && APP_BASE_PATH="$FLUXO_ARTIFACT_PATH" ./app migrate --force)');
-    return commands.join('\n');
-  }
+  if (isLaravelGo.value) return String.raw`# export GOMAXPROCS=2 # Optional: change build CPU parallelism.
+
+"$FLUXO_GO_COMPILER" mod download
+
+if [ -f package.json ]; then
+  if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+    npm ci --no-audit --no-fund
+  else
+    npm install --no-audit --no-fund
+  fi
+  npm run --if-present build
+fi
+
+printf '\nCompiling Go application...\n'
+"$FLUXO_GO_COMPILER" build -mod=readonly -p=1 \
+  -o "$FLUXO_ARTIFACT_PATH/app" .
+printf 'Go compilation completed.\n'
+
+printf '\nCopying release files...\n'
+mkdir -p "$FLUXO_ARTIFACT_PATH/public"
+
+if [ -d public ]; then
+  cp -a public/. "$FLUXO_ARTIFACT_PATH/public/"
+fi
+
+cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"`;
   if (site.value?.app_type === 'wordpress') return 'wp core update --path="$FLUXO_WEB_ROOT"\nwp plugin update --all --path="$FLUXO_WEB_ROOT"';
   if (site.value?.app_type === 'node') return 'if [ -f package.json ]; then\n  if [ -n "$FLUXO_NODE_INSTALL_COMMAND" ]; then\n    bash -lc "$FLUXO_NODE_INSTALL_COMMAND"\n  fi\n\n  if [ -n "$FLUXO_NODE_BUILD_COMMAND" ]; then\n    bash -lc "$FLUXO_NODE_BUILD_COMMAND"\n  fi\nfi';
   if (site.value?.app_type === 'python') return 'cd "$FLUXO_APP_DIRECTORY"\nif [ -n "$FLUXO_PYTHON_INSTALL_COMMAND" ]; then\n  bash -lc "$FLUXO_PYTHON_INSTALL_COMMAND"\nfi\n\nif [ -n "$FLUXO_PYTHON_BUILD_COMMAND" ]; then\n  bash -lc "$FLUXO_PYTHON_BUILD_COMMAND"\nfi';

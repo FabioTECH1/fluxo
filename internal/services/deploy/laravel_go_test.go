@@ -2,12 +2,14 @@ package deploy
 
 import (
 	"errors"
-	"fluxo/internal/services/laravelgo"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"fluxo/internal/services/laravelgo"
 )
 
 func TestLaravelGoStagingActivationAndRestoreKeepPersistentData(t *testing.T) {
@@ -165,6 +167,102 @@ chmod +x "$FLUXO_ARTIFACT_PATH/app"
 			}
 			if _, err := os.Stat(inventory); !os.IsNotExist(err) {
 				t.Fatal("captured commands after application failure")
+			}
+		})
+	}
+}
+
+func TestDefaultGoDeploymentEnvironmentIsScopedToTheCandidate(t *testing.T) {
+	for _, tc := range []struct {
+		name, override, cpu string
+		migrate, fail       bool
+	}{
+		{name: "default without database", cpu: "2"},
+		{name: "migrate with override", override: "export GOMAXPROCS=3\n", cpu: "3", migrate: true},
+		{name: "failed migration", cpu: "2", migrate: true, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			candidate := filepath.Join(root, ".fluxo-go/releases/candidate")
+			oldRelease := filepath.Join(root, ".fluxo-go/current")
+			if err := os.MkdirAll(oldRelease, 0755); err != nil {
+				t.Fatal(err)
+			}
+			files := map[string]string{
+				".env":   "APP_BASE_PATH=" + oldRelease + "\nAPP_NAME=Retained\n",
+				"go.mod": "module fixture.example/test\n",
+				"compiler": `#!/bin/bash
+set -eu
+test "$GOTOOLCHAIN" = local
+test "$GOCACHE" = "$FLUXO_SITE_PATH/.fluxo-go/cache"
+test "$GOMAXPROCS" = "$EXPECTED_CPU"
+test "$APP_BASE_PATH" = "$FLUXO_ARTIFACT_PATH"
+case "$1" in
+  mod) test "$2" = download ;;
+  build)
+    test "$2 $3" = '-mod=readonly -p=1'
+    install "$FLUXO_SITE_PATH/fixture-app" "$FLUXO_ARTIFACT_PATH/app"
+    ;;
+  *) exit 90 ;;
+esac
+`,
+				"fixture-app": `#!/bin/bash
+set -eu
+test "$PWD" = "$FLUXO_ARTIFACT_PATH"
+test "$APP_BASE_PATH" = "$PWD"
+test -f .env && test -f go.mod && test -d public
+grep -Fxq "APP_BASE_PATH=$FLUXO_SITE_PATH/.fluxo-go/current" .env
+case "$1" in
+  migrate)
+    test "$2" = --force
+    if [ "$FAIL_MIGRATION" = true ]; then exit 23; fi
+    touch storage/migrated
+    ;;
+  list) printf 'Laravel for Go\nCommands:\n  migrate  Run migrations\n' ;;
+  *) exit 91 ;;
+esac
+`,
+				"commands.sh": tc.override + GenerateApplicationCommands(laravelgo.AppType, tc.migrate),
+			}
+			for name, content := range files {
+				if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("GOMAXPROCS", "7")
+			cmd := exec.Command("bash", "-c", generateLaravelGoBuildPhase())
+			cmd.Env = append(os.Environ(), "FLUXO_SITE_PATH="+root, "FLUXO_DEPLOY_PATH="+root,
+				"FLUXO_RELEASE_ID=candidate", "FLUXO_APPLICATION_SCRIPT="+filepath.Join(root, "commands.sh"),
+				"FLUXO_GO_COMPILER="+filepath.Join(root, "compiler"), "APP_BASE_PATH="+oldRelease,
+				"GOTOOLCHAIN=auto", "GOCACHE=/unrelated-cache", "EXPECTED_CPU="+tc.cpu,
+				fmt.Sprintf("FAIL_MIGRATION=%t", tc.fail))
+			out, err := cmd.CombinedOutput()
+			if tc.fail {
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || exit.ExitCode() != 23 {
+					t.Fatalf("failed migration did not stop deployment: %v: %s", err, out)
+				}
+			} else if err != nil {
+				t.Fatalf("build failed: %v: %s", err, out)
+			}
+			for _, check := range []struct {
+				path string
+				want bool
+			}{
+				{filepath.Join(candidate, ".fluxo-commands"), !tc.fail},
+				{filepath.Join(root, "storage/migrated"), tc.migrate && !tc.fail},
+				{filepath.Join(oldRelease, "app"), false},
+			} {
+				_, err := os.Stat(check.path)
+				if (check.want && err != nil) || (!check.want && !os.IsNotExist(err)) {
+					t.Errorf("%s: expected existence %t, got %v", check.path, check.want, err)
+				}
+			}
+			if env, err := os.ReadFile(filepath.Join(root, ".env")); err != nil || string(env) != files[".env"] {
+				t.Errorf("changed saved .env: %q, %v", env, err)
+			}
+			if os.Getenv("GOMAXPROCS") != "7" || strings.Contains(laravelgo.Command(root, 18746, true), "GOMAXPROCS") {
+				t.Error("build CPU setting leaked into the parent or runtime command")
 			}
 		})
 	}

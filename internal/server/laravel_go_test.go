@@ -1,11 +1,16 @@
 package server
 
 import (
-	"fluxo/internal/database"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"fluxo/internal/database"
+	"fluxo/internal/services/deploy"
 )
 
 func TestLaravelGoCompatibilityDoesNotReusePHPOrNodeStrategies(t *testing.T) {
@@ -85,5 +90,48 @@ func TestLaravelGoRejectsPHPFeatureCleanupWithoutChangingPort(t *testing.T) {
 	}
 	if _, _, err := tinkerSite(991); err == nil {
 		t.Fatal("Laravel Go must not qualify for PHP Tinker")
+	}
+}
+
+func TestLaravelGoProvisioningAndSettingsPreserveSavedCommands(t *testing.T) {
+	previous := database.DB
+	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.DB.Close(); database.DB = previous })
+	server := &Server{mux: http.NewServeMux()}
+	server.routes()
+	for _, selected := range []int{0, 42} {
+		domain := fmt.Sprintf("go%d.example.test", selected)
+		req := CreateSiteRequest{Domain: domain, AppType: "laravel-go", DeploymentStrategy: "standard", DBEngine: "postgres"}
+		id, unlock, err := server.insertProvisioningSite(t.Context(), req, deploy.GenerateApplicationCommands(req.AppType, selected > 0))
+		if err != nil || id == 0 {
+			t.Fatalf("provisioning site: %d, %v", id, err)
+		}
+		unlock()
+		var saved string
+		if err := database.DB.QueryRow("SELECT deploy_script FROM sites WHERE id = ?", id).Scan(&saved); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(saved, "./app migrate --force"); got != (selected != 0) {
+			t.Errorf("default migration follows engine instead of the selected database: %q", saved)
+		}
+
+		custom := " # keep leading whitespace\r\n" + saved + "\r\n\r\n"
+		if _, err := database.DB.Exec("UPDATE sites SET deploy_script = ? WHERE id = ?", custom, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := database.DB.Exec("INSERT INTO databases(site_id, engine, name, username) VALUES(?, 'postgres', ?, 'app')", id, domain); err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest("GET", fmt.Sprintf("/api/v1/sites/%d", id), nil)
+		response := httptest.NewRecorder()
+		server.mux.ServeHTTP(response, request)
+		var got struct {
+			DeployScript string `json:"deploy_script"`
+		}
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &got) != nil || got.DeployScript != custom {
+			t.Errorf("settings did not preserve saved bytes after database attachment: %d %q", response.Code, got.DeployScript)
+		}
 	}
 }

@@ -13,20 +13,26 @@ import (
 const CommandListFile = ".fluxo-commands"
 
 type Capabilities struct {
-	Detected    bool
-	Version     string
-	Maintenance bool
-	QueueWorker bool
-	Scheduler   bool
+	Detected          bool
+	InventoryRecorded bool
+	Version           string
+	Maintenance       bool
+	QueueWorker       bool
+	Scheduler         bool
 }
 
 // DetectCapabilities reads the console inventory captured by the managed
 // deploy, so feature reads never execute application code.
 func DetectCapabilities(release string) (Capabilities, error) {
-	if !supportedExecutable(filepath.Join(release, "app")) {
+	build := artifactBuildInfo(filepath.Join(release, "app"))
+	if build == nil {
 		return Capabilities{}, nil
 	}
-	result := Capabilities{Detected: true, Version: "0.2.0"}
+	version := frameworkVersion(build)
+	if version == "" {
+		return Capabilities{}, nil
+	}
+	result := Capabilities{Detected: true, Version: version}
 	file, err := openArtifactFile(filepath.Join(release, CommandListFile))
 	if errors.Is(err, os.ErrNotExist) {
 		// Existing prototypes need a managed redeploy to record their inventory.
@@ -45,6 +51,7 @@ func DetectCapabilities(release string) (Capabilities, error) {
 	if err != nil {
 		return result, err
 	}
+	result.InventoryRecorded = true
 	result.Maintenance = commands["down"] && commands["up"]
 	result.QueueWorker = commands["queue:work"]
 	result.Scheduler = commands["schedule:run"]
@@ -86,7 +93,7 @@ func parseCommandList(reader io.Reader) (map[string]bool, error) {
 			commands[fields[0]] = true
 		}
 	}
-	if !inList {
+	if len(commands) == 0 {
 		return nil, errors.New("Laravel Go console omitted its command inventory")
 	}
 	return commands, scan.Err()

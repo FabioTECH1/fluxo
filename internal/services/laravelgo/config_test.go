@@ -10,7 +10,7 @@ import (
 )
 
 func TestDefaultBuildShowsStagesWithoutVerbosePackages(t *testing.T) {
-	for _, scenario := range []string{"success", "compiler failure", "backend only", "frontend failure"} {
+	for _, scenario := range []string{"package-lock.json", "npm-shrinkwrap.json", "no lockfile", "compiler failure", "backend only", "frontend failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			failed := scenario == "compiler failure"
 			frontend := scenario != "backend only"
@@ -38,11 +38,14 @@ func TestDefaultBuildShowsStagesWithoutVerbosePackages(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if strings.HasSuffix(scenario, ".json") {
+				if err := os.WriteFile(filepath.Join(root, scenario), nil, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			compiler := `#!/bin/bash
 case "$1" in
-  env) echo go1.27.4 ;;
-  mod) ;;
-  list) echo v0.2.0 ;;
+  mod) test "$2" = download ;;
   build)
     for arg in "$@"; do
       case "$arg" in -v|-x) echo "Unexpected verbose flag" >&2; exit 90 ;; esac
@@ -53,7 +56,10 @@ case "$1" in
   *) exit 91 ;;
 esac
 `
-			for name, script := range map[string]string{"compiler": compiler, "npm": "#!/bin/sh\nif [ \"$FAIL_FRONTEND\" = 1 ]; then echo 'fixture frontend error' >&2; exit 17; fi\n"} {
+			for name, script := range map[string]string{"compiler": compiler, "npm": `#!/bin/sh
+printf 'npm %s\n' "$*"
+if [ "$FAIL_FRONTEND" = 1 ] && [ "$1" = run ]; then echo 'fixture frontend error' >&2; exit 17; fi
+`} {
 				if err := os.WriteFile(filepath.Join(root, name), []byte(script), 0755); err != nil {
 					t.Fatal(err)
 				}
@@ -66,7 +72,7 @@ esac
 			if !frontend || scenario == "frontend failure" {
 				frontendFail = "1"
 			}
-			cmd := exec.Command("bash", "-euo", "pipefail", "-c", ApplicationCommands)
+			cmd := exec.Command("bash", "-euo", "pipefail", "-c", ApplicationBuildCommands)
 			cmd.Dir = root
 			cmd.Env = []string{"PATH=" + root + ":/usr/bin:/bin", "FLUXO_SITE_PATH=" + root,
 				"FLUXO_ARTIFACT_PATH=" + artifact, "FLUXO_GO_COMPILER=" + filepath.Join(root, "compiler"), "FAIL_COMPILE=" + fail, "FAIL_FRONTEND=" + frontendFail}
@@ -88,18 +94,23 @@ esac
 				t.Fatalf("default commands: %v\n%s", err, log)
 			}
 			previous := -1
-			for _, stage := range []string{"Downloading Go dependencies...", "Building frontend assets...", "Compiling Go application...", "Go compilation completed.", "Copying release files...", "Running database migrations..."} {
-				if !frontend && stage == "Building frontend assets..." {
-					if strings.Contains(log, stage) {
-						t.Fatal("backend-only build tried frontend tools")
-					}
-					continue
-				}
+			for _, stage := range []string{"Compiling Go application...", "Go compilation completed.", "Copying release files..."} {
 				position := strings.Index(log, stage)
 				if position <= previous {
 					t.Fatalf("stage missing or out of order: %q\n%s", stage, log)
 				}
 				previous = position
+			}
+			wantFrontend := ""
+			if frontend {
+				install := "install"
+				if strings.HasSuffix(scenario, ".json") {
+					install = "ci"
+				}
+				wantFrontend = "npm " + install + " --no-audit --no-fund\nnpm run --if-present build\n"
+			}
+			if got := strings.SplitN(log, "\nCompiling Go application...", 2)[0]; got != wantFrontend {
+				t.Fatalf("unexpected frontend output: %q, want %q", got, wantFrontend)
 			}
 			if _, err := os.Stat(filepath.Join(artifact, "go.mod")); err != nil {
 				t.Fatal(err)
@@ -117,25 +128,31 @@ esac
 	}
 }
 
-func TestSupportedArtifactRequiresActualPinnedUnreplacedBinary(t *testing.T) {
+func TestFrameworkVersionRequiresUnreplacedLaravelModule(t *testing.T) {
 	for _, tc := range []struct {
-		version string
-		replace bool
-		want    bool
-	}{{"v0.2.0", false, true}, {"v0.1.1", false, false}, {"v0.2.0-rc1", false, false}, {"v0.2.0", true, false}} {
-		module := &debug.Module{Path: "go.laravel.com", Version: tc.version}
+		path, version string
+		replace       bool
+		want          string
+	}{
+		{"go.laravel.com", "v0.2.0", false, "0.2.0"},
+		{"go.laravel.com", "v0.3.1", false, "0.3.1"},
+		{"go.laravel.com", "v0.3.1-rc.1", false, "0.3.1-rc.1"},
+		{"go.laravel.com", "v0.2.0", true, ""},
+		{"go.laravel.com", "(devel)", false, ""},
+		{"example.test/laravel", "v0.2.0", false, ""},
+	} {
+		module := &debug.Module{Path: tc.path, Version: tc.version}
 		if tc.replace {
 			module.Replace = &debug.Module{Path: "local/fork"}
 		}
-		if got := supportedBuild(&debug.BuildInfo{Deps: []*debug.Module{module}}); got != tc.want {
-			t.Fatalf("%+v got %v", tc, got)
+		if got := frameworkVersion(&debug.BuildInfo{Deps: []*debug.Module{module}}); got != tc.want {
+			t.Fatalf("%+v got %q", tc, got)
 		}
 	}
 	root := t.TempDir()
-	os.MkdirAll(RuntimePath(root), 0755)
-	os.WriteFile(filepath.Join(RuntimePath(root), "go.mod"), []byte("require go.laravel.com v0.2.0"), 0644)
-	os.WriteFile(filepath.Join(RuntimePath(root), "app"), []byte("not a Go executable"), 0755)
-	if SupportedArtifact(root) {
-		t.Fatal("manifest alone qualified an invalid runtime binary")
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("require go.laravel.com v0.2.0"), 0644)
+	os.WriteFile(filepath.Join(root, "app"), []byte("not a Go executable"), 0755)
+	if got, err := DetectCapabilities(root); err != nil || got.Detected {
+		t.Fatalf("manifest alone qualified an invalid runtime binary: %+v, %v", got, err)
 	}
 }

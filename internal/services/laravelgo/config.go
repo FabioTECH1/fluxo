@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 const AppType = "laravel-go"
@@ -29,64 +32,42 @@ func SchedulerCommand(sitePath string) string {
 	return fmt.Sprintf("/usr/bin/env APP_BASE_PATH=%s %s schedule:run", path, filepath.Join(path, "app"))
 }
 
-func supportedBuild(info *debug.BuildInfo) bool {
+func frameworkVersion(info *debug.BuildInfo) string {
 	for _, module := range info.Deps {
-		if module.Path == "go.laravel.com" {
-			return module.Version == "v0.2.0" && module.Replace == nil
+		if module.Path == "go.laravel.com" && module.Replace == nil && semver.IsValid(module.Version) {
+			return strings.TrimPrefix(module.Version, "v")
 		}
 	}
-	return false
-}
-
-func SupportedArtifact(sitePath string) bool {
-	return supportedExecutable(filepath.Join(RuntimePath(sitePath), "app"))
+	return ""
 }
 
 func ArtifactCompiler(path string) string {
-	file, err := openArtifactFile(path)
-	if err != nil {
-		return ""
+	if info := artifactBuildInfo(path); info != nil {
+		return info.GoVersion
 	}
-	defer file.Close()
-	info, err := buildinfo.Read(file)
-	if err != nil {
-		return ""
-	}
-	return info.GoVersion
+	return ""
 }
 
-func supportedExecutable(path string) bool {
+func artifactBuildInfo(path string) *debug.BuildInfo {
 	file, err := openArtifactFile(path)
 	if err != nil {
-		return false
+		return nil
 	}
 	defer file.Close()
 	info, err := buildinfo.Read(file)
-	return err == nil && supportedBuild(info)
+	if err != nil {
+		return nil
+	}
+	return info
 }
 
 // These commands operate on build outputs only. Git, persistence and activation
 // belong to Fluxo's managed lifecycle and runtime hook.
-const ApplicationBuildCommands = `export GOTOOLCHAIN=local GOMAXPROCS=2
-export GOCACHE="$FLUXO_SITE_PATH/.fluxo-go/cache"
+const ApplicationBuildCommands = `# export GOMAXPROCS=2 # Optional: change build CPU parallelism.
 
-# Check the selected compiler.
-case "$("$FLUXO_GO_COMPILER" env GOVERSION)" in
-  go1.27.*) ;;
-  *) echo "Laravel Go requires Go 1.27.x" >&2; exit 1 ;;
-esac
-
-# Download Go dependencies and check the framework version.
-printf '\nDownloading Go dependencies...\n'
 "$FLUXO_GO_COMPILER" mod download
-if [ "$("$FLUXO_GO_COMPILER" list -m -mod=readonly -f '{{if .Replace}}replaced{{else}}{{.Version}}{{end}}' go.laravel.com)" != "v0.2.0" ]; then
-  echo "Laravel Go requires unreplaced go.laravel.com v0.2.0" >&2
-  exit 1
-fi
 
-# Build frontend assets.
 if [ -f package.json ]; then
-  printf '\nBuilding frontend assets...\n'
   if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
     npm ci --no-audit --no-fund
   else
@@ -95,28 +76,27 @@ if [ -f package.json ]; then
   npm run --if-present build
 fi
 
-# Build the Go application.
 printf '\nCompiling Go application...\n'
-"$FLUXO_GO_COMPILER" build -mod=readonly -p=1 -o "$FLUXO_ARTIFACT_PATH/app" .
+"$FLUXO_GO_COMPILER" build -mod=readonly -p=1 \
+  -o "$FLUXO_ARTIFACT_PATH/app" .
 printf 'Go compilation completed.\n'
 
-# Copy release files.
 printf '\nCopying release files...\n'
 mkdir -p "$FLUXO_ARTIFACT_PATH/public"
+
 if [ -d public ]; then
   cp -a public/. "$FLUXO_ARTIFACT_PATH/public/"
 fi
+
 cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"`
 
 // Sites without an attached database can configure SQLite or another connection
 // in Environment and add migrations to their editable deployment commands.
 const ApplicationCommands = ApplicationBuildCommands + `
 
-# Run database migrations.
-printf '\nRunning database migrations...\n'
 (
   cd "$FLUXO_ARTIFACT_PATH"
-  APP_BASE_PATH="$FLUXO_ARTIFACT_PATH" ./app migrate --force
+  ./app migrate --force
 )`
 
 // Check the incoming tree before switching branches so a source change cannot
@@ -152,6 +132,9 @@ const VerifyCheckout = `
 
 const PrepareRelease = `
 export FLUXO_ARTIFACT_PATH="$FLUXO_SITE_PATH/.fluxo-go/releases/$FLUXO_RELEASE_ID"
+export APP_BASE_PATH="$FLUXO_ARTIFACT_PATH"
+export GOTOOLCHAIN=local GOMAXPROCS=2
+export GOCACHE="$FLUXO_SITE_PATH/.fluxo-go/cache"
 test ! -e "$FLUXO_ARTIFACT_PATH"
 mkdir -p "$FLUXO_ARTIFACT_PATH" "$FLUXO_SITE_PATH/storage"
 ln -s "$FLUXO_SITE_PATH/.env" "$FLUXO_ARTIFACT_PATH/.env"

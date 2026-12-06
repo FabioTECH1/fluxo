@@ -1403,8 +1403,7 @@ func (s *Server) handleCreateSite() http.HandlerFunc {
 			}
 		}
 		ctx := r.Context()
-
-		deployScript := deploy.GenerateApplicationCommands(req.AppType, req.DatabaseName != "")
+		deployScript := deploy.GenerateApplicationCommands(req.AppType, selectedDatabaseID > 0)
 
 		// Save to DB first to get the ID. Remember whether this attempt owns the
 		// site directory so a rollback never removes pre-existing user files.

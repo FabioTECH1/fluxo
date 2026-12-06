@@ -42,8 +42,10 @@ func TestParseConsoleInventoryUsesExactListedCommands(t *testing.T) {
 	if !commands["down"] || !commands["up"] || !commands["schedule:run"] || commands["queue:work"] {
 		t.Fatalf("unexpected detected commands: %v", commands)
 	}
-	if _, err := parseCommandList(strings.NewReader("Welcome to an unrelated app\nCommands:")); err == nil {
-		t.Fatal("accepted unrelated console output")
+	for _, invalid := range []string{"Welcome to an unrelated app\nCommands:", "Laravel for Go\nCommands:"} {
+		if _, err := parseCommandList(strings.NewReader(invalid)); err == nil {
+			t.Fatalf("accepted invalid console inventory %q", invalid)
+		}
 	}
 }
 

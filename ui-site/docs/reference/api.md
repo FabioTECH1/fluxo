@@ -936,7 +936,7 @@ without a database also return `400`. Optional fields are `github_account_id` (a
 (default and only supported value `standard`), `web_root` (default `/public`)
 and `www_redirect` (the ordinary domain defaults apply). PHP version is cleared.
 Language-specific build/start/package-manager/directory settings are rejected;
-the provisioner uses native Go defaults. Existing editable managed application-command scripts remain available; custom scripts are outside this test. Example request:
+the provisioner uses native Go defaults. The site retains one editable application-command script. Example request:
 
 ```json
 {"domain":"go.example.test","app_type":"laravel-go","repository":"example/starter","github_account_id":1,"branch":"main","app_port":18746,"deployment_strategy":"standard","db_engine":"postgres","database_name":"go_app","database_user":"go_app_user","database_password":"EXAMPLE_APPLICATION_PASSWORD","www_redirect":"none"}
@@ -962,7 +962,7 @@ HTTP `/up`. With no attached database, the generated environment uses an empty
 `DATABASE_URL`, cookie sessions, an in-memory cache and the synchronous queue.
 No database server or migration is required by Fluxo. To use SQLite or a remote
 database, configure its `DATABASE_URL` in Environment before deploying and add
-`APP_BASE_PATH="$FLUXO_ARTIFACT_PATH" "$FLUXO_ARTIFACT_PATH/app" migrate --force`
+`(cd "$FLUXO_ARTIFACT_PATH" && ./app migrate --force)`
 to the editable application commands if the app needs migrations. A relative
 SQLite URL such as `sqlite:storage/database.sqlite` keeps the database in the
 site's persistent storage. Choose the app's session, cache and queue settings
@@ -977,11 +977,12 @@ PostgreSQL generates `postgres://`. Connection credentials are URL-escaped and
 single-quoted in `.env`. Updating Fluxo does not rewrite existing sites' `.env`
 or deployment scripts.
 
-New Go sites receive spaced deployment commands with short build-stage messages.
-Compiler package names are not listed. The new defaults skip npm for projects
+New Go sites receive simplified application commands with build-stage messages.
+The defaults skip npm for projects
 without `package.json`, skip a missing npm build script, and allow an absent
-`public` directory. A declared frontend build that fails still stops deployment.
-Saved deployment scripts are not rewritten.
+`public` directory. They use `npm ci` with a lockfile and `npm install` otherwise.
+A declared frontend build that fails still stops deployment. Saved deployment
+scripts are not rewritten, including when a database is attached later.
 
 For Go sites, `POST /sites/{id}/commands` runs from `.fluxo-go/current`, with
 `APP_BASE_PATH` set to that deployed directory, as the `fluxo` user. It uses the
@@ -1036,7 +1037,11 @@ returns `401`. Existing maintenance and deletion guards may return `409`.
 
 `GET /sites/{id}/features` returns `200` with separate
 `laravel_go_available` and `laravel_go_version` fields. It inspects the command
-inventory saved with the active binary embedding unreplaced `go.laravel.com v0.2.0`.
+inventory saved with the active binary and reports the compiled-in version of
+its unreplaced `go.laravel.com` dependency. New artifacts must come from the
+site-selected compiler and produce a recognized Laravel Go command inventory.
+Optional features require the corresponding commands. Framework versions
+beyond those tested can have different runtime requirements.
 A deployed app without a recorded inventory needs a managed redeploy before
 the controls can be enabled. Availability depends on the commands each control
 uses. Horizon, Nightwatch, Octane, and Tinker are unavailable on Go sites.
