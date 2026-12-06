@@ -408,8 +408,10 @@ func TestRustStatusExactSQLUsesPublishedSchemaIndexAcrossFailedHistory(t *testin
 			if !strings.Contains(plan.String(), "SCAN d USING INDEX idx_rust_retained_deployments") && !strings.Contains(plan.String(), "SCAN d USING COVERING INDEX idx_rust_retained_deployments") {
 				t.Fatalf("production reference query scans outside the retained index:\n%s", plan.String())
 			}
-			refs, err := StatusReferences(t.Context(), db)
-			if err != nil || !refs["1.99.1"] || !refs["1.99.2"] || refs["1.99.3"] {
+			// SQL coverage must not depend on the runner's /opt permissions or
+			// compiler installation. Production supplies the verified bootstrap.
+			refs, err := statusReferences(t.Context(), db, "1.99.0")
+			if err != nil || !refs["1.99.0"] || !refs["1.99.1"] || !refs["1.99.2"] || refs["1.99.3"] {
 				t.Fatalf("references with %d failed records = %v, %v", count, refs, err)
 			}
 		})

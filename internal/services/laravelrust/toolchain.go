@@ -64,11 +64,15 @@ func Referenced(db *sql.DB, version string) (bool, error) {
 // StatusReferences collects the live references once per poll. Only the
 // currently selected pointers can keep a failed deployment's compiler in use.
 func StatusReferences(ctx context.Context, db *sql.DB) (map[string]bool, error) {
-	refs := make(map[string]bool)
 	bootstrap, err := bootstrapVersion()
 	if err != nil {
 		return nil, err
 	}
+	return statusReferences(ctx, db, bootstrap)
+}
+
+func statusReferences(ctx context.Context, db *sql.DB, bootstrap string) (map[string]bool, error) {
+	refs := make(map[string]bool)
 	if bootstrap != "" {
 		refs[bootstrap] = true
 	}
