@@ -1844,11 +1844,11 @@ a missing compiler or occupied port returns `409`. Invalid settings return
 {"domain":"rust.example.test","app_type":"laravel-rust","repository":"example/storefront","branch":"main","app_port":18080,"rust_version":"1.100.1"}
 ```
 
-Site responses include `rust_version` for the compiler pin. The site detail
+Site list and detail responses include `rust_version` for the compiler pin. The site detail
 also reports `rust_deployed`. Deployment responses include
 `rust_compiler_version` and `rust_artifact_sha256` once a candidate reaches
 artifact validation. The digest identifies the observed file. The compiler
-field records the selected toolchain used for the deployment.
+field records the selected toolchain for the deployment.
 
 Rust toolchain routes require `Authorization: Bearer <token>`. POST requests
 use `Content-Type: application/json`. Toolchain input never includes arbitrary
@@ -1858,7 +1858,7 @@ URLs, archives, paths, or environment variables.
 | --- | --- | --- |
 | `GET /server/rust/updates` | No request fields | `200` host CPU count, build-tools readiness, signed catalog snapshot, installed versions, default, and the latest operation when present |
 | `POST /server/rust/updates/check` | Empty JSON object | `200` updated catalog and host status |
-| `POST /server/rust/updates/review` | `action`, exact stable `version`, and positive `site_id` only for `select`. Actions are `install`, `set_default`, `select`, and `remove`. | `200` five-minute `plan_id`, `expires_at`, requested action and optional previous version |
+| `POST /server/rust/updates/review` | `action`, exact stable `version`, and positive `site_id` only for `select`. Actions are `install`, `set_default`, `select`, and `remove`. | `200` five-minute `plan_id`, `expires_at`, requested action, optional previous version and exact reviewed linker package list when needed |
 | `POST /server/rust/updates/apply` | Current `plan_id` and distinct client UUID `request_id` | `202` with operation ID and status. Reusing the same request and plan IDs returns the original operation. |
 | `GET /server/rust/updates/operations/{id}` | Operation UUID | `200` operation with `running`, `completed`, or `failed` status and optional `message` |
 | `POST /sites/{id}/rust/restart` | Rust site ID | `204` after the app and enabled managed queue worker restart |
@@ -1876,11 +1876,11 @@ returns `409`. For example, removing a selected compiler can return
 `{"code":"rust_operation_unavailable","message":"this Rust compiler is pinned to a site or retained for deployment recovery"}`.
 An unknown operation returns `404`, malformed JSON or an invalid operation
 UUID returns `400`, and unauthenticated requests return `401`.
-Updating the compiler catalog or installing a version does not redeploy sites.
+Updating the compiler catalog or installing a version does not redeploy sites. Exact signed stable versions can be reviewed through the API even when outside the recent catalog.
 
 Feature responses use `laravel_rust_available`, `laravel_rust_version`,
 `queue_worker_available`, `queue_worker_enabled`, `queue_connection`,
-`scheduler_available`, and `scheduler_enabled`. Enable the compiled queue
+`scheduler_available`, `scheduler_enabled`, and `scheduler_pending`. Enable the compiled queue
 worker with an empty JSON object on the existing queue worker route and a
 configured asynchronous connection. Enabling it returns `201`. Disabling
 it returns `204`. The existing Scheduler routes publish and retire the

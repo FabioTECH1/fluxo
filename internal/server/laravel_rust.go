@@ -22,18 +22,17 @@ func isCompiledLaravel(appType string) bool {
 	return appType == "laravel-go" || appType == laravelrust.AppType
 }
 
-func writeLaravelRustFeatures(w http.ResponseWriter, id int, path, strategy string) {
+func writeLaravelRustFeatures(ctx context.Context, w http.ResponseWriter, id int, path, strategy string) {
 	var capabilities laravelrust.Capabilities
 	if release, err := laravelrust.ActiveRelease(path); err == nil {
 		capabilities, _ = laravelrust.InspectRelease(release)
 	}
 	connection, _ := laravelrust.EnvValue(path, "QUEUE_CONNECTION")
-	var schedulerCount int
-	_ = database.DB.QueryRow("SELECT COUNT(*) FROM crons WHERE site_id=? AND name=?", id, laravelrust.SchedulerName).Scan(&schedulerCount)
+	schedulerEnabled, schedulerPending := rustSchedulerStatus(ctx, id, path)
 	phpJSON(w, http.StatusOK, map[string]any{
 		"app_type": laravelrust.AppType, "deployment_strategy": strategy,
 		"laravel_rust_available": capabilities.Serve, "laravel_rust_version": capabilities.Version,
-		"scheduler_available": capabilities.Scheduler, "scheduler_enabled": schedulerCount > 0,
+		"scheduler_available": capabilities.Scheduler, "scheduler_enabled": schedulerEnabled, "scheduler_pending": schedulerPending,
 		"queue_worker_available": capabilities.QueueWorker && (connection == "database" || connection == "redis" || connection == "sqs"),
 		"queue_worker_enabled":   laravelgoruntime.HasRole(id, laravelrust.QueueKind),
 		"queue_connection":       connection,
@@ -44,7 +43,15 @@ func (s *Server) withRustFeature(next http.HandlerFunc, feature string, enabled 
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.Atoi(r.PathValue("id"))
 		var appType string
-		if database.DB.QueryRow("SELECT app_type FROM sites WHERE id=?", id).Scan(&appType) != nil || appType != laravelrust.AppType {
+		if err := database.DB.QueryRow("SELECT app_type FROM sites WHERE id=?", id).Scan(&appType); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				http.Error(w, "Site not found", 404)
+			} else {
+				http.Error(w, "Could not identify site application", 500)
+			}
+			return
+		}
+		if appType != laravelrust.AppType {
 			next(w, r)
 			return
 		}
@@ -53,7 +60,7 @@ func (s *Server) withRustFeature(next http.HandlerFunc, feature string, enabled 
 			return
 		}
 		if feature == "scheduler" {
-			s.setLaravelGoScheduler(w, r, id, enabled)
+			s.setRustScheduler(w, r, id, enabled)
 			return
 		}
 		if enabled {
@@ -120,8 +127,12 @@ func (s *Server) rustUpdateRoutes() {
 		phpJSON(w, http.StatusOK, result)
 	})
 	s.mux.HandleFunc("POST /api/v1/server/rust/updates/check", func(w http.ResponseWriter, r *http.Request) {
-		var request struct{}
+		var request *struct{}
 		if !decodePHPRequest(w, r, &request) {
+			return
+		}
+		if request == nil {
+			http.Error(w, "Send an empty JSON object", 400)
 			return
 		}
 		result, err := s.rustUpdates.Check(r.Context())
@@ -134,6 +145,11 @@ func (s *Server) rustUpdateRoutes() {
 	s.mux.HandleFunc("POST /api/v1/server/rust/updates/review", func(w http.ResponseWriter, r *http.Request) {
 		var request rustupdate.Request
 		if !decodePHPRequest(w, r, &request) {
+			return
+		}
+		if !laravelrust.ValidVersion(request.Version) || request.SiteID < 0 || (request.Action == "select") != (request.SiteID > 0) ||
+			(request.Action != "select" && request.Action != "set_default" && request.Action != "install" && request.Action != "remove") {
+			http.Error(w, "Choose a valid Rust compiler action and exact stable version", http.StatusBadRequest)
 			return
 		}
 		result, err := s.rustUpdates.Review(r.Context(), request)
@@ -149,6 +165,10 @@ func (s *Server) rustUpdateRoutes() {
 			RequestID string `json:"request_id"`
 		}
 		if !decodePHPRequest(w, r, &request) {
+			return
+		}
+		if request.PlanID == request.RequestID || uuid.Validate(request.PlanID) != nil || uuid.Validate(request.RequestID) != nil {
+			http.Error(w, "Supply distinct Rust review and request UUIDs", http.StatusBadRequest)
 			return
 		}
 		result, err := s.rustUpdates.Apply(r.Context(), request.PlanID, request.RequestID)

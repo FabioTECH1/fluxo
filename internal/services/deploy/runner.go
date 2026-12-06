@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -14,6 +15,8 @@ import (
 	gitservice "fluxo/internal/services/git"
 	"fluxo/internal/syscmd"
 )
+
+const maxRustLogBytes = 256 << 10
 
 var ansiRe = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
 
@@ -106,6 +109,9 @@ func runDeploymentScript(ctx context.Context, siteID int, deploymentID int64, sc
 		broadcaster = &noOpBroadcaster{}
 	}
 	writer := &broadcasterWriter{siteID: siteID, deploymentID: deploymentID, broadcaster: broadcaster}
+	if envMap["FLUXO_APP_TYPE"] == "laravel-rust" {
+		writer.limit = maxRustLogBytes
+	}
 	cmd.Stdout = writer
 	cmd.Stderr = writer
 
@@ -201,6 +207,9 @@ type broadcasterWriter struct {
 	broadcaster  LogBroadcaster
 	mu           sync.Mutex
 	fullLog      string
+	limit        int
+	retained     bytes.Buffer
+	dropped      bool
 }
 
 // Write forwards output to the WebSocket broadcaster and accumulates the full log.
@@ -210,8 +219,24 @@ func (w *broadcasterWriter) Write(p []byte) (n int, err error) {
 		return len(p), nil
 	}
 	w.mu.Lock()
-	w.fullLog += str
-	w.mu.Unlock()
+	if w.limit == 0 {
+		w.fullLog += str
+	} else {
+		if len(str) >= w.limit {
+			w.retained.Reset()
+			w.retained.WriteString(str[len(str)-w.limit:])
+			w.dropped = true
+		} else {
+			if n := w.retained.Len() + len(str) - w.limit; n > 0 {
+				w.retained.Next(n)
+				w.dropped = true
+			}
+			w.retained.WriteString(str)
+		}
+	}
+	defer w.mu.Unlock()
+	// The hub bounds its replay window. WebSocket sends are synchronous and
+	// have write deadlines, so fast children cannot queue output in panel memory.
 	w.broadcaster.BroadcastLog(w.siteID, w.deploymentID, str)
 	return len(p), nil
 }
@@ -219,6 +244,13 @@ func (w *broadcasterWriter) Write(p []byte) (n int, err error) {
 func (w *broadcasterWriter) FullLog() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.limit > 0 {
+		notice := ""
+		if w.dropped {
+			notice = "[managed] Earlier output was truncated. Showing the end of this phase.\n"
+		}
+		return notice + w.retained.String()
+	}
 	return w.fullLog
 }
 

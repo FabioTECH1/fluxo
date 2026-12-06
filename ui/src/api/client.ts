@@ -448,6 +448,18 @@ export const apiClient = {
         invalidateCachePattern('/api/v1/settings/bootstrap-credentials');
         return result;
     },
+    rememberRustCompiler(siteId: number, version: string) {
+        for (const key of [`GET:/api/v1/sites/${siteId}`, 'GET:/api/v1/sites']) {
+            const existing = cache.get(key);
+            bumpCacheVersion(key);
+            pending.delete(key);
+            if (!existing) continue;
+            const update = (site: any) => site?.id === siteId && site.app_type === 'laravel-rust'
+                ? { ...site, rust_version: version } : site;
+            const data = Array.isArray(existing.data) ? existing.data.map(update) : update(existing.data);
+            cache.set(key, { ...existing, data });
+        }
+    },
     // Site-Specific APIs
     async getSite(id: string | number, bypassCache = false) {
         return cachedFetch(`/api/v1/sites/${id}`, { bypassCache });

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"fluxo/internal/database"
@@ -15,7 +17,12 @@ import (
 )
 
 func buildLaravelRust(ctx context.Context, siteID int, deploymentID int64, path, targetCommit, key, commands string, env map[string]string, checkout, build deploymentScriptRunner) (string, error) {
-	output, err := checkout(ctx, siteID, deploymentID, managedStandardCheckout(laravelrust.VerifyCheckout()), "", key, env, Broadcaster)
+	checkoutCtx, cancelCheckout := context.WithTimeout(ctx, 10*time.Minute)
+	output, err := checkout(checkoutCtx, siteID, deploymentID, managedStandardCheckout(laravelrust.VerifyCheckout()), "", key, env, Broadcaster)
+	cancelCheckout()
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return output, err
 	}
@@ -24,9 +31,7 @@ func buildLaravelRust(ctx context.Context, siteID int, deploymentID int64, path,
 		return output, errors.New("select a Rust compiler in site settings")
 	}
 	if targetCommit != "" {
-		err = database.DB.QueryRow(`SELECT r.version FROM rust_deployment_compilers r JOIN deployments d
-			ON r.deployment_id=d.id WHERE d.site_id=? AND d.commit_hash=? AND d.status='success' ORDER BY d.id DESC LIMIT 1`,
-			siteID, targetCommit).Scan(&version)
+		version, err = laravelrust.RollbackVersion(database.DB, siteID, deploymentID, targetCommit)
 		if errors.Is(err, sql.ErrNoRows) {
 			return output, errors.New("could not find a retained Rust compiler for this rollback target")
 		}
@@ -68,8 +73,12 @@ func buildLaravelRust(ctx context.Context, siteID int, deploymentID int64, path,
 	env["FLUXO_RUST_VERSION"] = version
 	env["FLUXO_RUST_TARGET"] = target
 	env["FLUXO_RUST_DATABASE_FEATURE"] = driver
-	env["FLUXO_RUST_SSR"] = ssr
-	buildCtx, cancel := context.WithTimeout(context.Background(), rustBuildDeadline)
+	enabled, err := laravelrust.SSREnabled(ssr)
+	if err != nil {
+		return output, err
+	}
+	env["FLUXO_RUST_SSR"] = strconv.FormatBool(enabled)
+	buildCtx, cancel := context.WithTimeout(ctx, rustBuildDeadline)
 	defer cancel()
 	stage := "set -Eeuo pipefail\ncd \"$FLUXO_SITE_PATH\"\n" + managedApplicationPhase(laravelrust.PrepareRelease, laravelrust.CaptureCommands)
 	staged, err := build(buildCtx, siteID, deploymentID, stage, commands, key, env, Broadcaster)
@@ -90,7 +99,7 @@ func runLaravelRustRuntimeHook(ctx context.Context, siteID int, deploymentID int
 		return "", err
 	}
 	var schedulers int
-	if err := database.DB.QueryRow("SELECT COUNT(*) FROM crons WHERE site_id=? AND name=?", siteID, laravelrust.SchedulerName).Scan(&schedulers); err != nil {
+	if err := database.DB.QueryRow("SELECT COUNT(*) FROM rust_site_schedulers WHERE site_id=?", siteID).Scan(&schedulers); err != nil {
 		return "", err
 	}
 	if (schedulers > 0 && !capabilities.Scheduler) ||
@@ -107,6 +116,19 @@ func runLaravelRustRuntimeHook(ctx context.Context, siteID int, deploymentID int
 	previous, err := laravelgoruntime.Previous(config)
 	if err != nil {
 		return "", err
+	}
+	schedulerPrevious, schedulerErr := os.Readlink(filepath.Join(config.Path, laravelrust.ReleaseDirectory, "scheduler-current"))
+	if schedulerErr != nil && !os.IsNotExist(schedulerErr) {
+		return "", schedulerErr
+	}
+	if schedulerPrevious != "" {
+		id, ok := strings.CutPrefix(schedulerPrevious, "releases/")
+		if !ok {
+			return "", errors.New("invalid accepted Rust Scheduler release")
+		}
+		if _, err := laravelrust.CandidateRelease(config.Path, id); err != nil {
+			return "", err
+		}
 	}
 	if previous != "" {
 		if _, err := laravelrust.ActiveRelease(config.Path); err != nil {
@@ -131,7 +153,12 @@ func runLaravelRustRuntimeHook(ctx context.Context, siteID int, deploymentID int
 		failed = laravelgoruntime.StartRoles(ctx, siteID)
 	}
 	if failed == nil {
-		return output + "[managed] Laravel Rust HTTP health check passed.\n", nil
+		schedulerOutput, err := RunScript(ctx, siteID, deploymentID, laravelrust.AcceptSchedulerRelease, "", key, env, Broadcaster)
+		output += schedulerOutput
+		if err == nil {
+			return output + "[managed] Laravel Rust HTTP health check passed.\n", nil
+		}
+		failed = err
 	}
 
 	recovery, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -140,6 +167,7 @@ func runLaravelRustRuntimeHook(ctx context.Context, siteID int, deploymentID int
 		return output, errors.Join(failed, err)
 	}
 	env["FLUXO_RUST_PREVIOUS_RELEASE"] = previous
+	env["FLUXO_RUST_PREVIOUS_SCHEDULER"] = schedulerPrevious
 	restore, restoreErr := RunScript(recovery, siteID, deploymentID, laravelrust.RestoreRelease(), "", key, env, Broadcaster)
 	output += restore
 	if restoreErr == nil {

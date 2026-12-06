@@ -11,7 +11,7 @@ export type RustRequest = { action: 'install' | 'set_default' | 'select' | 'remo
 export type RustOperation = RustRequest & { id: string; status: 'running' | 'completed' | 'failed'; message?: string };
 export type RustStatus = {
   ready: boolean; cpus: number; default_version: string; latest_version?: string; installed: RustVersion[];
-  catalog: string[]; operation?: RustOperation; build_tools_error?: string;
+  catalog: string[]; catalog_warning?: string; operation?: RustOperation; build_tools_error?: string;
 };
 
 const snapshot = ref<RustStatus | null>(null);
@@ -45,7 +45,11 @@ function track(next: RustOperation, generation: number, toast?: number) {
     if (tracked) removeToast(tracked.toast);
     tracked = { id: next.id, toast: toast ?? showToast({ type: 'loading', title: progressTitle(next), action: destination }) };
   }
+  if (next.status === 'running' && tracked?.id === next.id && toast !== undefined && toast !== tracked.toast) removeToast(toast);
   if (next.status !== 'running') {
+    if (next.status === 'completed' && next.action === 'select' && next.site_id) {
+      apiClient.rememberRustCompiler(next.site_id, next.version);
+    }
     const existingToast = tracked?.id === next.id ? tracked.toast : toast;
     if (existingToast !== undefined) {
       const success = next.status === 'completed';
@@ -56,7 +60,10 @@ function track(next: RustOperation, generation: number, toast?: number) {
         action: destination,
       });
     }
-    if (tracked?.id === next.id) tracked = undefined;
+    if (tracked?.id === next.id) {
+      if (toast !== undefined && toast !== tracked.toast) removeToast(toast);
+      tracked = undefined;
+    }
   }
   schedule();
 }

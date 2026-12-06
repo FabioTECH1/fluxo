@@ -8,7 +8,7 @@ import { useToast } from './useToast';
 import { rustUpdatesEndpoint as endpoint, useRustCompilerNotifications, type RustOperation, type RustRequest, type RustStatus } from './useRustCompilerNotifications';
 
 export type { RustVersion } from './useRustCompilerNotifications';
-type RustPlan = RustRequest & { plan_id: string; previous_version?: string };
+type RustPlan = RustRequest & { plan_id: string; previous_version?: string; linker_packages?: string[] };
 
 const actionLabels = {
   install: 'Install version',
@@ -70,7 +70,9 @@ export function useRustCompiler() {
       const plan: RustPlan = await apiClient.post(endpoint + '/review', request);
       if (!active()) return;
       const messages = {
-        install: 'This adds a verified compiler alongside your installed versions.',
+        install: plan.linker_packages?.length
+          ? `Install this compiler and the reviewed Ubuntu linker packages: ${plan.linker_packages.join(', ')}.`
+          : 'This adds a verified compiler alongside your installed versions.',
         set_default: 'New Laravel Rust sites will use this version by default. Existing site selections stay pinned.',
         select: 'This site uses the selected compiler on its next deployment.',
         remove: 'This removes the compiler files from the server.',

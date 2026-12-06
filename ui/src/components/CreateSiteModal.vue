@@ -590,7 +590,7 @@ async function chooseLaravelLanguage(language: string, event: Event) {
     try {
       rustWarningAccepted = await confirmRust({
         title: 'Rust builds on one CPU',
-        message: 'The first build can take a long time. Later builds usually finish faster when cached files are available. One CPU with 2 GiB of RAM passed our light-workload test. Leave memory available for running apps and disk space for the compiler and build cache.',
+        message: 'The first build can take a long time. Later builds usually finish faster when cached files are available. One CPU with 2 GiB of RAM passed a light-workload test before the managed build limits were added. Leave memory available for running apps and disk space for the compiler and build cache.',
         confirmText: 'Continue with Rust',
         cancelText: 'Choose another language',
       });

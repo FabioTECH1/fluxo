@@ -361,8 +361,7 @@ Stopping an engine immediately affects every application using it. Database engi
 
 For a fresh Fluxo installation, pass `--rust` to install the pinned Rust toolchain
 and GNU linker. On an existing server, use **Runtime > Rust**. The server also
-needs the Ubuntu `gcc` and `libc6-dev` packages. The runtime page shows when a
-linker prerequisite is missing. The catalog covers recent stable toolchains for
+needs the Ubuntu `gcc` and `libc6-dev` packages. On an existing server without them, the install review lists the exact linker packages to add. The runtime refuses dependency plans that would remove or change installed packages. The catalog covers recent stable toolchains for
 native Linux amd64 and arm64. Each version includes Rust, Cargo and the native
 standard library.
 

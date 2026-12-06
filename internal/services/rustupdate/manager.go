@@ -13,15 +13,18 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"fluxo/internal/database"
+	"fluxo/internal/safeinput"
 	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/scheduler"
 	"fluxo/internal/services/siteexecution"
 	"github.com/google/uuid"
 	"golang.org/x/mod/semver"
+	"golang.org/x/sys/unix"
 )
 
 type Compiler struct {
@@ -39,6 +42,7 @@ type Status struct {
 	CPUs            int        `json:"cpus"`
 	Default         string     `json:"default_version"`
 	Latest          string     `json:"latest_version,omitempty"`
+	CatalogWarning  string     `json:"catalog_warning,omitempty"`
 	Catalog         []string   `json:"catalog"`
 	Operation       *Operation `json:"operation,omitempty"`
 	CheckedAt       *time.Time `json:"checked_at,omitempty"`
@@ -54,10 +58,11 @@ type Request struct {
 type Plan struct {
 	ID string `json:"plan_id"`
 	Request
-	Previous     string    `json:"previous_version,omitempty"`
-	Expires      time.Time `json:"expires_at"`
-	distribution laravelrust.Distribution
-	identity     laravelrust.Identity
+	Previous       string    `json:"previous_version,omitempty"`
+	LinkerPackages []string  `json:"linker_packages,omitempty"`
+	Expires        time.Time `json:"expires_at"`
+	distribution   laravelrust.Distribution
+	identity       laravelrust.Identity
 }
 
 type Operation struct {
@@ -68,25 +73,29 @@ type Operation struct {
 }
 
 type Manager struct {
-	mu        sync.Mutex
-	plans     map[string]Plan
-	latest    string
-	catalog   []string
-	checkedAt time.Time
+	mu    sync.Mutex
+	plans map[string]Plan
 }
 
 func NewManager() *Manager { return &Manager{plans: make(map[string]Plan)} }
 
 func (m *Manager) Status(ctx context.Context) (Status, error) {
 	status := Status{CPUs: laravelrust.EffectiveCPUs(), Installed: []Compiler{}, Catalog: []string{}}
-	m.mu.Lock()
-	if !m.checkedAt.IsZero() {
-		checked := m.checkedAt
-		status.Latest, status.CheckedAt, status.Catalog = m.latest, &checked, slices.Clone(m.catalog)
+	var catalog []byte
+	var checkedAt int64
+	err := database.DB.QueryRowContext(ctx, "SELECT latest,versions,checked_at,warning FROM rust_catalog WHERE singleton=1").
+		Scan(&status.Latest, &catalog, &checkedAt, &status.CatalogWarning)
+	if err == nil {
+		if err := json.Unmarshal(catalog, &status.Catalog); err != nil {
+			return status, err
+		}
+		checked := time.Unix(checkedAt, 0).UTC()
+		status.CheckedAt = &checked
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return status, err
 	}
-	m.mu.Unlock()
 	var id string
-	err := database.DB.QueryRow("SELECT id FROM rust_toolchain_operations ORDER BY rowid DESC LIMIT 1").Scan(&id)
+	err = database.DB.QueryRow("SELECT id FROM rust_toolchain_operations ORDER BY rowid DESC LIMIT 1").Scan(&id)
 	if err == nil {
 		op, operationErr := GetOperation(id)
 		if operationErr != nil {
@@ -122,12 +131,12 @@ func (m *Manager) Status(ctx context.Context) (Status, error) {
 		if err != nil {
 			return status, err
 		}
-		ready := laravelrust.Ready(ctx, version) == nil
-		compiler := Compiler{Version: version, Default: version == status.Default, Ready: ready, InUse: inUse}
+		compiler := Compiler{Version: version, Default: version == status.Default, InUse: inUse}
 		if receipt, err := laravelrust.Installation(version); err == nil {
 			compiler.CargoVersion, compiler.Target = receipt.CargoVersion, receipt.Target
+			compiler.Ready = laravelrust.QuickReady(version, receipt)
 		}
-		status.Ready = status.Ready || (ready && status.BuildToolsError == "")
+		status.Ready = status.Ready || (compiler.Ready && status.BuildToolsError == "")
 		status.Installed = append(status.Installed, compiler)
 	}
 	slices.SortFunc(status.Installed, func(a, b Compiler) int { return semver.Compare("v"+b.Version, "v"+a.Version) })
@@ -162,22 +171,42 @@ func (m *Manager) Check(ctx context.Context) (Status, error) {
 			results <- result{release.Version, err}
 		}()
 	}
+	var failedChecks int
 	for range channels {
 		candidate := <-results
+		if candidate.err != nil {
+			failedChecks++
+		}
 		if candidate.err == nil && !slices.Contains(catalog, candidate.version) {
 			catalog = append(catalog, candidate.version)
 		}
 	}
 	slices.SortFunc(catalog, func(a, b string) int { return semver.Compare("v"+b, "v"+a) })
 	m.mu.Lock()
-	if m.latest != "" && semver.Compare("v"+distribution.Version, "v"+m.latest) < 0 {
-		m.mu.Unlock()
+	defer m.mu.Unlock()
+	var old string
+	err = database.DB.QueryRowContext(ctx, "SELECT latest FROM rust_catalog WHERE singleton=1").Scan(&old)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Status{}, err
+	}
+	if old != "" && semver.Compare("v"+distribution.Version, "v"+old) < 0 {
 		return Status{}, errors.New("Rust server returned an older stable release")
 	}
-	m.latest, m.checkedAt, m.catalog = distribution.Version, time.Now().UTC(), catalog
-	// Release the lock before reading the shared status.
-	m.mu.Unlock()
+	raw, err := json.Marshal(catalog)
+	if err != nil {
+		return Status{}, err
+	}
+	warning := ""
+	if failedChecks > 0 {
+		warning = "Some historical Rust versions could not be verified. Check for updates to try again."
+	}
+	if _, err := database.DB.ExecContext(ctx, `INSERT INTO rust_catalog(singleton,latest,versions,checked_at,warning) VALUES(1,?,?,?,?)
+		ON CONFLICT(singleton) DO UPDATE SET latest=excluded.latest,versions=excluded.versions,checked_at=excluded.checked_at,warning=excluded.warning`,
+		distribution.Version, string(raw), time.Now().UTC().Unix(), warning); err != nil {
+		return Status{}, err
+	}
 	return m.Status(ctx)
+
 }
 
 func prepare(ctx context.Context, req Request) (string, error) {
@@ -208,12 +237,19 @@ func prepare(ctx context.Context, req Request) (string, error) {
 			return "", errors.New("Rust default cannot change while any Rust site lacks a compiler pin")
 		}
 	case "select":
-		var appType, deletion string
-		if err := db.QueryRow("SELECT app_type, COALESCE(deletion_status,'') FROM sites WHERE id=?", req.SiteID).Scan(&appType, &deletion); err != nil || appType != laravelrust.AppType || deletion != "" {
+		var appType, deletion, path string
+		if err := db.QueryRow("SELECT app_type, COALESCE(deletion_status,''),path FROM sites WHERE id=?", req.SiteID).Scan(&appType, &deletion, &path); err != nil || appType != laravelrust.AppType || deletion != "" {
 			return "", errors.New("site is unavailable for Rust compiler selection")
 		}
 		if err := laravelrust.Ready(ctx, req.Version); err != nil {
 			return "", errors.New("select a ready managed Rust compiler")
+		}
+		path, err = safeinput.NormalizeManagedSitePath(path)
+		if err != nil {
+			return "", err
+		}
+		if err := laravelrust.CheckToolchain(path, req.Version); err != nil {
+			return "", err
 		}
 		previous, err = laravelrust.SiteVersion(db, req.SiteID)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -252,6 +288,9 @@ func (m *Manager) Review(ctx context.Context, req Request) (Plan, error) {
 	plan := Plan{ID: uuid.NewString(), Request: req, Previous: previous, Expires: time.Now().UTC().Add(5 * time.Minute)}
 	if req.Action == "install" {
 		plan.distribution, err = laravelrust.SignedManifest(ctx, req.Version)
+		if err == nil {
+			plan.LinkerPackages, err = plannedLinker(ctx)
+		}
 	} else {
 		plan.identity, err = laravelrust.InstallationIdentity(req.Version)
 	}
@@ -272,15 +311,12 @@ func (m *Manager) Review(ctx context.Context, req Request) (Plan, error) {
 	return plan, nil
 }
 
-func GetOperation(id string) (Operation, error) {
-	op := Operation{ID: id}
-	err := database.DB.QueryRow("SELECT action,version,site_id,status,message FROM rust_toolchain_operations WHERE id=?", id).
-		Scan(&op.Action, &op.Version, &op.SiteID, &op.Status, &op.Message)
-	return op, err
-}
-
 func (m *Manager) Apply(ctx context.Context, planID, requestID string) (Operation, error) {
-	if uuid.Validate(planID) != nil || uuid.Validate(requestID) != nil {
+	if err := requireInstalledPanel(ctx); err != nil {
+		return Operation{}, err
+	}
+
+	if uuid.Validate(planID) != nil || uuid.Validate(requestID) != nil || planID == requestID {
 		return Operation{}, errors.New("invalid Rust compiler review or request ID")
 	}
 	m.mu.Lock()
@@ -324,6 +360,13 @@ func (m *Manager) Apply(ctx context.Context, planID, requestID string) (Operatio
 	if err := packages.GoBuildIdle(); err != nil {
 		return fail(err)
 	}
+	if plan.Action == "remove" {
+		for id, other := range m.plans {
+			if id != plan.ID && other.Action != "remove" && other.Version == plan.Version && time.Now().Before(other.Expires) {
+				return fail(errors.New("a competing Rust review still references this compiler"))
+			}
+		}
+	}
 	var running bool
 	err = database.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM rust_toolchain_operations WHERE status='running')").Scan(&running)
 	if err != nil || running {
@@ -343,10 +386,25 @@ func (m *Manager) Apply(ctx context.Context, planID, requestID string) (Operatio
 			return fail(errors.New("managed Rust compiler identity changed after review"))
 		}
 	}
+	if plan.Action == "install" {
+		current, err := plannedLinker(ctx)
+		if err != nil {
+			return fail(err)
+		}
+		if !slices.Equal(current, plan.LinkerPackages) {
+			return fail(errors.New("Rust linker setup changed after review"))
+		}
+	}
+	if time.Now().After(plan.Expires) {
+		return fail(errors.New("Rust review expired during admission; review the operation again"))
+	}
 	op := Operation{ID: requestID, Request: plan.Request, Status: "running"}
 	identity, err := json.Marshal(plan.identity)
 	if err != nil {
 		return fail(err)
+	}
+	if time.Now().After(plan.Expires) {
+		return fail(errors.New("Rust review expired before it could be recorded"))
 	}
 	if _, err := database.DB.Exec(`INSERT INTO rust_toolchain_operations(id,plan_id,action,version,site_id,status,reviewed_identity,manifest_sha256)
 		VALUES(?,?,?,?,?,?,?,?)`, op.ID, plan.ID, op.Action, op.Version, op.SiteID, op.Status, string(identity), plan.distribution.ManifestSHA256); err != nil {
@@ -359,7 +417,16 @@ func (m *Manager) Apply(ctx context.Context, planID, requestID string) (Operatio
 		defer unlock()
 		runCtx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
-		finish(op.ID, applyPlan(runCtx, plan, op.ID))
+		if err := applyPlan(runCtx, plan, op.ID); err != nil {
+			log.Printf("Rust operation %s: %v", op.ID, err)
+			if recoverErr := recoverOperation(context.Background(), op.ID, err); recoverErr != nil {
+				log.Printf("Rust operation %s still needs recovery: %v", op.ID, recoverErr)
+				go retryRecovery()
+			}
+		} else if err := finish(op.ID, nil); err != nil {
+			log.Printf("Rust operation %s completion needs recovery: %v", op.ID, err)
+			go retryRecovery()
+		}
 	}()
 	return op, nil
 }
@@ -371,61 +438,151 @@ func applyPlan(ctx context.Context, plan Plan, operation string) error {
 		_, err := db.Exec("INSERT INTO rust_toolchain_default(singleton,version) VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET version=excluded.version", plan.Version)
 		return err
 	case "select":
-		_, err := db.Exec("INSERT INTO rust_site_compilers(site_id,version) VALUES(?,?) ON CONFLICT(site_id) DO UPDATE SET version=excluded.version", plan.SiteID, plan.Version)
+		_, err := db.Exec(`INSERT INTO rust_site_compilers(site_id,version) VALUES(?,?) ON CONFLICT(site_id)
+			DO UPDATE SET previous_version=CASE WHEN version!=excluded.version THEN version ELSE previous_version END,version=excluded.version`, plan.SiteID, plan.Version)
 		return err
 	case "install":
-		return laravelrust.InstallDistribution(ctx, plan.distribution)
+		if err := setupLinker(ctx, plan.LinkerPackages); err != nil {
+			return err
+		}
+		_, err := laravelrust.StageDistribution(ctx, plan.distribution, operation, func(stage laravelrust.Identity) error {
+			raw, err := json.Marshal(stage)
+			if err != nil {
+				return err
+			}
+			_, err = db.Exec("UPDATE rust_toolchain_operations SET phase='staged',stage_identity=? WHERE id=?", string(raw), operation)
+			return err
+		})
+		return err
 	case "remove":
 		from := filepath.Join(laravelrust.CompilerRoot, plan.Version)
 		retired := filepath.Join(laravelrust.CompilerRoot, ".removed-"+operation)
-		if err := os.Rename(from, retired); err != nil {
+		identity, err := laravelrust.InstallationIdentity(plan.Version)
+		if err != nil || identity != plan.identity {
+			return errors.New("reviewed Rust tree changed before retirement")
+		}
+		if err := unix.Renameat2(unix.AT_FDCWD, from, unix.AT_FDCWD, retired, unix.RENAME_NOREPLACE); err != nil {
 			return err
 		}
-		if err := laravelrust.SyncDirectory(laravelrust.CompilerRoot); err != nil {
-			return err
-		}
-		return os.RemoveAll(retired)
+		return finishRetirement(operation, identity, "claimed")
 	}
 	return errors.New("unknown Rust compiler operation")
 }
 
-func finish(id string, err error) {
+func finishRetirement(id string, expected laravelrust.Identity, phase string) error {
+	return retireReviewedTree(expected, phase,
+		func() (laravelrust.Identity, error) { return laravelrust.RetiredIdentity(id) },
+		func() error {
+			if err := laravelrust.SyncDirectory(laravelrust.CompilerRoot); err != nil {
+				return err
+			}
+			_, err := database.DB.Exec("UPDATE rust_toolchain_operations SET phase='retired' WHERE id=?", id)
+			return err
+		},
+		func() error { return laravelrust.RemoveOwnedTree(".removed-"+id, expected) })
+}
+
+func retireReviewedTree(expected laravelrust.Identity, phase string, inspect func() (laravelrust.Identity, error), commit, remove func() error) error {
+	if phase != "retired" {
+		identity, err := inspect()
+		if err != nil || identity != expected {
+			return errors.New("retired Rust tree does not match reviewed identity")
+		}
+		if err := commit(); err != nil {
+			return err
+		}
+	}
+	return remove()
+}
+
+func finish(id string, err error) error {
 	status, message := "completed", ""
 	if err != nil {
 		status, message = "failed", err.Error()
 	}
-	if _, err := database.DB.Exec("UPDATE rust_toolchain_operations SET status=?,message=? WHERE id=?", status, message, id); err != nil {
-		log.Printf("Could not record Rust compiler operation %s: %v", id, err)
+	_, err = database.DB.Exec("UPDATE rust_toolchain_operations SET status=?,message=? WHERE id=?", status, message, id)
+	return err
+}
+
+func GetOperation(id string) (Operation, error) {
+	op := Operation{ID: id}
+	err := database.DB.QueryRow("SELECT action,version,site_id,status,message FROM rust_toolchain_operations WHERE id=?", id).
+		Scan(&op.Action, &op.Version, &op.SiteID, &op.Status, &op.Message)
+	return op, err
+}
+
+func requireInstalledPanel(ctx context.Context) error {
+	if os.Geteuid() != 0 || os.Getenv("FLUXO_ENV") != "prod" {
+		return errors.New("Rust changes require the installed root panel")
+	}
+	for _, dir := range []string{"/", "/usr", "/usr/local", "/usr/local/bin", "/var", "/var/lib", "/var/lib/fluxo"} {
+		if err := laravelrust.SafeDirectory(dir); err != nil {
+			return errors.New("installed Rust panel has unsafe host paths")
+		}
+	}
+	active, err := os.Stat("/proc/self/exe")
+	installed, installErr := os.Lstat("/usr/local/bin/fluxo")
+	if err != nil || installErr != nil || validateRootFile(installed) != nil || !os.SameFile(active, installed) {
+		return errors.New("Rust changes require the running installed Fluxo executable")
+	}
+	const dbPath = "/var/lib/fluxo/fluxo.db"
+	var seq int
+	var schema, path string
+	if err := database.DB.QueryRowContext(ctx, "PRAGMA database_list").Scan(&seq, &schema, &path); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dbPath)
+	if err != nil || schema != "main" || path != dbPath || validateRootFile(info) != nil {
+		return errors.New("Rust changes require the authoritative installed Fluxo database")
+	}
+	return nil
+}
+
+func validateRootFile(info os.FileInfo) error {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != 0 || st.Nlink != 1 || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
+		return errors.New("unsafe installed panel file")
+	}
+	return nil
+}
+
+func retryRecovery() {
+	for delay := time.Second; delay <= 16*time.Second; delay *= 2 {
+		time.Sleep(delay)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := Recover(ctx)
+		cancel()
+		if err == nil {
+			return
+		}
 	}
 }
 
-// Recover runs before serving requests. A publication is either visible under
-// its final name or remains in privately staged storage. SQL updates are atomic.
 func Recover(ctx context.Context) error {
 	var pending bool
 	if err := database.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM rust_toolchain_operations WHERE status='running')").Scan(&pending); err != nil {
 		return err
 	}
 	if !pending {
-		if _, err := os.Lstat(laravelrust.CompilerRoot); os.IsNotExist(err) {
-			return nil
-		}
+		return nil
 	}
-
-	releaseHost, err := admitHost(ctx)
+	if err := requireInstalledPanel(ctx); err != nil {
+		return err
+	}
+	release, err := admitHost(ctx)
 	if err != nil {
 		return err
 	}
-	defer releaseHost()
-	acquire, err := packages.GoBuild(ctx)
+	defer release()
+	unlock, err := packages.GoBuild(ctx)
 	if err != nil {
 		return err
 	}
-	defer acquire()
+	defer unlock()
 	if err := packages.GoBuildIdle(); err != nil {
 		return err
 	}
-	rows, err := database.DB.Query("SELECT id FROM rust_toolchain_operations WHERE status='running'")
+	rows, err := database.DB.QueryContext(ctx, "SELECT id FROM rust_toolchain_operations WHERE status='running'")
 	if err != nil {
 		return err
 	}
@@ -444,67 +601,75 @@ func Recover(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, id := range ids {
-		op, err := GetOperation(id)
-		if err != nil {
+		if err := recoverOperation(ctx, id, errors.New("Rust compiler operation was interrupted. Review and retry.")); err != nil {
 			return err
-		}
-		var identityJSON, manifestSHA string
-		var expected laravelrust.Identity
-		if err := database.DB.QueryRowContext(ctx, "SELECT reviewed_identity,manifest_sha256 FROM rust_toolchain_operations WHERE id=?", id).Scan(&identityJSON, &manifestSHA); err != nil {
-			return err
-		}
-		if err := json.Unmarshal([]byte(identityJSON), &expected); err != nil {
-			return err
-		}
-		matches := func() bool {
-			identity, err := laravelrust.InstallationIdentity(op.Version)
-			return err == nil && identity == expected
-		}
-		recovery := errors.New("Rust compiler operation was interrupted; review and retry")
-		switch op.Action {
-		case "install":
-			if receipt, err := laravelrust.Installation(op.Version); err == nil && receipt.ManifestSHA256 == manifestSHA && laravelrust.Ready(ctx, op.Version) == nil {
-				recovery = nil
-			}
-		case "set_default":
-			if version, err := laravelrust.DefaultVersion(database.DB); err == nil && version == op.Version && matches() {
-				recovery = nil
-			}
-		case "select":
-			if version, err := laravelrust.SiteVersion(database.DB, op.SiteID); err == nil && version == op.Version && matches() {
-				recovery = nil
-			}
-		case "remove":
-			if _, err := os.Lstat(filepath.Join(laravelrust.CompilerRoot, op.Version)); laravelrust.ValidVersion(op.Version) && uuid.Validate(id) == nil && os.IsNotExist(err) {
-				retired := filepath.Join(laravelrust.CompilerRoot, ".removed-"+id)
-				if laravelrust.SafeDirectory(laravelrust.CompilerRoot) == nil {
-					if _, err := os.Lstat(retired); os.IsNotExist(err) {
-						recovery = nil
-					} else if identity, err := laravelrust.RetiredIdentity(id); err == nil && identity == expected {
-						recovery = os.RemoveAll(retired)
-					}
-				}
-			}
-		}
-		finish(id, recovery)
-	}
-	if err := laravelrust.SafeDirectory(laravelrust.CompilerRoot); os.IsNotExist(err) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	list, err := os.ReadDir(laravelrust.CompilerRoot)
-	if err != nil {
-		return err
-	}
-	for _, entry := range list {
-		if strings.HasPrefix(entry.Name(), ".install-") {
-			if err := os.RemoveAll(filepath.Join(laravelrust.CompilerRoot, entry.Name())); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
+}
+
+func recoverOperation(ctx context.Context, id string, failure error) error {
+	op, err := GetOperation(id)
+	if err != nil {
+		return err
+	}
+	if uuid.Validate(id) != nil || !laravelrust.ValidVersion(op.Version) {
+		return errors.New("invalid Rust recovery identity")
+	}
+	var identityJSON, manifest, phase, stageJSON string
+	var expected, stage laravelrust.Identity
+	if err := database.DB.QueryRowContext(ctx, "SELECT reviewed_identity,manifest_sha256,phase,stage_identity FROM rust_toolchain_operations WHERE id=?", id).
+		Scan(&identityJSON, &manifest, &phase, &stageJSON); err != nil {
+		return err
+	}
+	if err := json.Unmarshal([]byte(identityJSON), &expected); err != nil {
+		return err
+	}
+	matches := func() bool {
+		identity, err := laravelrust.InstallationIdentity(op.Version)
+		return err == nil && identity == expected
+	}
+	switch op.Action {
+	case "install":
+		if stageJSON != "" {
+			if err := json.Unmarshal([]byte(stageJSON), &stage); err != nil {
+				return err
+			}
+		}
+		if err := laravelrust.CleanupStage(id, stage); err != nil {
+			return err
+		}
+		if receipt, err := laravelrust.Installation(op.Version); err == nil && receipt.ManifestSHA256 == manifest {
+			if err := laravelrust.Ready(ctx, op.Version); err != nil {
+				return err
+			}
+			if err := laravelrust.SyncDirectory(laravelrust.CompilerRoot); err != nil {
+				return err
+			}
+			failure = nil
+		} else if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	case "set_default":
+		if version, err := laravelrust.DefaultVersion(database.DB); err == nil && version == op.Version && matches() {
+			failure = nil
+		}
+	case "select":
+		if version, err := laravelrust.SiteVersion(database.DB, op.SiteID); err == nil && version == op.Version && matches() {
+			failure = nil
+		}
+	case "remove":
+		_, err := os.Lstat(filepath.Join(laravelrust.CompilerRoot, op.Version))
+		if os.IsNotExist(err) {
+			if err := finishRetirement(id, expected, phase); err != nil {
+				return err
+			}
+			failure = nil
+		} else if err != nil {
+			return err
+		}
+	}
+	return finish(id, failure)
 }
 
 func admitHost(ctx context.Context) (func(), error) {

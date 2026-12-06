@@ -14,6 +14,7 @@
         <AppButton :disabled="busy || !canInstall" @click="change({ action: 'install', version: choice })">Install version</AppButton>
       </div>
     </div>
+    <p v-if="status?.catalog_warning" class="mb-3 text-sm text-amber-700 dark:text-amber-400">{{ status.catalog_warning }}</p>
     <ErrorAlert v-if="error" class="mb-3" :message="error" />
     <AppButton v-if="error" variant="secondary" class="mb-3" :disabled="busy" @click="reload">Try again</AppButton>
     <p v-if="status?.build_tools_error" class="mb-3 text-sm text-amber-700 dark:text-amber-400">{{ status.build_tools_error }}</p>

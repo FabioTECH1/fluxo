@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,7 +22,8 @@ func TestBuildPlanSelectsWorkspaceDefaultAndDeclaredBinary(t *testing.T) {
 			{ID: dependency, Name: "laravel-rust", Version: "0.2.0", Source: "registry+https://github.com/rust-lang/crates.io-index"},
 		},
 	}
-	m.Resolve.Nodes = []cargoNode{{ID: app, Dependencies: []string{dependency}}, {ID: dependency, Features: []string{"database-mysql", "database-postgres", "database-sqlite"}}}
+	m.Resolve.Root = "a-nonvirtual-workspace-root"
+	m.Resolve.Nodes = []cargoNode{{ID: app, Deps: []cargoDependency{{Pkg: dependency, Kinds: []cargoDependencyKind{{Kind: "normal"}}}}}}
 	run := func(db, want string) {
 		t.Helper()
 		s, err := json.Marshal(m)
@@ -29,7 +31,7 @@ func TestBuildPlanSelectsWorkspaceDefaultAndDeclaredBinary(t *testing.T) {
 			t.Fatal(err)
 		}
 		var result bytes.Buffer
-		err = BuildPlan(bytes.NewReader(s), &result, "1.100.1", db)
+		err = BuildPlan(bytes.NewReader(s), &result, "1.100.1")
 		if want != "" {
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("BuildPlan(%s) = %q, %v", db, result.String(), err)
@@ -43,8 +45,9 @@ func TestBuildPlanSelectsWorkspaceDefaultAndDeclaredBinary(t *testing.T) {
 	for _, driver := range []string{"", "postgres", "mysql", "sqlite"} {
 		run(driver, "")
 	}
-	m.Resolve.Nodes[1].Features = []string{"database-postgres"}
-	run("mysql", "database-mysql")
+	m.Resolve.Nodes[0].Deps[0].Kinds[0].Kind = "dev"
+	run("mysql", "no default Cargo application")
+	m.Resolve.Nodes[0].Deps[0].Kinds[0].Kind = "normal"
 	m.Packages[0].DefaultRun = "unknown"
 	run("", "default-run must name")
 	m.Packages[0].DefaultRun = ""
@@ -86,5 +89,101 @@ func TestDBFeatureUsesRustConnectionSchemes(t *testing.T) {
 	}
 	if _, err := DatabaseFeature("https://example.test"); err == nil {
 		t.Fatal("unsupported database scheme accepted")
+	}
+}
+
+func TestRustCargoUsesSelectedNormalTargetFeatures(t *testing.T) {
+	cargo := os.Getenv("FLUXO_TEST_CARGO")
+	if cargo == "" {
+		t.Skip("set FLUXO_TEST_CARGO to an exact local Cargo executable")
+	}
+	root := t.TempDir()
+	assetFile(t, root, "Cargo.toml", `[package]
+name = "root-tool"
+version = "0.1.0"
+edition = "2021"
+[workspace]
+members = ["web", "other"]
+default-members = ["web"]
+resolver = "2"
+`)
+	assetFile(t, root, "src/main.rs", "fn main() {}")
+	manifest := `[package]
+name = "web"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+renamed = { package = "laravel-rust", version = "0.2", features = ["database-postgres"] }
+[dev-dependencies]
+renamed = { package = "laravel-rust", version = "0.2", features = ["database-mysql"] }
+[build-dependencies]
+renamed = { package = "laravel-rust", version = "0.2", features = ["database-sqlite"] }
+[target.'cfg(windows)'.dependencies]
+renamed = { package = "laravel-rust", version = "0.2", features = ["database-mysql"] }
+`
+	assetFile(t, root, "web/Cargo.toml", manifest)
+	assetFile(t, root, "web/src/main.rs", "fn main() {}")
+	assetFile(t, root, "other/Cargo.toml", `[package]
+name = "other"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+laravel-rust = { version = "0.2", features = ["database-mysql"] }
+`)
+	assetFile(t, root, "other/src/main.rs", "fn main() {}")
+	assetFile(t, root, "vendor/laravel-rust/Cargo.toml", `[package]
+name = "laravel-rust"
+version = "0.2.0"
+edition = "2021"
+[features]
+database-mysql = []
+database-postgres = []
+database-sqlite = []
+`)
+	assetFile(t, root, "vendor/laravel-rust/src/lib.rs", "")
+	assetFile(t, root, "vendor/laravel-rust/.cargo-checksum.json", `{"package":null,"files":{}}`)
+	assetFile(t, root, ".cargo/config.toml", `[source.crates-io]
+replace-with = "fixture"
+[source.fixture]
+directory = "vendor"
+`)
+	run := func(args ...string) []byte {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), cargo, args...)
+		cmd.Dir = root
+		cmd.Env = []string{"HOME=" + root, "PATH=" + filepath.Dir(cargo) + ":/usr/bin:/bin", "CARGO_HOME=" + filepath.Join(root, "cargo-home")}
+		data, err := cmd.Output()
+		if err != nil {
+			if failed, ok := err.(*exec.ExitError); ok {
+				t.Fatalf("cargo %v: %s", args, failed.Stderr)
+			}
+			t.Fatal(err)
+		}
+		return data
+	}
+	run("generate-lockfile", "--offline")
+	target, _, err := HostTarget()
+	if err != nil {
+		t.Skip(err)
+	}
+	metadata := run("metadata", "--format-version", "1", "--offline", "--locked", "--filter-platform", target)
+	var plan bytes.Buffer
+	if err := BuildPlan(bytes.NewReader(metadata), &plan, "1.100.1"); err != nil || plan.String() != "web\nweb\n0.2.0\nweb\n" {
+		t.Fatalf("selected wrong nonvirtual workspace member: %q, %v", plan.String(), err)
+	}
+	tree := run("tree", "--locked", "--offline", "--quiet", "--target", target, "--package", "web", "--edges", "normal", "--depth", "1", "--prefix", "none", "--format", "{p}|{f}")
+	// Cargo's directory-source replacement annotates display paths. The
+	// production parser requires the exact crates.io identity from metadata.
+	lines := strings.ReplaceAll(string(tree), " ("+filepath.Join(root, "vendor/laravel-rust")+")", "")
+	if err := ValidateSelectedFeatures(strings.NewReader(lines), "0.2.0", "postgres"); err != nil {
+		t.Fatalf("%v: %s", err, lines)
+	}
+	for _, driver := range []string{"mysql", "sqlite"} {
+		if err := ValidateSelectedFeatures(strings.NewReader(lines), "0.2.0", driver); err == nil {
+			t.Fatalf("unselected %s feature accepted: %s", driver, lines)
+		}
+	}
+	if !strings.Contains(PrepareRelease, `export RUSTC_WRAPPER="" RUSTC_WORKSPACE_WRAPPER=""`) {
+		t.Fatal("managed Cargo wrappers were not disabled")
 	}
 }

@@ -66,7 +66,7 @@ func Command(path string, port int, worker bool) string {
 }
 
 func SchedulerCommand(path string) string {
-	path = RuntimePath(path)
+	path = filepath.Join(path, ReleaseDirectory, "scheduler-current")
 	return fmt.Sprintf("cd %s && exec /usr/bin/env APP_BASE_PATH=%s ./app schedule:run", path, path)
 }
 

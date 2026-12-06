@@ -22,6 +22,21 @@ import (
 
 var runtimeMu sync.Mutex
 
+var generateRoleUnit = daemon.GenerateServiceFile
+var reloadRoleUnits = daemon.Reload
+var removeRoleUnit = daemon.Delete
+
+func deleteNewRustRole(id, siteID int, kind string, original error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if cleanup := removeRoleUnit(ctx, id); cleanup != nil {
+		_, persistErr := database.DB.Exec("UPDATE daemons SET status='rust_setup_failed' WHERE id=? AND site_id=? AND managed_kind=?", id, siteID, kind)
+		return errors.Join(original, cleanup, persistErr)
+	}
+	_, err := database.DB.Exec("DELETE FROM daemons WHERE id=? AND site_id=? AND managed_kind=?", id, siteID, kind)
+	return errors.Join(original, err)
+}
+
 type Site struct {
 	Path    string
 	Port    int
@@ -48,7 +63,7 @@ func Load(siteID int) (Site, error) {
 
 func HasRole(siteID int, kind string) bool {
 	var count int
-	return database.DB.QueryRow("SELECT COUNT(*) FROM daemons WHERE site_id=? AND managed_kind=?", siteID, kind).Scan(&count) == nil && count > 0
+	return database.DB.QueryRow("SELECT COUNT(*) FROM daemons WHERE site_id=? AND managed_kind=? AND (managed_kind!='laravel_rust_queue' OR status NOT IN ('rust_setup_pending','rust_setup_failed'))", siteID, kind).Scan(&count) == nil && count > 0
 }
 
 func (s Site) Kinds() (app, queue string) {
@@ -74,7 +89,7 @@ func (s Site) ArtifactPath() string {
 
 func roleIDs(siteID int, config Site) ([]int, error) {
 	app, worker := config.Kinds()
-	rows, err := database.DB.Query("SELECT id FROM daemons WHERE site_id=? AND managed_kind IN (?,?) ORDER BY CASE managed_kind WHEN ? THEN 0 ELSE 1 END", siteID, app, worker, app)
+	rows, err := database.DB.Query("SELECT id FROM daemons WHERE site_id=? AND managed_kind IN (?,?) AND (managed_kind!='laravel_rust_queue' OR status NOT IN ('rust_setup_pending','rust_setup_failed')) ORDER BY CASE managed_kind WHEN ? THEN 0 ELSE 1 END", siteID, app, worker, app)
 	if err != nil {
 		return nil, err
 	}
@@ -112,8 +127,12 @@ func ensureRole(ctx context.Context, siteID int, config Site, worker bool) (int,
 	}
 	created := false
 	if count == 0 {
+		status := "stopped"
+		if kind == laravelrust.QueueKind {
+			status = "rust_setup_pending"
+		}
 		result, err := database.DB.Exec(`INSERT INTO daemons(site_id,name,managed_kind,command,directory,user,instances,status,start_seconds,stop_seconds,stop_signal,restart_on_deploy)
-VALUES(?,?,?,?,?,'fluxo',1,'stopped',1,60,'SIGTERM',1)`, siteID, name, kind, command, directory)
+VALUES(?,?,?,?,?,'fluxo',1,?,1,60,'SIGTERM',1)`, siteID, name, kind, command, directory, status)
 		if err != nil {
 			return 0, err
 		}
@@ -123,19 +142,26 @@ VALUES(?,?,?,?,?,'fluxo',1,'stopped',1,60,'SIGTERM',1)`, siteID, name, kind, com
 		}
 		id, created = int(value), true
 	}
-	if _, err := database.DB.Exec(`UPDATE daemons SET command=?,directory=?,user='fluxo',instances=1,
-start_seconds=1,stop_seconds=60,stop_signal='SIGTERM',restart_on_deploy=1 WHERE id=?`, command, directory, id); err != nil {
-		return 0, err
-	}
-	if err := daemon.GenerateServiceFile(id, command, directory, "fluxo", 1, 60, "SIGTERM"); err != nil {
-		if created {
-			_, _ = database.DB.Exec("DELETE FROM daemons WHERE id=?", id)
+	fail := func(err error) (int, error) {
+		if created && config.AppType == laravelrust.AppType {
+			return 0, deleteNewRustRole(id, siteID, kind, err)
 		}
 		return 0, err
 	}
-	if err := daemon.Reload(ctx); err != nil {
-		return 0, err
+	if _, err := database.DB.Exec(`UPDATE daemons SET command=?,directory=?,user='fluxo',instances=1,
+start_seconds=1,stop_seconds=60,stop_signal='SIGTERM',restart_on_deploy=1 WHERE id=?`, command, directory, id); err != nil {
+		return fail(err)
 	}
+	if err := generateRoleUnit(id, command, directory, "fluxo", 1, 60, "SIGTERM"); err != nil {
+		if created && config.AppType != laravelrust.AppType {
+			_, _ = database.DB.Exec("DELETE FROM daemons WHERE id=?", id)
+		}
+		return fail(err)
+	}
+	if err := reloadRoleUnits(ctx); err != nil {
+		return fail(err)
+	}
+
 	return id, nil
 }
 
@@ -277,13 +303,7 @@ func SetWorker(ctx context.Context, siteID int, enabled bool) error {
 		if !createdRustWorker {
 			return startup
 		}
-		recovery, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := daemon.Delete(recovery, id); err != nil {
-			return errors.Join(startup, fmt.Errorf("cleanup of failed Rust worker: %w", err))
-		}
-		_, err := database.DB.Exec("DELETE FROM daemons WHERE id=? AND site_id=? AND managed_kind=?", id, siteID, workerKind)
-		return errors.Join(startup, err)
+		return deleteNewRustRole(id, siteID, workerKind, startup)
 	}
 	id, err := ensureRole(ctx, siteID, config, true)
 	if err != nil {
@@ -298,7 +318,10 @@ func SetWorker(ctx context.Context, siteID int, enabled bool) error {
 		return rollbackWorker(id, err)
 	}
 	_, err = database.DB.Exec("UPDATE daemons SET status='active' WHERE id=?", id)
-	return err
+	if err != nil {
+		return rollbackWorker(id, err)
+	}
+	return nil
 }
 
 func RunCommand(ctx context.Context, config Site, args ...string) (string, error) {

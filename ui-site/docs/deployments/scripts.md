@@ -48,7 +48,7 @@ Do not clone the repository, switch the `current` symlink, restart the managed N
 | `FLUXO_PHP_VERSION` | Site PHP version |
 | `FLUXO_PHP` | Version-specific PHP executable |
 | `FLUXO_COMPOSER` | Composer invoked with the site PHP version |
-| `FLUXO_APP_TYPE` | `laravel`, `laravel-go`, `php`, `wordpress`, `node`, `python`, or `html` |
+| `FLUXO_APP_TYPE` | `laravel`, `laravel-go`, `laravel-rust`, `php`, `wordpress`, `node`, `python`, or `html` |
 | `FLUXO_APP_PORT` | Internal Laravel Go, Laravel Rust, Node.js, Python, or Octane port when applicable |
 
 Node sites additionally receive package-manager, install, build, start, preset, mode, and static-output variables.

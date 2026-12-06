@@ -56,3 +56,17 @@ func TestRustFeatureUsesOuterSiteGateWithoutRecursiveLock(t *testing.T) {
 		t.Fatalf("expected unsupported Rust feature, got %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestRustCheckRequiresEmptyObjectAndApplyDistinctUUIDs(t *testing.T) {
+	s := NewServer(nil, t.TempDir(), false)
+	for _, test := range []struct{ suffix, body string }{
+		{"check", "null"},
+		{"apply", `{"plan_id":"00000000-0000-4000-8000-000000000001","request_id":"00000000-0000-4000-8000-000000000001"}`},
+	} {
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/server/rust/updates/"+test.suffix, strings.NewReader(test.body)))
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s accepted invalid body: %d", test.suffix, w.Code)
+		}
+	}
+}

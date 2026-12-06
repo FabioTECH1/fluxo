@@ -44,3 +44,27 @@ func TestRustSchemaRejectsLostDataForExistingRustSites(t *testing.T) {
 		t.Fatal("lost Rust compiler state was accepted")
 	}
 }
+
+func TestMixedCasePartialRustSchemaIsNotAdopted(t *testing.T) {
+	path := publishedPreGoDatabase(t)
+	db, err := sql.Open("sqlite", baseConnectionString(path, "rwc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE RUST_TOOLCHAIN_DEFAULT(legacy TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if err := InitBaseDB(path); err == nil {
+		t.Fatal("partial Rust extension adopted")
+	}
+	db, err = sql.Open("sqlite", baseConnectionString(path, "ro"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='rust_site_compilers'").Scan(&count); err != nil || count != 0 {
+		t.Fatal("refusal wrote sibling Rust tables")
+	}
+}

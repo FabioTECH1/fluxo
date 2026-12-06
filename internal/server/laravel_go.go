@@ -14,7 +14,6 @@ import (
 	"fluxo/internal/services/cron"
 	"fluxo/internal/services/laravelgo"
 	"fluxo/internal/services/laravelgoruntime"
-	"fluxo/internal/services/laravelrust"
 	sitepkg "fluxo/internal/services/site"
 )
 
@@ -139,36 +138,24 @@ func (s *Server) setLaravelGoScheduler(w http.ResponseWriter, r *http.Request, s
 		http.Error(w, "Invalid Laravel Go site", 409)
 		return
 	}
-	name, command, language := laravelgo.SchedulerName, laravelgo.SchedulerCommand(config.Path), "Go"
-	if config.AppType == laravelrust.AppType {
-		name, command, language = laravelrust.SchedulerName, laravelrust.SchedulerCommand(config.Path), "Rust"
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
 	if enabled {
-		var available bool
-		if config.AppType == laravelrust.AppType {
-			if release, err := laravelrust.ActiveRelease(config.Path); err == nil {
-				capabilities, err := laravelrust.InspectRelease(release)
-				available = err == nil && capabilities.Scheduler
-			}
-		} else {
-			capabilities, err := laravelgo.DetectCapabilities(laravelgo.RuntimePath(config.Path))
-			available = laravelgo.Enabled() && err == nil && capabilities.Scheduler
-		}
-		if !available {
-			http.Error(w, "Deploy a supported Laravel "+language+" artifact first", 409)
+		capabilities, err := laravelgo.DetectCapabilities(laravelgo.RuntimePath(config.Path))
+		if !laravelgo.Enabled() || err != nil || !capabilities.Scheduler {
+			http.Error(w, "Deploy a supported Laravel Go artifact first", 409)
 			return
 		}
+		command := laravelgo.SchedulerCommand(config.Path)
 		result, err := database.DB.Exec(`INSERT INTO crons(site_id,name,expression,command,user)
-SELECT ?,?,'* * * * *',?,'fluxo' WHERE NOT EXISTS(SELECT 1 FROM crons WHERE site_id=? AND name=?)`, siteID, name, command, siteID, name)
+SELECT ?,?,'* * * * *',?,'fluxo' WHERE NOT EXISTS(SELECT 1 FROM crons WHERE site_id=? AND name=?)`, siteID, laravelgo.SchedulerName, command, siteID, laravelgo.SchedulerName)
 		if err != nil {
-			http.Error(w, "Failed to save "+language+" scheduler intent", 500)
+			http.Error(w, "Failed to save Go scheduler intent", 500)
 			return
 		}
 		count, err := result.RowsAffected()
 		if err != nil {
-			http.Error(w, "Failed to read "+language+" scheduler intent", 500)
+			http.Error(w, "Failed to read Go scheduler intent", 500)
 			return
 		}
 		if count == 0 {
@@ -177,7 +164,7 @@ SELECT ?,?,'* * * * *',?,'fluxo' WHERE NOT EXISTS(SELECT 1 FROM crons WHERE site
 		}
 		id, err := result.LastInsertId()
 		if err != nil {
-			http.Error(w, "Failed to read "+language+" scheduler identity", 500)
+			http.Error(w, "Failed to read Go scheduler identity", 500)
 			return
 		}
 		err = cron.CreateGuardedApplication(ctx, int(id), siteID, config.Path, "* * * * *", command, func() error {
@@ -185,18 +172,18 @@ SELECT ?,?,'* * * * *',?,'fluxo' WHERE NOT EXISTS(SELECT 1 FROM crons WHERE site
 			return e
 		})
 		if err != nil {
-			message := "" + language + " scheduler publication failed; saved intent was preserved for review"
+			message := "Go scheduler publication failed; saved intent was preserved for review"
 			if errors.Is(err, cron.ErrNoGuardedRegistration) {
-				message = "" + language + " scheduler was refused before publication; unpublished intent was discarded"
+				message = "Go scheduler was refused before publication; unpublished intent was discarded"
 			}
 			http.Error(w, message+": "+err.Error(), 409)
 			return
 		}
 		w.WriteHeader(201)
 	} else {
-		rows, err := database.DB.Query("SELECT id FROM crons WHERE site_id=? AND name=?", siteID, name)
+		rows, err := database.DB.Query("SELECT id FROM crons WHERE site_id=? AND name=?", siteID, laravelgo.SchedulerName)
 		if err != nil {
-			http.Error(w, "Failed to load "+language+" scheduler", 500)
+			http.Error(w, "Failed to load Go scheduler", 500)
 			return
 		}
 		var ids []int
@@ -212,7 +199,7 @@ SELECT ?,?,'* * * * *',?,'fluxo' WHERE NOT EXISTS(SELECT 1 FROM crons WHERE site
 		}
 		rows.Close()
 		if err != nil {
-			http.Error(w, "Failed to read "+language+" scheduler", 500)
+			http.Error(w, "Failed to read Go scheduler", 500)
 			return
 		}
 		for _, id := range ids {
@@ -221,13 +208,13 @@ SELECT ?,?,'* * * * *',?,'fluxo' WHERE NOT EXISTS(SELECT 1 FROM crons WHERE site
 				return
 			}
 			if _, err = database.DB.Exec("DELETE FROM crons WHERE id=?", id); err != nil {
-				http.Error(w, "Failed to remove "+language+" scheduler record", 500)
+				http.Error(w, "Failed to remove Go scheduler record", 500)
 				return
 			}
 		}
 		w.WriteHeader(204)
 	}
-	LogActivity(siteID, "feature", "Laravel "+language+" scheduler configuration updated")
+	LogActivity(siteID, "feature", "Laravel Go scheduler configuration updated")
 }
 
 func (s *Server) handleGoToolchainInfo(w http.ResponseWriter, r *http.Request) {

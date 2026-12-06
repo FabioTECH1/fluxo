@@ -17,7 +17,7 @@ export CARGO_TARGET_DIR="$FLUXO_SITE_PATH/.fluxo-rust/target/$FLUXO_RUST_VERSION
 export RUSTC="$FLUXO_RUST_BIN/rustc"
 export RUSTDOC="$FLUXO_RUST_BIN/rustdoc"
 export PATH="$FLUXO_RUST_BIN:/usr/local/bin:/usr/bin:/bin"
-unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
+export RUSTC_WRAPPER="" RUSTC_WORKSPACE_WRAPPER=""
 
 test -f "$FLUXO_SITE_PATH/.env"
 test ! -L "$FLUXO_SITE_PATH/.env"
@@ -31,11 +31,13 @@ ln -s "$FLUXO_SITE_PATH/.env" "$FLUXO_ARTIFACT_PATH/.env"
 ln -s "$FLUXO_SITE_PATH/storage" "$FLUXO_ARTIFACT_PATH/storage"
 
 plan="$("$FLUXO_RUST_BIN/cargo" metadata --format-version 1 --locked --quiet --filter-platform "$FLUXO_RUST_TARGET" |
-  "$FLUXO_RUST_HELPER" laravel-rust-build-plan "$FLUXO_RUST_VERSION" "$FLUXO_RUST_DATABASE_FEATURE")"
+  "$FLUXO_RUST_HELPER" laravel-rust-build-plan "$FLUXO_RUST_VERSION")"
 mapfile -t cargo_plan <<< "$plan"
 test "${#cargo_plan[@]}" -eq 4
 export FLUXO_RUST_PROJECT="${cargo_plan[3]}"
 export FLUXO_RUST_PACKAGE="${cargo_plan[0]}" FLUXO_RUST_BINARY="${cargo_plan[1]}"
+"$FLUXO_RUST_BIN/cargo" tree --locked --quiet --target "$FLUXO_RUST_TARGET"   --package "$FLUXO_RUST_PACKAGE" --edges normal --depth 1 --prefix none --format '{p}|{f}' |
+  "$FLUXO_RUST_HELPER" laravel-rust-validate-features "${cargo_plan[2]}" "$FLUXO_RUST_DATABASE_FEATURE"
 printf '%s\n' "${cargo_plan[2]}" > "$FLUXO_ARTIFACT_PATH/.fluxo-framework"
 export FLUXO_RUST_FRONTEND=.
 if [ -f "$FLUXO_RUST_PROJECT/package.json" ]; then
@@ -45,6 +47,10 @@ fi
 
 const ApplicationBuildCommands = `# export CARGO_BUILD_JOBS=2 # Optional: change build CPU parallelism.
 
+if [ "$FLUXO_RUST_SSR" = true ] && [ ! -f "$FLUXO_RUST_FRONTEND/package.json" ]; then
+  echo "Inertia SSR requires a frontend package with a build:ssr command" >&2
+  exit 1
+fi
 if [ -f "$FLUXO_RUST_FRONTEND/package.json" ]; then
   cd "$FLUXO_RUST_FRONTEND"
   if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
@@ -52,7 +58,12 @@ if [ -f "$FLUXO_RUST_FRONTEND/package.json" ]; then
   else
     npm install --no-audit --no-fund
   fi
-  npm run --if-present build
+  if [ "$FLUXO_RUST_SSR" = true ]; then
+    "$FLUXO_RUST_HELPER" laravel-rust-prepare-assets "$FLUXO_SITE_PATH" "$FLUXO_RUST_FRONTEND"
+    npm run build:ssr
+  else
+    npm run --if-present build
+  fi
   cd "$FLUXO_SITE_PATH"
 fi
 
@@ -65,23 +76,7 @@ printf 'Rust compilation completed.\n'
 printf '\nCopying release files...\n'
 install -m 0755 "$CARGO_TARGET_DIR/$FLUXO_RUST_TARGET/release/$FLUXO_RUST_BINARY" "$FLUXO_ARTIFACT_PATH/app"
 mkdir -p "$FLUXO_ARTIFACT_PATH/public"
-for directory in public resources/views; do
-  mkdir -p "$FLUXO_ARTIFACT_PATH/$directory"
-  if [ -d "$directory" ]; then
-    cp -a "$directory/." "$FLUXO_ARTIFACT_PATH/$directory/"
-  fi
-  if [ "$FLUXO_RUST_PROJECT" != . ] && [ -d "$FLUXO_RUST_PROJECT/$directory" ]; then
-    cp -a "$FLUXO_RUST_PROJECT/$directory/." "$FLUXO_ARTIFACT_PATH/$directory/"
-  fi
-done
-if [ "$FLUXO_RUST_SSR" = true ]; then
-  mkdir -p "$FLUXO_ARTIFACT_PATH/bootstrap/ssr"
-  if [ -d "$FLUXO_RUST_PROJECT/bootstrap/ssr" ]; then
-    cp -a "$FLUXO_RUST_PROJECT/bootstrap/ssr/." "$FLUXO_ARTIFACT_PATH/bootstrap/ssr/"
-  else
-    cp -a bootstrap/ssr/. "$FLUXO_ARTIFACT_PATH/bootstrap/ssr/"
-  fi
-fi`
+"$FLUXO_RUST_HELPER" laravel-rust-copy-assets "$FLUXO_SITE_PATH" "$FLUXO_ARTIFACT_PATH"   "$FLUXO_RUST_PROJECT" "$FLUXO_RUST_FRONTEND" "$FLUXO_RUST_SSR"`
 
 const ApplicationCommands = ApplicationBuildCommands + `
 
@@ -114,5 +109,21 @@ func ActivateRelease() string {
 }
 
 func RestoreRelease() string {
-	return strings.NewReplacer(".fluxo-go", ReleaseDirectory, "FLUXO_GO_PREVIOUS_RELEASE", "FLUXO_RUST_PREVIOUS_RELEASE").Replace(laravelgo.RestoreRelease)
+	return strings.NewReplacer(".fluxo-go", ReleaseDirectory, "FLUXO_GO_PREVIOUS_RELEASE", "FLUXO_RUST_PREVIOUS_RELEASE").Replace(laravelgo.RestoreRelease) + `
+if [ -n "${FLUXO_RUST_PREVIOUS_SCHEDULER:-}" ]; then
+  ln -s "$FLUXO_RUST_PREVIOUS_SCHEDULER" ".scheduler-restore-$FLUXO_RELEASE_ID"
+  mv -Tf ".scheduler-restore-$FLUXO_RELEASE_ID" scheduler-current
+else
+  rm -f scheduler-current
+fi
+`
 }
+
+// The guarded scheduler follows only the health-accepted release. The web
+// pointer has to move earlier so the application can bind its live port.
+const AcceptSchedulerRelease = `set -Eeuo pipefail
+cd "$FLUXO_SITE_PATH/.fluxo-rust"
+test "$(readlink current)" = "releases/$FLUXO_RELEASE_ID"
+ln -s "releases/$FLUXO_RELEASE_ID" ".scheduler-$FLUXO_RELEASE_ID"
+mv -Tf ".scheduler-$FLUXO_RELEASE_ID" scheduler-current
+`

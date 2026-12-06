@@ -1,6 +1,7 @@
 package laravelrust
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"debug/elf"
 	"encoding/json"
@@ -123,10 +124,14 @@ type cargoPackage struct {
 	RustVersion               string `json:"rust_version"`
 	Targets                   []cargoTarget
 }
+type cargoDependency struct {
+	Pkg   string
+	Kinds []cargoDependencyKind `json:"dep_kinds"`
+}
+type cargoDependencyKind struct{ Kind string }
 type cargoNode struct {
-	ID           string
-	Features     []string
-	Dependencies []string
+	ID   string
+	Deps []cargoDependency
 }
 type cargoMetadata struct {
 	Packages                []cargoPackage
@@ -140,7 +145,7 @@ type cargoMetadata struct {
 
 // BuildPlan uses Cargo's resolved workspace and feature graph. It is invoked
 // by the unprivileged build process, never by a privileged package operation.
-func BuildPlan(input io.Reader, output io.Writer, version, database string) error {
+func BuildPlan(input io.Reader, output io.Writer, version string) error {
 	const limit = 24 << 20
 	body, err := io.ReadAll(io.LimitReader(input, limit+1))
 	if err != nil || len(body) > limit {
@@ -151,12 +156,11 @@ func BuildPlan(input io.Reader, output io.Writer, version, database string) erro
 		return errors.New("could not read Cargo workspace metadata")
 	}
 	eligible := map[string]bool{}
-	if m.Resolve.Root != "" {
+	for _, id := range m.WorkspaceDefaultMembers {
+		eligible[id] = true
+	}
+	if len(eligible) == 0 && m.Resolve.Root != "" {
 		eligible[m.Resolve.Root] = true
-	} else {
-		for _, id := range m.WorkspaceDefaultMembers {
-			eligible[id] = true
-		}
 	}
 	nodes := make(map[string]cargoNode, len(m.Resolve.Nodes))
 	for _, node := range m.Resolve.Nodes {
@@ -181,13 +185,17 @@ func BuildPlan(input io.Reader, output io.Writer, version, database string) erro
 		if len(bins) == 0 {
 			continue
 		}
-		var features []string
 		resolved := ""
-		for _, id := range nodes[p.ID].Dependencies {
-			dependency := packages[id]
-			if dependency.Name == "laravel-rust" && dependency.Source == "registry+https://github.com/rust-lang/crates.io-index" {
-				resolved, features = dependency.Version, nodes[id].Features
-				break
+		for _, edge := range nodes[p.ID].Deps {
+			dependency := packages[edge.Pkg]
+			if dependency.Name != "laravel-rust" || dependency.Source != "registry+https://github.com/rust-lang/crates.io-index" {
+				continue
+			}
+			for _, kind := range edge.Kinds {
+				if kind.Kind == "" || kind.Kind == "normal" {
+					resolved = dependency.Version
+					break
+				}
 			}
 		}
 		if resolved == "" {
@@ -218,15 +226,6 @@ func BuildPlan(input io.Reader, output io.Writer, version, database string) erro
 		}
 		if !valid {
 			return errors.New("package.default-run must name a declared binary target")
-		}
-		if database != "" {
-			found := false
-			for _, feature := range features {
-				found = found || feature == "database-"+database
-			}
-			if !found {
-				return fmt.Errorf("Laravel Rust requires Cargo feature database-%s for the site's DATABASE_URL", database)
-			}
 		}
 		candidate, framework = p, resolved
 	}
@@ -348,4 +347,27 @@ func ArtifactDigest(path string) (string, error) {
 		return "", errors.New("could not read the candidate Rust binary")
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+}
+
+func ValidateSelectedFeatures(input io.Reader, framework, driver string) error {
+	scanner := bufio.NewScanner(io.LimitReader(input, 1<<20))
+	for scanner.Scan() {
+		name, features, found := strings.Cut(scanner.Text(), "|")
+		if !found || name != "laravel-rust v"+framework {
+			continue
+		}
+		if driver == "" {
+			return nil
+		}
+		for _, feature := range strings.Split(features, ",") {
+			if feature == "database-"+driver {
+				return nil
+			}
+		}
+		return fmt.Errorf("the selected Rust application needs Cargo feature database-%s for its DATABASE_URL", driver)
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return errors.New("the selected application has no native Laravel Rust runtime dependency")
 }

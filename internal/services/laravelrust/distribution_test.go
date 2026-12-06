@@ -47,12 +47,18 @@ func TestRustComponentExtractsOnlyToolPayload(t *testing.T) {
 		} else {
 			files[1].Linkname = "outside"
 		}
+		const inventory = "file:bin/cargo\n"
+		files = append(files, tar.Header{Name: prefix + "manifest.in", Typeflag: tar.TypeReg, Mode: 0644, Size: int64(len(inventory))})
 		for i := range files {
 			if err := w.WriteHeader(&files[i]); err != nil {
 				t.Fatal(err)
 			}
 			if files[i].Size > 0 {
-				if _, err := w.Write([]byte("x")); err != nil {
+				data := "x"
+				if strings.HasSuffix(files[i].Name, "manifest.in") {
+					data = inventory
+				}
+				if _, err := w.Write([]byte(data)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -68,6 +74,9 @@ func TestRustComponentExtractsOnlyToolPayload(t *testing.T) {
 	dir := t.TempDir()
 	if err := extractComponent(t.Context(), bytes.NewReader(makeArchive(tar.TypeReg)), dir, prefix); err != nil {
 		t.Fatal(err)
+	}
+	if err := extractComponentLimit(t.Context(), bytes.NewReader(makeArchive(tar.TypeReg)), t.TempDir(), prefix, 1024); err == nil {
+		t.Fatal("decompression limit accepted a member boundary")
 	}
 	info, err := os.Stat(filepath.Join(dir, "bin", "cargo"))
 	if err != nil || info.Mode()&os.ModeSetuid != 0 || info.Mode().Perm() != 0755 {

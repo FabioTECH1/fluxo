@@ -18,7 +18,7 @@ func (*LaravelRustApp) DefaultDeployScript(_, _, _ string) string {
 }
 
 func (*LaravelRustApp) DefaultEnv(req ProvisionRequest) string {
-	var databaseURL string
+	var databaseURL, connection string
 	session, cache, queue := "cookie", "memory", "sync"
 	if req.DatabaseName != "" {
 		scheme, port := "postgres", "5432"
@@ -28,9 +28,10 @@ func (*LaravelRustApp) DefaultEnv(req ProvisionRequest) string {
 		u := url.URL{Scheme: scheme, Host: "127.0.0.1:" + port, Path: "/" + req.DatabaseName,
 			User: url.UserPassword(req.DatabaseUser, req.DatabasePassword)}
 		databaseURL = strings.ReplaceAll(u.String(), "'", "%27")
+		connection = scheme
 		session, cache, queue = "database", "database", "database"
 	}
-	return fmt.Sprintf("APP_NAME=Fluxo\nAPP_ENV=production\nAPP_DEBUG=false\nAPP_KEY=\nAPP_URL=http://%s\nDATABASE_URL='%s'\nSERVER_HOST=127.0.0.1\nSERVER_PORT=%d\nLOG_CHANNEL=stderr\nSESSION_DRIVER=%s\nCACHE_STORE=%s\nQUEUE_CONNECTION=%s\n", req.Domain, databaseURL, req.AppPort, session, cache, queue)
+	return fmt.Sprintf("APP_NAME=Fluxo\nAPP_ENV=production\nAPP_DEBUG=false\nAPP_KEY=\nAPP_URL=http://%s\nDATABASE_URL='%s'\nDB_CONNECTION=%s\nSERVER_HOST=127.0.0.1\nSERVER_PORT=%d\nLOG_CHANNEL=stderr\nSESSION_DRIVER=%s\nCACHE_STORE=%s\nQUEUE_CONNECTION=%s\n", req.Domain, databaseURL, connection, req.AppPort, session, cache, queue)
 }
 
 func (app *LaravelRustApp) initialEnvironment(root *os.Root, req ProvisionRequest) (string, error) {

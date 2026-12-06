@@ -18,6 +18,7 @@ const { addToast } = useToast();
 const state = ref<{
   scheduler_available?: boolean;
   scheduler_enabled?: boolean;
+  scheduler_pending?: boolean;
   queue_worker_available?: boolean;
   queue_worker_enabled?: boolean;
   maintenance_available?: boolean;
@@ -36,7 +37,8 @@ const controls = computed<LaravelFeatureControl[]>(() => {
     if (!available && !enabled) return;
     list.push({ id, label, description: '', enabled: !!enabled, disabled: busy.value });
   };
-  add('scheduler', 'Scheduler', features.scheduler_available, features.scheduler_enabled);
+  add('scheduler', 'Scheduler', features.scheduler_available || features.scheduler_pending, features.scheduler_enabled);
+  if (features.scheduler_pending && list[0]?.id === 'scheduler') list[0].label = 'Scheduler (publication pending)';
   add('queueWorker', 'Queue Worker', features.queue_worker_available, features.queue_worker_enabled);
   add('maintenance', 'Maintenance mode', features.maintenance_available, features.in_maintenance);
   return list;

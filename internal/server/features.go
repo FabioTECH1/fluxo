@@ -27,7 +27,7 @@ func (s *Server) handleGetFeatures() http.HandlerFunc {
 		}
 
 		if appType == laravelrust.AppType {
-			writeLaravelRustFeatures(w, siteID, sitePath, deploymentStrategy)
+			writeLaravelRustFeatures(r.Context(), w, siteID, sitePath, deploymentStrategy)
 			return
 		}
 		if appType == laravelgo.AppType {

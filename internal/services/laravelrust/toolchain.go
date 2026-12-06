@@ -1,6 +1,7 @@
 package laravelrust
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -10,11 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"fluxo/internal/safeinput"
 	"fluxo/internal/services/packages"
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
@@ -30,10 +33,30 @@ func DefaultVersion(db *sql.DB) (string, error) {
 }
 
 func Referenced(db *sql.DB, version string) (bool, error) {
+	bootstrap, err := bootstrapVersion()
+	if err != nil {
+		return false, err
+	}
+	if bootstrap == version {
+		return true, nil
+	}
 	var used bool
-	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM rust_site_compilers p JOIN sites s ON s.id=p.site_id WHERE p.version=?)
-		OR EXISTS(SELECT 1 FROM rust_deployment_compilers p JOIN deployments d ON d.id=p.deployment_id WHERE p.version=?)`, version, version).Scan(&used)
-	return used, err
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM rust_site_compilers p JOIN sites s ON s.id=p.site_id
+		WHERE p.version=? OR p.previous_version=?)
+		OR EXISTS(SELECT 1 FROM rust_deployment_compilers p JOIN deployments d ON d.id=p.deployment_id
+		WHERE p.version=? AND d.status IN ('running','success'))`, version, version, version).Scan(&used)
+	if err != nil || used {
+		return used, err
+	}
+	return releaseReferences(db, version)
+}
+
+func RollbackVersion(db *sql.DB, siteID int, deployID int64, commit string) (string, error) {
+	var version string
+	err := db.QueryRow(`SELECT r.version FROM rust_rollback_targets t
+		JOIN deployments d ON d.id=t.target_id JOIN rust_deployment_compilers r ON r.deployment_id=d.id
+		WHERE t.deployment_id=? AND d.site_id=? AND d.commit_hash=? AND d.status='success'`, deployID, siteID, commit).Scan(&version)
+	return version, err
 }
 
 func Installation(version string) (Distribution, error) {
@@ -41,10 +64,8 @@ func Installation(version string) (Distribution, error) {
 		return Distribution{}, errors.New("invalid Rust compiler version")
 	}
 	directory := filepath.Join(CompilerRoot, version)
-	for _, p := range []string{"/opt", "/opt/fluxo", CompilerRoot, directory, filepath.Join(directory, "bin"), filepath.Join(directory, "lib")} {
-		if err := SafeDirectory(p); err != nil {
-			return Distribution{}, err
-		}
+	if err := safeCompilerTree(directory); err != nil {
+		return Distribution{}, err
 	}
 	root, err := os.OpenRoot(directory)
 	if err != nil {
@@ -56,18 +77,23 @@ func Installation(version string) (Distribution, error) {
 		return Distribution{}, err
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != 0 || info.Mode().Perm()&0022 != 0 {
+	if !ok || stat.Uid != 0 || info.Mode().Perm() != 0644 || stat.Nlink != 1 {
 		return Distribution{}, errors.New("unsafe Rust release receipt")
 	}
-	data, err := readRegular(root, "fluxo-release.json", 16<<10)
+	data, err := readRegular(root, "fluxo-release.json", maxReceipt)
 	if err != nil {
 		return Distribution{}, err
 	}
-	target, _, err := HostTarget()
 	var receipt Distribution
-	if err != nil || json.Unmarshal(data, &receipt) != nil || receipt.Version != version || receipt.Target != target ||
-		len(receipt.ManifestSHA256) != 64 || len(receipt.Components) != 3 {
+	if json.Unmarshal(data, &receipt) != nil || receipt.Version != version {
 		return Distribution{}, errors.New("invalid Rust release receipt")
+	}
+	canonical, err := json.Marshal(receipt)
+	if err != nil || !bytes.Equal(append(canonical, '\n'), data) {
+		return Distribution{}, errors.New("Rust release receipt is not canonical")
+	}
+	if err := checkReceipt(receipt); err != nil {
+		return Distribution{}, err
 	}
 	return receipt, nil
 }
@@ -75,6 +101,9 @@ func Installation(version string) (Distribution, error) {
 func Ready(ctx context.Context, version string) error {
 	receipt, err := Installation(version)
 	if err != nil {
+		return err
+	}
+	if err := verifiedPayload(filepath.Join(CompilerRoot, version), receipt); err != nil {
 		return err
 	}
 	return inspectCompiler(ctx, filepath.Join(CompilerRoot, version), version, receipt.Target)
@@ -219,19 +248,63 @@ func SelectBootstrap(version string) error {
 }
 
 type Identity struct {
-	Device, Inode uint64
-	ReceiptSHA256 [32]byte
+	Device, Inode, ReceiptInode uint64
+	ReceiptSHA256               [32]byte
+}
+
+func verifiedPayload(directory string, receipt Distribution) error {
+	if err := safeCompilerTree(directory); err != nil {
+		return err
+	}
+	files, err := managedPayload(directory, 0, false)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(files, receipt.Payload) {
+		return errors.New("managed Rust payload differs from its verified receipt")
+	}
+	return nil
 }
 
 func InstallationIdentity(version string) (Identity, error) {
-	if _, err := Installation(version); err != nil {
+	receipt, err := Installation(version)
+	if err != nil {
 		return Identity{}, err
 	}
-	return managedReceiptIdentity(filepath.Join(CompilerRoot, version))
+	dir := filepath.Join(CompilerRoot, version)
+	if err := verifiedPayload(dir, receipt); err != nil {
+		return Identity{}, err
+	}
+	return managedReceiptIdentity(dir)
 }
 
-// RetiredIdentity checks the inode and receipt behind a known operation's
-// private retirement path without executing a compiler from it.
+func QuickReady(version string, receipt Distribution) bool {
+	root, err := openDirectory(filepath.Join(CompilerRoot, version))
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	for _, file := range receipt.Payload {
+		if file.Path != "bin/cargo" && file.Path != "bin/rustc" && !strings.Contains(file.Path, "/libcore-") && !strings.Contains(file.Path, "/libstd-") {
+			continue
+		}
+		handle, err := confinedOpen(root, file.Path, unix.O_RDONLY|unix.O_NONBLOCK, 0)
+		if err != nil {
+			return false
+		}
+		info, err := handle.Stat()
+		handle.Close()
+		if err != nil || !info.Mode().IsRegular() || info.Size() != file.Size || uint32(info.Mode().Perm()) != file.Mode {
+			return false
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || st.Uid != 0 || st.Nlink != 1 {
+			return false
+		}
+	}
+	return true
+}
+
 func RetiredIdentity(operation string) (Identity, error) {
 	if uuid.Validate(operation) != nil {
 		return Identity{}, errors.New("invalid Rust retirement identity")
@@ -240,7 +313,8 @@ func RetiredIdentity(operation string) (Identity, error) {
 }
 
 func managedReceiptIdentity(directory string) (Identity, error) {
-	if err := SafeDirectory(directory); err != nil {
+	identity, err := directoryIdentity(directory)
+	if err != nil {
 		return Identity{}, err
 	}
 	root, err := os.OpenRoot(directory)
@@ -248,17 +322,58 @@ func managedReceiptIdentity(directory string) (Identity, error) {
 		return Identity{}, err
 	}
 	defer root.Close()
-	info, err := root.Stat(".")
+	receipt, err := readRegular(root, "fluxo-release.json", maxReceipt)
 	if err != nil {
 		return Identity{}, err
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return Identity{}, errors.New("could not read managed compiler identity")
-	}
-	receipt, err := readRegular(root, "fluxo-release.json", 16<<10)
+	info, err := root.Lstat("fluxo-release.json")
 	if err != nil {
 		return Identity{}, err
 	}
-	return Identity{Device: uint64(stat.Dev), Inode: stat.Ino, ReceiptSHA256: sha256.Sum256(receipt)}, nil
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != 0 || st.Nlink != 1 || info.Mode().Perm() != 0644 {
+		return Identity{}, errors.New("unsafe Rust receipt identity")
+	}
+	identity.ReceiptInode = st.Ino
+	identity.ReceiptSHA256 = sha256.Sum256(receipt)
+	return identity, nil
+}
+
+// releaseReferences keeps failed history from pinning a version unless an
+// activation/recovery interruption actually left that artifact selected.
+func releaseReferences(db *sql.DB, version string) (bool, error) {
+	rows, err := db.Query(`SELECT d.id,s.path FROM rust_deployment_compilers p JOIN deployments d ON d.id=p.deployment_id
+		JOIN sites s ON s.id=d.site_id WHERE p.version=? AND d.status='failed'`, version)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var path string
+		if err := rows.Scan(&id, &path); err != nil {
+			return false, err
+		}
+		path, err = safeinput.NormalizeManagedSitePath(path)
+		if err != nil {
+			return false, err
+		}
+		for _, pointer := range []string{"current", "scheduler-current"} {
+			target, err := os.Readlink(filepath.Join(path, ReleaseDirectory, pointer))
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			release, ok := strings.CutPrefix(target, "releases/")
+			if !ok || !releaseID.MatchString(release) {
+				return false, errors.New("cannot verify retained Rust release reference")
+			}
+			if strings.HasSuffix(release, "-"+strconv.FormatInt(id, 10)) {
+				return true, nil
+			}
+		}
+	}
+	return false, rows.Err()
 }

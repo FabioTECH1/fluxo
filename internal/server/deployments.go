@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 
 	"fluxo/internal/database"
 	"fluxo/internal/services/deploy"
+	"fluxo/internal/services/laravelrust"
 )
 
 const deploymentSelectColumns = `id, site_id, commit_hash, commit_message, commit_author, branch,
@@ -95,8 +97,8 @@ func (s *Server) handleRollbackDeployment() http.HandlerFunc {
 
 		// Fetch the target deployment and verify it belongs to this site
 		var commitHash, targetBranch sql.NullString
-		var status string
-		err = database.DB.QueryRow("SELECT status, commit_hash, branch FROM deployments WHERE id = ? AND site_id = ?", depID, siteID).Scan(&status, &commitHash, &targetBranch)
+		var status, appType string
+		err = database.DB.QueryRow("SELECT d.status, d.commit_hash, d.branch, s.app_type FROM deployments d JOIN sites s ON s.id=d.site_id WHERE d.id=? AND d.site_id=?", depID, siteID).Scan(&status, &commitHash, &targetBranch, &appType)
 		if err != nil {
 			http.Error(w, "Deployment not found", http.StatusNotFound)
 			return
@@ -112,6 +114,18 @@ func (s *Server) handleRollbackDeployment() http.HandlerFunc {
 			return
 		}
 
+		if appType == laravelrust.AppType {
+			domainMutationMu.Lock()
+			err := enqueueRustRollback(r.Context(), siteID, depID)
+			domainMutationMu.Unlock()
+			if err != nil {
+				http.Error(w, "The selected Rust deployment could not be retained for rollback", http.StatusConflict)
+				return
+			}
+			deploy.Enqueue(siteID)
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
 		branch := targetBranch.String
 
 		domainMutationMu.Lock()
@@ -351,4 +365,35 @@ func (s *Server) handleDismissDeploymentFailure() http.HandlerFunc {
 		}
 		http.Error(w, "Failed to dismiss deployment failure", http.StatusInternalServerError)
 	}
+}
+
+func enqueueRustRollback(ctx context.Context, siteID, targetID int) error {
+	tx, err := database.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `INSERT INTO deployments(site_id,status,trigger_source,target_commit_hash,branch)
+		SELECT d.site_id, 'pending','rollback',d.commit_hash,d.branch FROM deployments d
+		JOIN sites s ON s.id=d.site_id JOIN rust_deployment_compilers c ON c.deployment_id=d.id
+		WHERE d.id=? AND d.site_id=? AND d.status='success' AND length(d.commit_hash)>0
+		AND s.app_type='laravel-rust' AND COALESCE(s.deletion_status,'')=''`, targetID, siteID)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return sql.ErrNoRows
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO rust_rollback_targets(deployment_id,target_id) VALUES(?,?)", id, targetID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

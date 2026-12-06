@@ -374,7 +374,11 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 	}
 
 	// 4. Run deployment script and managed hooks within the documented limit.
-	deployCtx, cancelDeployment := context.WithTimeout(context.Background(), 10*time.Minute)
+	deadline := 10 * time.Minute
+	if appType == laravelrust.AppType {
+		deadline = 10*time.Minute + rustBuildDeadline + 3*time.Minute
+	}
+	deployCtx, cancelDeployment := context.WithTimeout(context.Background(), deadline)
 	defer cancelDeployment()
 	applicationCommands := ""
 	if managed {
@@ -394,9 +398,6 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 			build = rustBuild[0]
 		}
 		output, err = buildLaravelRust(deployCtx, siteID, deployID, sitePath, targetCommitHash, privKeyPath, applicationCommands, envMap, runScript, build)
-		cancelDeployment()
-		deployCtx, cancelDeployment = context.WithTimeout(context.Background(), 3*time.Minute)
-		defer cancelDeployment()
 	} else if appType == laravelgo.AppType {
 		// Inspect the confirmed checkout before any dependency, frontend or
 		// compiler work, including after a repository-driven version change.
@@ -449,7 +450,13 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 			}
 		}
 	} else if managed {
-		hookOutput, hookErr := runManagedRuntimeHooks(deployCtx, siteID, deployID, strategy, appType, nodeMode, appPort, privKeyPath, envMap)
+		hookCtx := deployCtx
+		cancelHook := func() {}
+		if appType == laravelrust.AppType {
+			hookCtx, cancelHook = context.WithTimeout(deployCtx, 3*time.Minute)
+		}
+		hookOutput, hookErr := runManagedRuntimeHooks(hookCtx, siteID, deployID, strategy, appType, nodeMode, appPort, privKeyPath, envMap)
+		cancelHook()
 		output += hookOutput
 		if hookErr == nil && deployCtx.Err() != nil {
 			hookErr = fmt.Errorf("deployment deadline reached: %w", deployCtx.Err())

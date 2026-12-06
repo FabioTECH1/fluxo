@@ -22,6 +22,9 @@ func installRustToolchain(args []string) error {
 	if os.Geteuid() != 0 || os.Getenv("FLUXO_ENV") != "prod" {
 		return errors.New("Rust compiler installation requires the installed root environment")
 	}
+	if dir := os.Getenv("FLUXO_DATA_DIR"); dir != "" && dir != "/var/lib/fluxo" {
+		return errors.New("Rust installer requires the canonical Fluxo data directory")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	release, err := admitInstallerCompiler(ctx, args, usage)

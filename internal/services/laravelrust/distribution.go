@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto"
 	"crypto/sha256"
+	_ "crypto/sha512"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -23,8 +25,12 @@ import (
 	"time"
 
 	"fluxo/internal/syscmd"
+	"github.com/google/uuid"
 	"github.com/pelletier/go-toml/v2"
 	"golang.org/x/crypto/openpgp"
+	"golang.org/x/crypto/openpgp/armor"
+	"golang.org/x/crypto/openpgp/packet"
+	"golang.org/x/sys/unix"
 )
 
 //go:embed rust-release-key.asc
@@ -58,6 +64,8 @@ type Distribution struct {
 	Version, Target, ManifestSHA256 string
 	CargoVersion                    string
 	Components                      []Component
+	Date                            string
+	Payload                         []PayloadFile
 }
 
 func fetch(ctx context.Context, url string, out io.Writer, max int64) error {
@@ -85,10 +93,71 @@ func verifySignature(data io.Reader, signature []byte) error {
 	if err != nil || len(keys) != 1 || hex.EncodeToString(keys[0].PrimaryKey.Fingerprint[:]) != rustFingerprint {
 		return errors.New("invalid embedded Rust release key")
 	}
-	if _, err := openpgp.CheckArmoredDetachedSignature(keys, data, bytes.NewReader(signature)); err != nil {
+	return verifyReleaseSignature(keys, data, signature, time.Now())
+
+}
+
+func verifyReleaseSignature(keys openpgp.EntityList, data io.Reader, signature []byte, now time.Time) error {
+	block, err := armor.Decode(bytes.NewReader(signature))
+	if err != nil || block.Type != "PGP SIGNATURE" {
+		return errors.New("invalid Rust detached signature")
+	}
+	reader := packet.NewReader(block.Body)
+	value, err := reader.Next()
+	if err != nil {
+		return err
+	}
+	sig, ok := value.(*packet.Signature)
+	if !ok || sig.SigType != packet.SigTypeBinary || sig.IssuerKeyId == nil ||
+		(sig.Hash != crypto.SHA256 && sig.Hash != crypto.SHA384 && sig.Hash != crypto.SHA512) {
+		return errors.New("unsupported Rust detached signature")
+	}
+	if _, err := reader.Next(); !errors.Is(err, io.EOF) {
+		return errors.New("Rust release signature must contain exactly one packet")
+	}
+	if sig.CreationTime.IsZero() || sig.CreationTime.After(now) || expired(now, sig.CreationTime, sig.SigLifetimeSecs) {
+		return errors.New("Rust release signature is expired or not yet valid")
+	}
+	signers := keys.KeysByIdUsage(*sig.IssuerKeyId, packet.KeyFlagSign)
+	if len(signers) != 1 {
+		return errors.New("Rust release signature has an unknown or revoked signer")
+	}
+	signer := signers[0]
+	if !validSigningKey(signer, now, sig.CreationTime) {
+		return errors.New("Rust release signing key is expired, revoked or not yet valid")
+	}
+	hash := sig.Hash.New()
+	if _, err := io.Copy(hash, data); err != nil {
+		return err
+	}
+	if err := signer.PublicKey.VerifySignature(hash, sig); err != nil {
 		return fmt.Errorf("Rust release signature verification failed: %w", err)
 	}
 	return nil
+}
+
+func expired(now, start time.Time, lifetime *uint32) bool {
+	return lifetime != nil && *lifetime != 0 && !now.Before(start.Add(time.Duration(*lifetime)*time.Second))
+}
+
+func validSigningKey(key openpgp.Key, now, signed time.Time) bool {
+	if key.PublicKey.CreationTime.After(signed) || len(key.Entity.Revocations) > 0 ||
+		key.SelfSignature.SigType == packet.SigTypeSubkeyRevocation ||
+		key.SelfSignature.RevocationReason != nil || key.SelfSignature.CreationTime.After(now) ||
+		expired(now, key.PublicKey.CreationTime, key.SelfSignature.KeyLifetimeSecs) ||
+		expired(now, key.SelfSignature.CreationTime, key.SelfSignature.SigLifetimeSecs) {
+		return false
+	}
+	// A subkey cannot outlive its primary identity.
+	for _, primary := range (openpgp.EntityList{key.Entity}).KeysById(key.Entity.PrimaryKey.KeyId) {
+		if primary.PublicKey == key.Entity.PrimaryKey && !primary.PublicKey.CreationTime.After(signed) &&
+			!primary.SelfSignature.CreationTime.After(now) && primary.SelfSignature.RevocationReason == nil &&
+			!expired(now, primary.PublicKey.CreationTime, primary.SelfSignature.KeyLifetimeSecs) &&
+			!expired(now, primary.SelfSignature.CreationTime, primary.SelfSignature.SigLifetimeSecs) {
+			return true
+		}
+	}
+	return false
 }
 
 func SignedManifest(ctx context.Context, channel string) (Distribution, error) {
@@ -140,7 +209,7 @@ func parseManifest(data []byte, channel string) (Distribution, error) {
 	if err != nil {
 		return Distribution{}, err
 	}
-	result := Distribution{Version: version, Target: target, CargoVersion: version}
+	result := Distribution{Version: version, Target: target, CargoVersion: version, Date: manifest.Date}
 	for _, name := range []string{"rustc", "cargo", "rust-std"} {
 		component := manifest.Pkg[name].Target[target]
 		expected := distHost + manifest.Date + "/" + name + "-" + version + "-" + target + ".tar.gz"
@@ -190,45 +259,176 @@ func SyncDirectory(path string) error {
 	return f.Sync()
 }
 
+func checkDistribution(distribution Distribution) error {
+	native, _, err := HostTarget()
+	if err != nil || !ValidVersion(distribution.Version) || distribution.CargoVersion != distribution.Version ||
+		distribution.Target != native || !releaseDate.MatchString(distribution.Date) ||
+		!digestValid(distribution.ManifestSHA256) || len(distribution.Components) != 3 {
+		return errors.New("invalid reviewed Rust distribution")
+	}
+	for i, name := range []string{"rustc", "cargo", "rust-std"} {
+		part := distribution.Components[i]
+		expected := distHost + distribution.Date + "/" + name + "-" + distribution.Version + "-" + native + ".tar.gz"
+		if part.Name != name || part.URL != expected || !digestValid(part.SHA256) {
+			return errors.New("invalid reviewed Rust component")
+		}
+	}
+	return nil
+}
+
+const bootstrapOperation = "7ad19c9a-078d-43b9-b774-276c2fb9ba13"
+
 func InstallDistribution(ctx context.Context, distribution Distribution) error {
+	// The stopped-panel installer has its lease; retain a separate durable file
+	// for its owned stage because the new panel database may not exist yet.
+	path := filepath.Join(CompilerRoot, ".bootstrap-stage.json")
 	if err := ensureCompilerRoot(); err != nil {
 		return err
 	}
-	destination := filepath.Join(CompilerRoot, distribution.Version)
-	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
-		return errors.New("Rust toolchain destination already exists")
-	}
-	stage, err := os.MkdirTemp(CompilerRoot, ".install-")
+	root, err := os.OpenRoot(CompilerRoot)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(stage)
-	for _, component := range distribution.Components {
-		if err := installComponent(ctx, stage, distribution, component); err != nil {
-			return fmt.Errorf("install Rust %s: %w", component.Name, err)
+	raw, readErr := readRegular(root, ".bootstrap-stage.json", 1024)
+	if readErr == nil {
+		info, err := root.Lstat(".bootstrap-stage.json")
+		if err != nil {
+			root.Close()
+			return err
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || st.Uid != 0 || st.Nlink != 1 || info.Mode().Perm() != 0600 {
+			root.Close()
+			return errors.New("unsafe Rust installer stage journal")
 		}
 	}
-	if err := os.Chmod(stage, 0755); err != nil {
+	root.Close()
+	if readErr == nil {
+		var expected Identity
+		if json.Unmarshal(raw, &expected) != nil {
+			return errors.New("invalid Rust installer stage journal")
+		}
+		if err := CleanupStage(bootstrapOperation, expected); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(readErr) {
+		return readErr
+	}
+
+	if err := WriteStageReceipt(path, Identity{}); err != nil {
 		return err
 	}
-	if err := inspectCompiler(ctx, stage, distribution.Version, distribution.Target); err != nil {
-		return err
+	identity, err := StageDistribution(ctx, distribution, bootstrapOperation, func(identity Identity) error { return WriteStageReceipt(path, identity) })
+	if err != nil {
+		if cleanup := CleanupStage(bootstrapOperation, identity); cleanup != nil {
+			return errors.Join(err, cleanup)
+		}
 	}
-	receipt, err := os.OpenFile(filepath.Join(stage, "fluxo-release.json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if remove := os.Remove(path); remove != nil && !os.IsNotExist(remove) {
+		return errors.Join(err, remove)
+	}
+	return errors.Join(err, SyncDirectory(CompilerRoot))
+}
+
+func WriteStageReceipt(path string, identity Identity) error {
+	file, err := os.CreateTemp(CompilerRoot, ".receipt-")
 	if err != nil {
 		return err
 	}
-	err = errors.Join(json.NewEncoder(receipt).Encode(distribution), receipt.Sync(), receipt.Close())
-	if err != nil {
+	defer os.Remove(file.Name())
+	if err := errors.Join(json.NewEncoder(file).Encode(identity), file.Sync(), file.Close()); err != nil {
 		return err
 	}
-	if err := SyncDirectory(stage); err != nil {
-		return err
-	}
-	if err := os.Rename(stage, destination); err != nil {
+	if err := os.Rename(file.Name(), path); err != nil {
 		return err
 	}
 	return SyncDirectory(CompilerRoot)
+}
+
+func CleanupStage(operation string, expected Identity) error {
+	if uuid.Validate(operation) != nil {
+		return errors.New("invalid Rust stage operation")
+	}
+	name := ".install-" + operation
+	if expected.Inode == 0 {
+		// A crash can occur between creating an empty reservation and persisting
+		// its inode. Never traverse a tree that lacks that durable identity.
+		dir := filepath.Join(CompilerRoot, name)
+		if err := safeCompilerTree(dir); os.IsNotExist(err) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if err := os.Remove(dir); err != nil {
+			return err
+		}
+		return SyncDirectory(CompilerRoot)
+	}
+	return RemoveOwnedTree(name, expected)
+}
+
+func StageDistribution(ctx context.Context, distribution Distribution, operation string, bind func(Identity) error) (Identity, error) {
+	var identity Identity
+	if err := checkDistribution(distribution); err != nil {
+		return identity, err
+	}
+	if uuid.Validate(operation) != nil {
+		return identity, errors.New("invalid Rust stage operation")
+	}
+	if err := ensureCompilerRoot(); err != nil {
+		return identity, err
+	}
+	destination := filepath.Join(CompilerRoot, distribution.Version)
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		return identity, errors.New("Rust toolchain destination already exists")
+	}
+	stage := filepath.Join(CompilerRoot, ".install-"+operation)
+	if err := os.Mkdir(stage, 0700); err != nil {
+		return identity, err
+	}
+	identity, err := directoryIdentity(stage)
+	if err != nil {
+		return identity, err
+	}
+	if err := bind(identity); err != nil {
+		return identity, err
+	}
+	if err := SyncDirectory(CompilerRoot); err != nil {
+		return identity, err
+	}
+	for _, part := range distribution.Components {
+		if err := installComponent(ctx, stage, distribution, part); err != nil {
+			return identity, fmt.Errorf("install Rust %s: %w", part.Name, err)
+		}
+	}
+	distribution.Payload, err = managedPayload(stage, 0, true)
+	if err != nil {
+		return identity, err
+	}
+	if err := checkReceipt(distribution); err != nil {
+		return identity, err
+	}
+	if err := os.Chmod(stage, 0755); err != nil {
+		return identity, err
+	}
+	if err := inspectCompiler(ctx, stage, distribution.Version, distribution.Target); err != nil {
+		return identity, err
+	}
+	receipt, err := os.OpenFile(filepath.Join(stage, "fluxo-release.json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err != nil {
+		return identity, err
+	}
+	err = errors.Join(json.NewEncoder(receipt).Encode(distribution), receipt.Sync(), receipt.Close())
+	if err != nil {
+		return identity, err
+	}
+	if err := SyncDirectory(stage); err != nil {
+		return identity, err
+	}
+	if err := unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, destination, unix.RENAME_NOREPLACE); err != nil {
+		return identity, err
+	}
+	return identity, SyncDirectory(CompilerRoot)
 }
 
 func installComponent(ctx context.Context, stage string, distribution Distribution, component Component) error {
@@ -269,42 +469,68 @@ func installComponent(ctx context.Context, stage string, distribution Distributi
 // Extract only tool binaries and libraries from the signed rust-installer
 // payload. No installer scripts, archive links, owner or special modes.
 func extractComponent(ctx context.Context, archive io.Reader, stage, prefix string) error {
+	return extractComponentLimit(ctx, archive, stage, prefix, 2<<30)
+}
+
+func extractComponentLimit(ctx context.Context, archive io.Reader, stage, prefix string, limit int64) error {
 	gz, err := gzip.NewReader(archive)
 	if err != nil {
 		return err
 	}
 	defer gz.Close()
-	tr := tar.NewReader(io.LimitReader(gz, 2<<30))
-	var files int
+	bounded := &io.LimitedReader{R: gz, N: limit + 1}
+	tr := tar.NewReader(bounded)
+	selected := map[string]bool{}
+	var inventory []byte
+	var logical int64
+	count := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		header, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			if files == 0 {
-				return errors.New("Rust archive payload is empty")
-			}
-			return nil
+			break
 		}
 		if err != nil {
 			return err
 		}
-		name := strings.TrimSuffix(header.Name, "/")
-		if !filepath.IsLocal(name) || path.Clean(name) != name || header.Size > 512<<20 {
-			return errors.New("unsafe Rust archive path or size")
+		count++
+		logical += header.Size
+		if count > 20000 || logical > limit || bounded.N <= 1 {
+			return errors.New("Rust archive exceeded expanded limits")
 		}
-		if header.Typeflag != tar.TypeDir && header.Typeflag != tar.TypeReg {
-			return errors.New("Rust archive contains a link or special entry")
+		name := strings.TrimSuffix(header.Name, "/")
+		if !filepath.IsLocal(name) || path.Clean(name) != name || header.Size > 512<<20 ||
+			(header.Typeflag != tar.TypeDir && header.Typeflag != tar.TypeReg) {
+			return errors.New("unsafe Rust archive entry")
+		}
+		for key := range header.PAXRecords {
+			if strings.HasPrefix(key, "GNU.sparse.") {
+				return errors.New("sparse Rust archive entry")
+			}
 		}
 		rel, ok := strings.CutPrefix(name, prefix)
-		if !ok || header.Typeflag == tar.TypeDir || !(strings.HasPrefix(rel, "bin/") || strings.HasPrefix(rel, "lib/") || strings.HasPrefix(rel, "libexec/")) {
+		if !ok || header.Typeflag == tar.TypeDir {
 			continue
 		}
-		files++
-		if files > 20000 {
-			return errors.New("Rust archive contains too many files")
+		if rel == "manifest.in" {
+			if inventory != nil || header.Size > 1<<20 {
+				return errors.New("invalid Rust component inventory")
+			}
+			inventory, err = io.ReadAll(tr)
+			if err != nil {
+				return err
+			}
+			continue
 		}
+		if !payloadPath(rel) {
+			continue
+		}
+		if selected[rel] {
+			return errors.New("duplicate Rust payload")
+		}
+		selected[rel] = true
 		out := filepath.Join(stage, rel)
 		if err := os.MkdirAll(filepath.Dir(out), 0755); err != nil {
 			return err
@@ -317,11 +543,57 @@ func extractComponent(ctx context.Context, archive io.Reader, stage, prefix stri
 		if err != nil {
 			return err
 		}
-		_, copyErr := io.Copy(file, tr)
-		if err := errors.Join(copyErr, file.Sync(), file.Close()); err != nil {
+		_, err = io.Copy(file, tr)
+		if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
 			return err
 		}
 	}
+	// Read through the gzip trailer so a boundary-cut tar stream cannot
+	// masquerade as a complete signed component.
+	if _, err := io.Copy(io.Discard, bounded); err != nil {
+		return err
+	}
+	if bounded.N <= 1 || len(selected) == 0 {
+		return errors.New("Rust archive truncated or missing payload")
+	}
+	return checkComponentInventory(inventory, selected)
+}
+
+func checkComponentInventory(data []byte, files map[string]bool) error {
+	if len(data) == 0 {
+		return errors.New("Rust archive has no component inventory")
+	}
+	covered := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		kind, name, ok := strings.Cut(line, ":")
+		if !ok || !filepath.IsLocal(name) || path.Clean(name) != name || (kind != "file" && kind != "dir") {
+			return errors.New("invalid Rust component inventory entry")
+		}
+		if !payloadPath(name) && name != "bin" && name != "lib" && name != "libexec" {
+			continue
+		}
+		if kind == "file" {
+			if !files[name] {
+				return fmt.Errorf("Rust archive is missing %s", name)
+			}
+			covered[name] = true
+			continue
+		}
+		found := false
+		for file := range files {
+			if strings.HasPrefix(file, name+"/") {
+				covered[file] = true
+				found = true
+			}
+		}
+		if !found {
+			return fmt.Errorf("Rust archive is missing directory %s", name)
+		}
+	}
+	if len(covered) != len(files) {
+		return errors.New("Rust archive contains unlisted runtime payload")
+	}
+	return nil
 }
 
 func inspectCompiler(ctx context.Context, directory, version, target string) error {

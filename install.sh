@@ -4928,9 +4928,10 @@ install_fluxo_binary() {
 
     if [ "${INSTALL_RUST:-false}" = true ]; then
         verify_scheduler_installer_admission
-        installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" rust_toolchain
+        installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" package_install
         echo "Installing the C linker and pinned compiler for Laravel Rust..."
         installer_apt install -y --no-install-recommends gcc libc6-dev
+        installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" binary_install
         local rust_args=(rust-toolchain install)
         if [ -n "$SCHEDULER_LEASE_ID" ]; then
             rust_args+=(--installer-lease "$SCHEDULER_LEASE_ID")

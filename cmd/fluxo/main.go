@@ -76,17 +76,45 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	if len(os.Args) == 4 && os.Args[1] == "laravel-rust-build-plan" {
+	if len(os.Args) == 3 && os.Args[1] == "laravel-rust-build-plan" {
 		if os.Geteuid() == 0 {
 			fmt.Fprintln(os.Stderr, "Rust build inspection must run without root privileges")
 			os.Exit(1)
 		}
-		if err := laravelrust.BuildPlan(os.Stdin, os.Stdout, os.Args[2], os.Args[3]); err != nil {
+		if err := laravelrust.BuildPlan(os.Stdin, os.Stdout, os.Args[2]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
 	}
+	if len(os.Args) > 1 {
+		var err error
+		switch os.Args[1] {
+		case "laravel-rust-prepare-assets":
+			if os.Geteuid() == 0 {
+				os.Exit(2)
+			}
+			err = laravelrust.PrepareAssets(os.Args[2], os.Args[3])
+		case "laravel-rust-copy-assets":
+			if os.Geteuid() == 0 {
+				os.Exit(2)
+			}
+			err = laravelrust.CopyAssets(os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[6] == "true")
+		case "laravel-rust-validate-features":
+			if os.Geteuid() == 0 {
+				os.Exit(2)
+			}
+			err = laravelrust.ValidateSelectedFeatures(os.Stdin, os.Args[2], os.Args[3])
+		default:
+			goto normalStartup
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+normalStartup:
 	if executionMetadata(os.Args[1:]) {
 		return
 	}

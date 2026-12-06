@@ -610,3 +610,29 @@ test('Rust operation notifications reattach after sign-in and ignore an older se
   assert.equal(store.snapshot.value,null);
   assert.deepEqual(removed,[1]);
 });
+
+test('global Rust completion updates one site pin and deduplicates an already discovered operation', async t => {
+  const source=await readFile(new URL('../src/composables/useRustCompilerNotifications.ts',import.meta.url),'utf8');
+  const removed=[],pins=[];
+  const discovered={id:'shared',version:'1.100.1',action:'select',site_id:42,status:'running'};
+  const {useRustCompilerNotifications}=await load(source,{
+    '../api/client':{apiClient:{
+      get:async()=>({ready:true,installed:[],catalog:[],operation:discovered}),
+      rememberRustCompiler:(id,version)=>pins.push([id,version]),
+    }},
+    './useToast':{useToast:()=>({showToast:()=>20,updateToast(){},removeToast:id=>removed.push(id)})},
+  });
+  const store=useRustCompilerNotifications();
+  t.after(()=>store.setSession(''));
+  store.setSession('test-user');
+  await settle();
+  const session=store.session();
+  store.track(discovered,session,21);
+  assert.deepEqual(removed,[21]);
+  store.track({...discovered,status:'completed'},session);
+  assert.deepEqual(pins,[[42,'1.100.1']]);
+  store.setSession('');
+  store.track({...discovered,status:'completed',site_id:99},session,22);
+  assert.deepEqual(pins,[[42,'1.100.1']]);
+  assert.deepEqual(removed,[21,22]);
+});
