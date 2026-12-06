@@ -78,7 +78,15 @@ func ValidateCurrentSchemaMode(ctx context.Context, q SchemaQueryer, collectAll 
 	if e != nil {
 		return e
 	}
+	var rustIndex int
+	if err := q.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name COLLATE NOCASE='idx_rust_retained_deployments'").Scan(&rustIndex); err != nil {
+		return err
+	}
 	for _, x := range objects {
+		if x.name == "idx_rust_retained_deployments" && rustIndex == 0 {
+			// Purely derived index, safe to create after base validation.
+			continue
+		}
 		if missingNetwork && siteNetworkObject(x.name) || wordpressCronTables == 0 && x.name == "wordpress_cron_settings" || missingGo && goToolchainObject(x.name) || missingRust && rustToolchainObject(x.name) {
 			continue
 		}

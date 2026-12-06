@@ -2,10 +2,62 @@ package laravelrust
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestRustCaptureRejectsRuntimeInputDriftAndFinalAliases(t *testing.T) {
+	root := t.TempDir()
+	dest := assetCandidate(t, root, "20261206121212-1")
+	assetFile(t, root, ".env", "DATABASE_URL=mysql://user@localhost/db\nINERTIA_SSR=true\n")
+	assetFile(t, root, "storage/app/private/secret", "private data")
+	for _, name := range []string{".env", "storage"} {
+		if err := os.Symlink(filepath.Join(root, name), filepath.Join(dest, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assetFile(t, dest, "app", "binary fixture")
+	assetFile(t, dest, "bootstrap/ssr/app.js", "fresh bundle")
+	assetFile(t, dest, "public/nested/css", "public")
+	verify := func() error { return VerifyCapturedAssets(root, dest, "mysql", true) }
+	if err := verify(); err != nil {
+		t.Fatal(err)
+	}
+	custom := exec.CommandContext(t.Context(), "/bin/bash", "-c",
+		`printf 'DATABASE_URL=postgres://db/app\nINERTIA_SSR=true\n' > "$1/.env"`, "editable step", root)
+	if err := custom.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(); err == nil || !strings.Contains(err.Error(), "changed database drivers") {
+		t.Fatalf("effective driver drift accepted: %v", err)
+	}
+	assetFile(t, root, ".env", "DATABASE_URL=mysql://another@localhost/db\nINERTIA_SSR=true\nOTHER=allowed\n")
+	if err := verify(); err != nil {
+		t.Fatal(err)
+	}
+	hardlink := filepath.Join(dest, "public/nested/post-copy-alias")
+	if err := os.Link(filepath.Join(root, "storage/app/private/secret"), hardlink); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(); err == nil {
+		t.Fatal("post-copy hard link was accepted")
+	}
+	if err := os.Remove(hardlink); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(dest, "bootstrap/ssr/app.js")
+	if err := os.Remove(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(bundle, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(); err == nil {
+		t.Fatal("directory was accepted as the final SSR bundle")
+	}
+}
 
 func assetFile(t *testing.T, root, name, data string) {
 	t.Helper()

@@ -204,10 +204,12 @@ func recoverRustToolchains(ctx context.Context) {
 		recovery, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		err := rustupdate.Recover(recovery)
 		cancel()
-		if err == nil || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return
 		}
-		log.Printf("Rust toolchain recovery deferred: %v", err)
+		if err != nil {
+			log.Printf("Rust toolchain recovery deferred: %v", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

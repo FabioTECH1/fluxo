@@ -378,6 +378,17 @@ additive Ubuntu package transaction when prerequisites are missing. Finish
 pending system package maintenance first so that only the reviewed linker
 packages and their required package triggers are applied.
 
+The Runtime transaction requires Ubuntu's signed archive indexes and a
+qualified APT hook configuration. Unsupported hooks, signing sources or
+package updates are refused before package work. A supervised service owns
+the transaction through the native result, independently of the web panel.
+An interrupted transaction with an uncertain result requires review before
+Fluxo runs further package maintenance. Fluxo never automatically repeats it.
+
+For an existing Rust checkout, changing the compiler requires Cargo to resolve
+the selected app with its lockfile and locally cached dependencies.
+Review and apply use the existing local cache and installed compiler.
+
 Unpublished development candidates used provisional Rust database tables.
 The installed daemon refuses incomplete or incompatible copies of that
 experimental schema. Preserve those databases with their matching builds.

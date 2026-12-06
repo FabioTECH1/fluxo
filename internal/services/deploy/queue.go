@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -37,6 +38,50 @@ var (
 	queues   = make(map[int]*SiteQueue)
 	queuesMu sync.Mutex
 )
+
+var rustQueue = struct {
+	sync.Mutex
+	ctx    context.Context
+	active sync.WaitGroup
+}{ctx: context.Background()}
+
+func SetServiceContext(ctx context.Context) {
+	rustQueue.Lock()
+	defer rustQueue.Unlock()
+	rustQueue.ctx = ctx
+}
+
+// WaitForRustDeployments waits for bounded recovery during graceful shutdown.
+// The service context must be cancelled before calling it.
+func WaitForRustDeployments(ctx context.Context) error {
+	done := make(chan struct{})
+	rustQueue.Lock()
+	stopped := rustQueue.ctx.Err() != nil
+	rustQueue.Unlock()
+	if !stopped {
+		return errors.New("Rust deployment drain requires a stopped service context")
+	}
+	go func() {
+		rustQueue.active.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func admitRustDeployment() (context.Context, func()) {
+	rustQueue.Lock()
+	defer rustQueue.Unlock()
+	if rustQueue.ctx.Err() != nil {
+		return rustQueue.ctx, func() {}
+	}
+	rustQueue.active.Add(1)
+	return rustQueue.ctx, rustQueue.active.Done
+}
 
 func failDeployment(deployID int64, reason, output string) {
 	finishedAt := time.Now().UTC()
@@ -81,10 +126,11 @@ func (q *SiteQueue) workerLoop(siteID int) {
 	for {
 		// Try to grab the oldest pending deployment
 		var deployID int64
-		err := database.DB.QueryRow(`SELECT d.id FROM deployments d
+		var appType string
+		err := database.DB.QueryRow(`SELECT d.id,s.app_type FROM deployments d
 			JOIN sites s ON s.id = d.site_id
 			WHERE d.site_id = ? AND d.status = 'pending' AND COALESCE(s.deletion_status, '') = ''
-			ORDER BY d.id ASC LIMIT 1`, siteID).Scan(&deployID)
+			ORDER BY d.id ASC LIMIT 1`, siteID).Scan(&deployID, &appType)
 		if err == sql.ErrNoRows {
 			// No pending deployments, stop worker
 			q.mu.Lock()
@@ -96,6 +142,17 @@ func (q *SiteQueue) workerLoop(siteID int) {
 			log.Printf("Queue worker error querying deployments: %v", err)
 			time.Sleep(1 * time.Second)
 			continue
+		}
+		if appType == laravelrust.AppType {
+			rustQueue.Lock()
+			stopped := rustQueue.ctx.Err() != nil
+			rustQueue.Unlock()
+			if stopped {
+				q.mu.Lock()
+				q.running = false
+				q.mu.Unlock()
+				return
+			}
 		}
 
 		// Process this deployment
@@ -246,13 +303,23 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 	}
 
 	var targetCommitHash string
+	var rustInputs rustDeploymentInputs
+	parent := context.Background()
 	if appType == laravelrust.AppType {
-		targetCommitHash, err = rustDeploymentTarget(database.DB, siteID, deployID)
+		var endRustDeployment func()
+		parent, endRustDeployment = admitRustDeployment()
+		defer endRustDeployment()
+		if parent.Err() != nil {
+			failDeployment(deployID, "The panel stopped before the Rust deployment could start.", "")
+			return
+		}
+		rustInputs, err = rustDeploymentTarget(database.DB, siteID, deployID)
 		if err != nil {
 			failDeployment(deployID, "Could not verify Laravel Rust deployment and rollback inputs: "+err.Error(), "")
 			return
 		}
-		recovery, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		targetCommitHash = rustInputs.commit
+		recovery, cancel := context.WithTimeout(parent, 45*time.Second)
 		err = laravelgoruntime.ReconcileRustWorker(recovery, siteID)
 		cancel()
 		if err != nil {
@@ -393,7 +460,7 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 	if appType == laravelrust.AppType {
 		deadline = 10*time.Minute + rustBuildDeadline + 3*time.Minute
 	}
-	deployCtx, cancelDeployment := context.WithTimeout(context.Background(), deadline)
+	deployCtx, cancelDeployment := context.WithTimeout(parent, deadline)
 	defer cancelDeployment()
 	applicationCommands := ""
 	if managed {
@@ -412,7 +479,7 @@ func processDeploymentWithRunners(deployID int64, siteID int, runScript, runGoBu
 		if len(rustBuild) != 0 {
 			build = rustBuild[0]
 		}
-		output, err = buildLaravelRust(deployCtx, siteID, deployID, sitePath, targetCommitHash, privKeyPath, applicationCommands, envMap, runScript, build)
+		output, err = buildLaravelRust(deployCtx, siteID, deployID, sitePath, rustInputs.compiler, privKeyPath, applicationCommands, envMap, runScript, build)
 	} else if appType == laravelgo.AppType {
 		// Inspect the confirmed checkout before any dependency, frontend or
 		// compiler work, including after a repository-driven version change.

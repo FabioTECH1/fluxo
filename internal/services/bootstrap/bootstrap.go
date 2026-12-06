@@ -25,6 +25,7 @@ import (
 	"fluxo/internal/services/cron"
 	"fluxo/internal/services/daemon"
 	"fluxo/internal/services/firewall"
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/maintenancetask"
 	"fluxo/internal/services/mysql"
 	"fluxo/internal/services/packages"
@@ -972,6 +973,12 @@ func repairManagedCronLogs() {
 	rows.Close()
 
 	for _, item := range records {
+		if err := cron.GuardGenericMutation(context.Background(), item.id); err != nil {
+			if !errors.Is(err, cron.ErrRustSchedulerOwned) {
+				log.Printf("Warning: could not inspect cron %d ownership: %v", item.id, err)
+			}
+			continue
+		}
 		logPath := filepath.Join("/var/log/fluxo", fmt.Sprintf("cron-%d.log", item.id))
 		safe, err := processlog.IsSafe(logPath)
 		if err != nil {
@@ -1026,7 +1033,7 @@ func repairManagedCronLogs() {
 func repairManagedDaemonLogs() {
 	rows, err := database.DB.Query(`SELECT d.id, d.command, d.directory, d.user, d.start_seconds,
 		d.stop_seconds, d.stop_signal, COALESCE(s.app_type, ''), COALESCE(s.path, '')
-		FROM daemons d LEFT JOIN sites s ON s.id = d.site_id`)
+		FROM daemons d LEFT JOIN sites s ON s.id = d.site_id WHERE COALESCE(d.managed_kind,'') != ?`, laravelrust.QueueKind)
 	if err != nil {
 		log.Printf("Warning: could not inspect managed daemon logs: %v", err)
 		return

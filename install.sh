@@ -3362,7 +3362,7 @@ installer_apt() (
     if [ "${*: -1}" = update ]; then report_apt_step=apt_indexes; fi
     installer_report_context "$report_apt_stage" "$report_apt_step"
     if [ "${1:-}" != install ]; then
-        installer_report_run sudo env "${INSTALLER_APT_ENV[@]}" DEBIAN_FRONTEND=noninteractive apt-get "$@"
+        installer_report_run sudo env "${INSTALLER_APT_ENV[@]}" DEBIAN_FRONTEND=noninteractive /usr/bin/python3 -I "$INSTALLER_APT_GUARD_DIR/custody.py" "$@"
         exit "$?"
     fi
 
@@ -3375,13 +3375,13 @@ installer_apt() (
     for attempt in 1 2; do
         installer_report_context "$report_apt_stage" "$report_apt_step"
         if sudo env "${INSTALLER_APT_ENV[@]}" DEBIAN_FRONTEND=noninteractive LC_ALL=C \
-            apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=25 \
+            /usr/bin/python3 -I "$INSTALLER_APT_GUARD_DIR/custody.py" -o Acquire::Retries=0 -o Acquire::http::Timeout=25 \
             -o Acquire::https::Timeout=25 -o DPkg::Lock::Timeout=120 \
             --download-only "$@" 2>&1 | tee "$download_log"; then
             # Use verified cached archives. If the package selection changes or
             # installation fails, stop rather than downloading or replaying dpkg.
             if installer_report_run sudo env "${INSTALLER_APT_ENV[@]}" DEBIAN_FRONTEND=noninteractive \
-                apt-get --no-download "$@"; then
+                /usr/bin/python3 -I "$INSTALLER_APT_GUARD_DIR/custody.py" --no-download "$@"; then
                 exit 0
             else
                 status=$?
@@ -3406,7 +3406,7 @@ installer_apt() (
             echo "A package repository returned HTTP 404. Refreshing package indexes and retrying downloads once..."
             installer_report_context "$report_apt_stage" apt_indexes
             if installer_report_run sudo env "${INSTALLER_APT_ENV[@]}" DEBIAN_FRONTEND=noninteractive \
-                apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=0 \
+                /usr/bin/python3 -I "$INSTALLER_APT_GUARD_DIR/custody.py" -o APT::Update::Error-Mode=any -o Acquire::Retries=0 \
                 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25 \
                 -o DPkg::Lock::Timeout=120 update; then
                 continue
@@ -3499,6 +3499,68 @@ DPkg::Pre-Invoke { "/usr/bin/python3 $INSTALLER_APT_GUARD_DIR/guard.py --pending
 DPkg::Pre-Install-Pkgs { "/usr/bin/python3 $INSTALLER_APT_GUARD_DIR/guard.py"; };
 EOF
     sudo chmod 0600 "$INSTALLER_APT_GUARD_DIR/guard.py" "$INSTALLER_APT_GUARD_DIR/apt.conf"
+    # Early dependencies precede the Scheduler installer lease. Each APT
+    # invocation owns only the Fluxo package lock, from admission through exit.
+    # Later optional toolchains may already hold the lifecycle lease.
+    sudo tee "$INSTALLER_APT_GUARD_DIR/custody.py" >/dev/null <<'PY_INSTALLER_APT_CUSTODY'
+import fcntl
+import os
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+PACKAGE_LOCK = "/run/lock/fluxo-packages.lock"
+RUST_WORKER = "/sys/fs/cgroup/system.slice/fluxo-rust-packages.service"
+RUST_HOLD = "/var/lib/fluxo/rust-package-custody.json"
+RUST_UNIT = "fluxo-rust-packages.service"
+RUST_UNIT_FILES = tuple(prefix + RUST_UNIT for prefix in ("/run/systemd/transient/", "/run/systemd/system/", "/etc/systemd/system/"))
+
+
+def run_apt(args):
+    lock = os.open(PACKAGE_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        info = os.fstat(lock)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o22:
+            raise RuntimeError("unsafe Fluxo package lock")
+        deadline = time.monotonic() + 120
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("another Fluxo package action still owns the package lock")
+                time.sleep(0.25)
+        for path in (RUST_WORKER, RUST_HOLD, *RUST_UNIT_FILES):
+            try:
+                os.lstat(path)
+            except FileNotFoundError:
+                continue
+            raise RuntimeError("Rust package worker or its outcome still requires reconciliation")
+        # Do not put a second lock in apt or acquire the lifecycle lock here.
+        # A foreground interrupt can reach apt, but the wrapper waits for its
+        # real outcome before releasing the Fluxo lease.
+        old_term = signal.signal(signal.SIGTERM, lambda *_: None)
+        old_int = signal.signal(signal.SIGINT, lambda *_: None)
+        try:
+            result = subprocess.run(["/usr/bin/apt-get"] + args, check=False)
+            return 128 - result.returncode if result.returncode < 0 else result.returncode
+        finally:
+            signal.signal(signal.SIGTERM, old_term)
+            signal.signal(signal.SIGINT, old_int)
+    finally:
+        os.close(lock)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(run_apt(sys.argv[1:]))
+    except (OSError, RuntimeError) as error:
+        sys.exit("Fluxo installer package admission refused: " + str(error))
+PY_INSTALLER_APT_CUSTODY
+    sudo chmod 0600 "$INSTALLER_APT_GUARD_DIR/custody.py"
     INSTALLER_APT_ENV=("APT_CONFIG=$INSTALLER_APT_GUARD_DIR/apt.conf")
     if [ "$policy_action" = install-cron ]; then
         installer_apt -o APT::Update::Error-Mode=any update

@@ -47,6 +47,47 @@ func matchBaseFile(file *os.File, path string) error {
 	return nil
 }
 
+// OpenExistingBaseWorker binds an already initialized database for a scoped
+// worker. It does not initialize, migrate or repair the installation.
+func OpenExistingBaseWorker(ctx context.Context, path string) error {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	db, err := sql.Open("sqlite", baseConnectionString(path, "rw"))
+	if err != nil {
+		file.Close()
+		return err
+	}
+	check := func() error {
+		var id string
+		if err := db.QueryRowContext(ctx, "SELECT value FROM system_metadata WHERE key=?", installationIDKey).Scan(&id); err != nil {
+			return err
+		}
+		if !validInstallationID(id) {
+			return errors.New("scoped worker requires the initialized installation identity")
+		}
+		return matchBaseFile(file, path)
+	}
+	if err := check(); err != nil {
+		db.Close()
+		file.Close()
+		return err
+	}
+	bindOpenBase(db, path, file)
+	DB = db
+	return nil
+}
+
+func bindOpenBase(db *sql.DB, path string, file *os.File) {
+	openedBase.Lock()
+	defer openedBase.Unlock()
+	if openedBase.file != nil {
+		_ = openedBase.file.Close()
+	}
+	openedBase.db, openedBase.path, openedBase.file = db, path, file
+}
+
 // InitBaseDB creates the current schema directly on a genuinely absent database.
 // An existing database must already satisfy the supported schema and retain its
 // original installation identity. Historical conversion stays in InitDB for the
@@ -154,12 +195,7 @@ func InitBaseDB(path string) (resultErr error) {
 	if err := matchBaseFile(file, absolute); err != nil {
 		return err
 	}
-	openedBase.Lock()
-	if openedBase.file != nil {
-		_ = openedBase.file.Close()
-	}
-	openedBase.db, openedBase.path, openedBase.file = db, absolute, file
-	openedBase.Unlock()
+	bindOpenBase(db, absolute, file)
 	previous := DB
 	DB = db
 	defer func() {

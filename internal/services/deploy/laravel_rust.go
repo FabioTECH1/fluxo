@@ -17,30 +17,42 @@ import (
 	"fluxo/internal/services/laravelrust"
 )
 
-func rustDeploymentTarget(db *sql.DB, siteID int, deploymentID int64) (string, error) {
-	var trigger, hash, sourceHash, status, version string
+type rustDeploymentInputs struct {
+	commit   string
+	compiler string
+}
+
+func rustDeploymentTarget(db *sql.DB, siteID int, deploymentID int64) (rustDeploymentInputs, error) {
+	var target rustDeploymentInputs
+	var trigger, sourceHash, status, rollbackCompiler, siteCompiler string
 	var sourceID, sourceSite int
 	err := db.QueryRow(`SELECT COALESCE(d.trigger_source,'manual'),COALESCE(d.target_commit_hash,''),
-		COALESCE(t.target_id,0),COALESCE(src.site_id,0),COALESCE(src.commit_hash,''),COALESCE(src.status,''),COALESCE(c.version,'')
+		COALESCE(t.target_id,0),COALESCE(src.site_id,0),COALESCE(src.commit_hash,''),COALESCE(src.status,''),COALESCE(c.version,''),COALESCE(pin.version,'')
 		FROM deployments d
 		LEFT JOIN rust_rollback_targets t ON t.deployment_id=d.id
 		LEFT JOIN deployments src ON src.id=t.target_id
 		LEFT JOIN rust_deployment_compilers c ON c.deployment_id=src.id
+		LEFT JOIN rust_site_compilers pin ON pin.site_id=d.site_id
 		WHERE d.id=? AND d.site_id=?`, deploymentID, siteID).
-		Scan(&trigger, &hash, &sourceID, &sourceSite, &sourceHash, &status, &version)
+		Scan(&trigger, &target.commit, &sourceID, &sourceSite, &sourceHash, &status, &rollbackCompiler, &siteCompiler)
 	if err != nil {
-		return "", err
+		return target, err
 	}
 	if trigger == "rollback" {
-		if sourceID == 0 || sourceSite != siteID || status != "success" || !validRustCommit(hash) || hash != sourceHash || !laravelrust.ValidVersion(version) {
-			return "", errors.New("rollback requires an exact retained deployment and compiler")
+		if sourceID == 0 || sourceSite != siteID || status != "success" || !validRustCommit(target.commit) || target.commit != sourceHash || !laravelrust.ValidVersion(rollbackCompiler) {
+			return target, errors.New("rollback requires an exact retained deployment and compiler")
 		}
-		return hash, nil
+		target.compiler = rollbackCompiler
+		return target, nil
 	}
-	if sourceID != 0 || hash != "" {
-		return "", errors.New("ordinary Rust deployment unexpectedly has a rollback target")
+	if sourceID != 0 || target.commit != "" {
+		return target, errors.New("ordinary Rust deployment unexpectedly has a rollback target")
 	}
-	return "", nil
+	if !laravelrust.ValidVersion(siteCompiler) {
+		return target, errors.New("select a Rust compiler in site settings")
+	}
+	target.compiler = siteCompiler
+	return target, nil
 }
 
 func validRustCommit(hash string) bool {
@@ -64,7 +76,10 @@ func rustGitMetadata(probe func(...string) (string, error)) (hash, message, auth
 	return hash, message, author
 }
 
-func buildLaravelRust(ctx context.Context, siteID int, deploymentID int64, path, targetCommit, key, commands string, env map[string]string, checkout, build deploymentScriptRunner) (string, error) {
+func buildLaravelRust(ctx context.Context, siteID int, deploymentID int64, path, version, key, commands string, env map[string]string, checkout, build deploymentScriptRunner) (string, error) {
+	if !laravelrust.ValidVersion(version) {
+		return "", errors.New("Rust deployment lacks an admitted compiler")
+	}
 	checkoutCtx, cancelCheckout := context.WithTimeout(ctx, 10*time.Minute)
 	output, err := checkout(checkoutCtx, siteID, deploymentID, managedStandardCheckout(laravelrust.VerifyCheckout()), "", key, env, Broadcaster)
 	cancelCheckout()
@@ -73,21 +88,6 @@ func buildLaravelRust(ctx context.Context, siteID int, deploymentID int64, path,
 	}
 	if err != nil {
 		return output, err
-	}
-	var version string
-	if targetCommit != "" {
-		version, err = laravelrust.RollbackVersion(database.DB, siteID, deploymentID, targetCommit)
-		if errors.Is(err, sql.ErrNoRows) {
-			return output, errors.New("could not find a retained Rust compiler for this rollback target")
-		}
-		if err != nil {
-			return output, err
-		}
-	} else {
-		version, err = laravelrust.SiteVersion(database.DB, siteID)
-		if err != nil {
-			return output, errors.New("select a Rust compiler in site settings")
-		}
 	}
 	if err := laravelrust.NativeLinkerReady(ctx); err != nil {
 		return output, err
@@ -155,8 +155,11 @@ func runLaravelRustRuntimeHook(ctx context.Context, siteID int, deploymentID int
 	if err := database.DB.QueryRow("SELECT COUNT(*) FROM rust_site_schedulers WHERE site_id=?", siteID).Scan(&schedulers); err != nil {
 		return "", err
 	}
-	if (schedulers > 0 && !capabilities.Scheduler) ||
-		(laravelgoruntime.HasRole(siteID, laravelrust.QueueKind) && !capabilities.QueueWorker) {
+	worker, err := laravelgoruntime.RoleEnabled(siteID, laravelrust.QueueKind)
+	if err != nil {
+		return "", err
+	}
+	if (schedulers > 0 && !capabilities.Scheduler) || (worker && !capabilities.QueueWorker) {
 		return "", errors.New("candidate lacks a Laravel Rust command required by an enabled feature")
 	}
 	digest, err := laravelrust.ArtifactDigest(ctx, path)

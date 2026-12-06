@@ -63,4 +63,5 @@ CREATE TABLE IF NOT EXISTS rust_toolchain_operations (
     phase TEXT NOT NULL DEFAULT 'claimed',
     stage_identity TEXT NOT NULL DEFAULT ''
 );
+CREATE INDEX IF NOT EXISTS idx_rust_retained_deployments ON deployments(id) WHERE status IN ('success','running');
 `

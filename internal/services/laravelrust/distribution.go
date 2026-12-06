@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	_ "crypto/sha512"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -98,13 +99,8 @@ func verifySignature(data io.Reader, signature []byte) error {
 }
 
 func verifyReleaseSignature(keys openpgp.EntityList, data io.Reader, signature []byte, now time.Time) error {
-	signature = bytes.TrimSpace(signature)
-	const begin = "-----BEGIN PGP SIGNATURE-----"
-	const end = "-----END PGP SIGNATURE-----"
-	if !bytes.HasPrefix(signature, []byte(begin+"\n")) && !bytes.HasPrefix(signature, []byte(begin+"\r\n")) ||
-		!bytes.HasSuffix(signature, []byte("\n"+end)) || bytes.Count(signature, []byte("-----BEGIN PGP ")) != 1 ||
-		bytes.Count(signature, []byte("-----END PGP ")) != 1 {
-		return errors.New("Rust release requires one complete detached signature envelope")
+	if err := signatureEnvelope(signature); err != nil {
+		return err
 	}
 	block, err := armor.Decode(bytes.NewReader(signature))
 	if err != nil || block.Type != "PGP SIGNATURE" {
@@ -114,6 +110,41 @@ func verifyReleaseSignature(keys openpgp.EntityList, data io.Reader, signature [
 	if err != nil || len(raw) > 16<<10 {
 		return errors.New("invalid Rust detached signature body")
 	}
+	return verifySignaturePacket(keys, data, raw, now)
+}
+
+func signatureEnvelope(signature []byte) error {
+	const begin = "-----BEGIN PGP SIGNATURE-----"
+	const end = "-----END PGP SIGNATURE-----"
+	if len(signature) > 16<<10 {
+		return errors.New("Rust detached signature exceeds its envelope limit")
+	}
+	normalized := strings.ReplaceAll(string(signature), "\r\n", "\n")
+	lines := strings.Split(strings.TrimSuffix(normalized, "\n"), "\n")
+	if len(lines) < 5 || lines[0] != begin || lines[1] != "" || lines[len(lines)-1] != end {
+		return errors.New("Rust release requires one complete detached signature envelope")
+	}
+	checksum := lines[len(lines)-2]
+	if len(checksum) != 5 || checksum[0] != '=' {
+		return errors.New("Rust detached signature requires its armored checksum")
+	}
+	if _, err := base64.StdEncoding.Strict().DecodeString(checksum[1:]); err != nil {
+		return errors.New("invalid Rust detached signature checksum")
+	}
+	body := lines[2 : len(lines)-2]
+	for index, line := range body {
+		if len(line) == 0 || len(line) > 76 || len(line)%4 != 0 ||
+			strings.ContainsRune(line, '\r') || index != len(body)-1 && strings.ContainsRune(line, '=') {
+			return errors.New("invalid Rust detached signature body line")
+		}
+		if _, err := base64.StdEncoding.Strict().DecodeString(line); err != nil {
+			return errors.New("invalid Rust detached signature body encoding")
+		}
+	}
+	return nil
+}
+
+func verifySignaturePacket(keys openpgp.EntityList, data io.Reader, raw []byte, now time.Time) error {
 	reader := bytes.NewReader(raw)
 	value, err := packet.Read(reader)
 	if err != nil {
@@ -494,6 +525,10 @@ func StageDistribution(ctx context.Context, distribution Distribution, operation
 			return identity, err
 		}
 	}
+	current, err := directoryIdentity(stage)
+	if err != nil || current != identity {
+		return identity, errors.New("Rust compiler staging directory changed before publication")
+	}
 	if err := unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, destination, unix.RENAME_NOREPLACE); err != nil {
 		return identity, err
 	}
@@ -548,20 +583,20 @@ func extractComponentLimit(ctx context.Context, archive io.Reader, stage, prefix
 	}
 	defer gz.Close()
 	bounded := &io.LimitedReader{R: cancelReader{ctx, gz}, N: limit + 1}
-	tr := tar.NewReader(bounded)
+	physical := &physicalTarStream{source: bounded}
+	tr := tar.NewReader(physical)
 	selected := map[string]bool{}
 	directories := map[string]bool{}
 	var inventory []byte
-	var logical, padding int64
+	var logical int64
 	count := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		before := bounded.N
 		header, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			if before-bounded.N != padding+1024 {
+			if !physical.complete {
 				return errors.New("Rust archive did not contain a complete tar terminator")
 			}
 			break
@@ -571,7 +606,6 @@ func extractComponentLimit(ctx context.Context, archive io.Reader, stage, prefix
 		}
 		count++
 		logical += header.Size
-		padding = (512 - header.Size%512) % 512
 		if count > 20000 || logical > limit || bounded.N <= 1 {
 			return errors.New("Rust archive exceeded expanded limits")
 		}
@@ -716,6 +750,16 @@ func inspectCompiler(ctx context.Context, directory, version, target string) err
 		stat, ok := info.Sys().(*syscall.Stat_t)
 		if !ok || stat.Uid != 0 || !info.Mode().IsRegular() || UnsafeManagedMode(info.Mode()) || info.Mode().Perm()&0111 != 0111 {
 			return errors.New("unsafe managed Rust compiler file")
+		}
+		handle, err := os.OpenFile(bin, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+		if err != nil {
+			return err
+		}
+		observed, statErr := handle.Stat()
+		capErr := rejectFileCapabilities(handle, unix.Fgetxattr)
+		handle.Close()
+		if statErr != nil || capErr != nil || !sameFileState(info, observed) {
+			return errors.Join(errors.New("unsafe Rust compiler probe identity"), statErr, capErr)
 		}
 		out, err := syscmd.RunApplicationProbe(ctx, 10*time.Second, "fluxo", "/", bin, "--version", "--verbose")
 		if err != nil || !strings.HasPrefix(out, tool+" "+version+" ") || !strings.Contains(out, "\nhost: "+target) {

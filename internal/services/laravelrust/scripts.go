@@ -18,6 +18,7 @@ export RUSTC="$FLUXO_RUST_BIN/rustc"
 export RUSTDOC="$FLUXO_RUST_BIN/rustdoc"
 export PATH="$FLUXO_RUST_BIN:/usr/local/bin:/usr/bin:/bin"
 export RUSTC_WRAPPER="" RUSTC_WORKSPACE_WRAPPER=""
+readonly FLUXO_RUST_HELPER FLUXO_SITE_PATH FLUXO_ARTIFACT_PATH FLUXO_RUST_DATABASE_FEATURE FLUXO_RUST_SSR
 
 test -f "$FLUXO_SITE_PATH/.env"
 test ! -L "$FLUXO_SITE_PATH/.env"
@@ -104,28 +105,15 @@ if [ "$actual_plan" != "$plan" ]; then
   exit 1
 fi
 fluxo_rust_check_features "${cargo_plan[2]}"
+"$FLUXO_RUST_HELPER" laravel-rust-verify-assets "$FLUXO_SITE_PATH" "$FLUXO_ARTIFACT_PATH" "$FLUXO_RUST_DATABASE_FEATURE" "$FLUXO_RUST_SSR"
 (
   cd "$FLUXO_ARTIFACT_PATH"
   set -o noclobber
-  test -f app
-  test ! -L app
-  for runtime_dir in public resources bootstrap; do
-    if [ -e "$runtime_dir" ] || [ -L "$runtime_dir" ]; then
-      unexpected="$(find "$runtime_dir" ! -type d ! -type f -print -quit)"
-      if [ -n "$unexpected" ]; then
-        echo "Runtime assets must contain only regular files and directories: $unexpected" >&2
-        exit 1
-      fi
-    fi
-  done
-  if [ "$FLUXO_RUST_SSR" = true ] && [ ! -s bootstrap/ssr/app.js ]; then
-    echo "Inertia SSR requires a nonempty bootstrap/ssr/app.js in the release." >&2
-    exit 1
-  fi
   printf '%s\n' "${cargo_plan[2]}" > .fluxo-framework
   ulimit -f 64
   NO_COLOR=1 timeout 15s ./app list > .fluxo-commands
 )
+"$FLUXO_RUST_HELPER" laravel-rust-verify-assets "$FLUXO_SITE_PATH" "$FLUXO_ARTIFACT_PATH" "$FLUXO_RUST_DATABASE_FEATURE" "$FLUXO_RUST_SSR"
 `
 
 func ActivateRelease() string {

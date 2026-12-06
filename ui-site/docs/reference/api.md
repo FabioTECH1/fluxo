@@ -1858,7 +1858,7 @@ URLs, archives, paths, or environment variables.
 | --- | --- | --- |
 | `GET /server/rust/updates` | No request fields | `200` host CPU count, build-tools readiness, signed catalog snapshot, installed versions, default, and the latest operation when present |
 | `POST /server/rust/updates/check` | Empty JSON object | `200` updated catalog and host status |
-| `POST /server/rust/updates/review` | `action`, exact stable `version`, and positive `site_id` only for `select`. Actions are `install`, `set_default`, `select`, and `remove`. | `200` five-minute `plan_id`, `expires_at`, requested action, optional previous version and exact reviewed linker package list when needed |
+| `POST /server/rust/updates/review` | `action`, exact stable `version`, and positive `site_id` only for `select`. Actions are `install`, `set_default`, `select`, and `remove`. | `200` five-minute `plan_id`, `expires_at`, requested action, optional previous version and reviewed linker packages when needed. `409` when the local Cargo cache cannot resolve the locked app or the linker package sources or hooks require review. |
 | `POST /server/rust/updates/apply` | Current `plan_id` and distinct client UUID `request_id` | `202` with operation ID and status. Reusing the same request and plan IDs returns the original operation. |
 | `GET /server/rust/updates/operations/{id}` | Operation UUID | `200` operation with `running`, `completed`, or `failed` status and optional `message` |
 | `POST /sites/{id}/rust/restart` | Rust site ID | `204` after the app and enabled managed queue worker restart |

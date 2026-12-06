@@ -36,6 +36,7 @@ import (
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/phpupdate"
 	"fluxo/internal/services/pythontoolchain"
+	"fluxo/internal/services/rustupdate"
 	"fluxo/internal/terminal"
 	"github.com/google/uuid"
 )
@@ -109,6 +110,11 @@ func main() {
 				os.Exit(2)
 			}
 			err = laravelrust.CopyAssets(os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[6] == "true")
+		case "laravel-rust-verify-assets":
+			if os.Geteuid() == 0 {
+				os.Exit(2)
+			}
+			err = laravelrust.VerifyCapturedAssets(os.Args[2], os.Args[3], os.Args[4], os.Args[5] == "true")
 		case "laravel-rust-validate-features":
 			if os.Geteuid() == 0 {
 				os.Exit(2)
@@ -559,6 +565,15 @@ normalStartup:
 		}
 		return
 	}
+	if len(os.Args) == 3 && os.Args[1] == "rust-package-worker" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := rustupdate.RunPackageWorker(ctx, os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "rust-toolchain" {
 		if err := installRustToolchain(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -782,6 +797,9 @@ normalStartup:
 	}
 
 	// Clean up any deployments left in 'running' state on startup
+	serverContext, stopServer := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopServer()
+	deploy.SetServiceContext(serverContext)
 	if err := database.InterruptRunningDeployments(); err != nil {
 		log.Printf("Warning: failed to clean up running deployments: %v", err)
 	}
@@ -835,9 +853,17 @@ normalStartup:
 	backupManager := backupservice.NewManager(cfg.DataDir)
 	backupManager.Start(context.Background())
 	srv := server.NewServer(backupManager, cfg.DataDir, cfg.Env == "prod")
-	serverContext, stopServer := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopServer()
 	srv.Start(serverContext)
+	defer func() {
+		if serverContext.Err() == nil {
+			return
+		}
+		drainContext, cancel := context.WithTimeout(context.Background(), 2*time.Minute+20*time.Second)
+		defer cancel()
+		if err := deploy.WaitForRustDeployments(drainContext); err != nil {
+			log.Printf("Rust deployment recovery has not finished at service shutdown: %v", err)
+		}
+	}()
 
 	// Start SQLite daily backup in background (prod only).
 	if cfg.Env == "prod" {

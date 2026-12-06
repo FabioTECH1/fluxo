@@ -25,6 +25,7 @@ import (
 	"fluxo/internal/services/deploy"
 	"fluxo/internal/services/git"
 	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelgoruntime"
 	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/mysql"
 	"fluxo/internal/services/nginx"
@@ -1773,6 +1774,23 @@ func (s *Server) handleDeleteSite() http.HandlerFunc {
 			return
 		}
 		defer unlock()
+		rustScheduler, err := rustSchedulerForTeardown(r.Context(), id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		var workerID int
+		var workerStatus string
+		err = database.DB.QueryRowContext(r.Context(), "SELECT id,status FROM daemons WHERE site_id=? AND managed_kind=?", id, laravelrust.QueueKind).Scan(&workerID, &workerStatus)
+		if err == nil {
+			if err := laravelgoruntime.CheckRustWorkerUnit(r.Context(), id, workerID, workerStatus); err != nil && !errors.Is(err, laravelgoruntime.ErrRustWorkerUnitAbsent) {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "Could not inspect the Rust queue worker", http.StatusInternalServerError)
+			return
+		}
 		if owned, err := wordpressCronOwned("site_id", id); err != nil {
 			http.Error(w, "Could not inspect WordPress Cron settings", 500)
 			return
@@ -2009,8 +2027,16 @@ func (s *Server) handleDeleteSite() http.HandlerFunc {
 			http.Error(w, "Failed to record deletion progress", http.StatusInternalServerError)
 			return
 		}
+		if rustScheduler.contract.ID != 0 {
+			if err := removeOwnedRustScheduler(ctx, rustScheduler, func() (rustSchedulerIntent, error) {
+				return rustSchedulerForTeardown(ctx, id)
+			}); err != nil {
+				http.Error(w, "Failed to retire the Rust Scheduler job: "+err.Error(), http.StatusConflict)
+				return
+			}
+		}
 		LogActivity(id, "site_deletion", "Removing daemons")
-		daemonRows, err := database.DB.Query("SELECT id FROM daemons WHERE site_id = ?", id)
+		daemonRows, err := database.DB.Query("SELECT id,COALESCE(managed_kind,''),status FROM daemons WHERE site_id = ?", id)
 		if err != nil {
 			http.Error(w, "Failed to load site daemons", http.StatusInternalServerError)
 			return
@@ -2018,9 +2044,15 @@ func (s *Server) handleDeleteSite() http.HandlerFunc {
 		var daemonIDs []int
 		for daemonRows.Next() {
 			var daemonID int
-			if err := daemonRows.Scan(&daemonID); err != nil {
+			var kind, status string
+			if err := daemonRows.Scan(&daemonID, &kind, &status); err != nil {
 				daemonRows.Close()
 				http.Error(w, "Failed to read site daemons", http.StatusInternalServerError)
+				return
+			}
+			if kind == laravelrust.QueueKind && (daemonID != workerID || status != workerStatus) {
+				daemonRows.Close()
+				http.Error(w, "Rust queue worker changed during site deletion", http.StatusConflict)
 				return
 			}
 			daemonIDs = append(daemonIDs, daemonID)
@@ -2030,6 +2062,15 @@ func (s *Server) handleDeleteSite() http.HandlerFunc {
 			return
 		}
 		for _, daemonID := range daemonIDs {
+			if daemonID == workerID {
+				if err := laravelgoruntime.CheckRustWorkerUnit(ctx, id, workerID, workerStatus); err != nil {
+					if errors.Is(err, laravelgoruntime.ErrRustWorkerUnitAbsent) {
+						continue
+					}
+					http.Error(w, err.Error(), http.StatusConflict)
+					return
+				}
+			}
 			if err := daemon.Delete(ctx, daemonID); err != nil {
 				http.Error(w, "Failed to remove a site daemon: "+err.Error(), http.StatusInternalServerError)
 				return

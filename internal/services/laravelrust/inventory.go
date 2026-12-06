@@ -6,19 +6,38 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"golang.org/x/sys/unix"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 const maxReceipt = 4 << 20
 
 func UnsafeManagedMode(mode os.FileMode) bool {
 	return mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 || mode.Perm()&0022 != 0
+}
+
+func rejectFileCapabilities(file *os.File, get func(int, string, []byte) (int, error)) error {
+	_, err := get(int(file.Fd()), "security.capability", nil)
+	if errors.Is(err, unix.ENODATA) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not verify Rust file capability absence: %w", err)
+	}
+	return errors.New("managed Rust payload has file capabilities")
+}
+
+func sameFileState(a, b os.FileInfo) bool {
+	before, ok := a.Sys().(*syscall.Stat_t)
+	after, valid := b.Sys().(*syscall.Stat_t)
+	return ok && valid && os.SameFile(a, b) && before.Mode == after.Mode && before.Size == after.Size &&
+		before.Uid == after.Uid && before.Nlink == after.Nlink && before.Mtim == after.Mtim && before.Ctim == after.Ctim
 }
 
 type PayloadFile struct {
@@ -236,10 +255,15 @@ func managedPayload(ctx context.Context, root string, uid uint32, syncDirs bool)
 			file.Close()
 			return errors.New("Rust payload identity changed")
 		}
+		if err := rejectFileCapabilities(file, unix.Fgetxattr); err != nil {
+			file.Close()
+			return err
+		}
 		hash := sha256.New()
 		n, readErr := io.Copy(hash, cancelReader{ctx, io.LimitReader(file, info.Size()+1)})
-		err = errors.Join(readErr, file.Close())
-		if err != nil || n != info.Size() {
+		after, checkErr := file.Stat()
+		err = errors.Join(readErr, checkErr, file.Close())
+		if err != nil || n != info.Size() || !sameFileState(found, after) {
 			return fmt.Errorf("could not read Rust payload %s: %w", name, errors.Join(err, io.ErrUnexpectedEOF))
 		}
 		files = append(files, PayloadFile{name, uint32(info.Mode().Perm()), n, hex.EncodeToString(hash.Sum(nil))})

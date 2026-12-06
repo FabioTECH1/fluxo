@@ -52,6 +52,7 @@ type Hub struct {
 	clients         map[*WSClient]bool
 	logs            map[int64][]string
 	logBytes        map[int64]int
+	logTruncated    map[int64]bool
 	commandLogs     map[int64][]string
 	commandLogBytes map[int64]int
 	mu              sync.RWMutex
@@ -62,11 +63,13 @@ var GlobalHub = &Hub{
 	clients:         make(map[*WSClient]bool),
 	logs:            make(map[int64][]string),
 	logBytes:        make(map[int64]int),
+	logTruncated:    make(map[int64]bool),
 	commandLogs:     make(map[int64][]string),
 	commandLogBytes: make(map[int64]int),
 }
 
 const maxBufferedDeployLogBytes = 256 * 1024
+const deployReplayTruncated = "[managed] Earlier deployment output was truncated.\n"
 
 // AddClient registers a client with the hub.
 func (h *Hub) AddClient(client *WSClient) bool {
@@ -75,7 +78,7 @@ func (h *Hub) AddClient(client *WSClient) bool {
 	if client.replay && client.commandID > 0 {
 		replay = append(replay, h.commandLogs[client.commandID]...)
 	} else if client.replay && client.deploymentID > 0 {
-		replay = append(replay, h.logs[client.deploymentID]...)
+		replay = h.deploymentReplayLocked(client.deploymentID)
 	}
 	h.clients[client] = true
 	client.writeMu.Lock()
@@ -155,6 +158,7 @@ func (h *Hub) ClearLog(siteID int, deploymentID int64) {
 	defer h.mu.Unlock()
 	delete(h.logs, deploymentID)
 	delete(h.logBytes, deploymentID)
+	delete(h.logTruncated, deploymentID)
 }
 
 // ClearCommandLog drops buffered replay logs for a command before it starts.
@@ -169,14 +173,28 @@ func (h *Hub) ClearCommandLog(siteID int, commandID int64) {
 }
 
 func (h *Hub) appendLogLocked(deploymentID int64, message string) {
+	if message == "" {
+		return
+	}
 	h.logs[deploymentID] = append(h.logs[deploymentID], message)
 	h.logBytes[deploymentID] += len(message)
 	for h.logBytes[deploymentID] > maxBufferedDeployLogBytes && len(h.logs[deploymentID]) > 0 {
+		if h.logTruncated == nil {
+			h.logTruncated = make(map[int64]bool)
+		}
+		h.logTruncated[deploymentID] = true
 		h.logBytes[deploymentID] -= len(h.logs[deploymentID][0])
 		h.logs[deploymentID] = h.logs[deploymentID][1:]
 	}
 }
 
+func (h *Hub) deploymentReplayLocked(id int64) []string {
+	var replay []string
+	if h.logTruncated[id] {
+		replay = append(replay, deployReplayTruncated)
+	}
+	return append(replay, h.logs[id]...)
+}
 func (h *Hub) appendCommandLogLocked(commandID int64, message string) {
 	h.commandLogs[commandID] = append(h.commandLogs[commandID], message)
 	h.commandLogBytes[commandID] += len(message)

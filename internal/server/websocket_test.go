@@ -3,9 +3,31 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 )
 
+func TestDeploymentReplayMarksEvictionButCommandReplayDoesNot(t *testing.T) {
+	hub := &Hub{
+		clients: make(map[*WSClient]bool), logs: make(map[int64][]string), logBytes: make(map[int64]int),
+		commandLogs: make(map[int64][]string), commandLogBytes: make(map[int64]int),
+	}
+	for _, log := range []string{strings.Repeat("x", maxBufferedDeployLogBytes), "new failure\n"} {
+		hub.BroadcastLog(1, 10, log)
+		hub.BroadcastCommandLog(1, 10, log)
+	}
+	if got := hub.deploymentReplayLocked(10); !reflect.DeepEqual(got, []string{deployReplayTruncated, "new failure\n"}) {
+		t.Fatalf("deployment tail does not disclose replay loss: %q", got)
+	}
+	if !reflect.DeepEqual(hub.commandLogs[10], []string{"new failure\n"}) {
+		t.Fatal("command replay semantics were changed")
+	}
+	hub.ClearLog(1, 10)
+	if got := hub.deploymentReplayLocked(10); len(got) != 0 {
+		t.Fatalf("eviction marker survived clearing the deployment buffer: %q", got)
+	}
+}
 func TestWebSocketOriginRequiresExactHostname(t *testing.T) {
 	tests := []struct {
 		name   string

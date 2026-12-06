@@ -107,6 +107,9 @@ func RetireGuardedApplication(ctx context.Context, id int) error {
 		return err
 	}
 	defer unlock()
+	if err := GuardGenericMutation(ctx, id); err != nil {
+		return err
+	}
 	registered, err := maintenancetask.Registered(ctx, id)
 	if err != nil {
 		return err

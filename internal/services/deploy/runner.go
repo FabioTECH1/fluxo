@@ -17,6 +17,7 @@ import (
 )
 
 const maxRustLogBytes = 256 << 10
+const rustPipeDrain = 2 * time.Second
 
 var ansiRe = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
 
@@ -60,8 +61,11 @@ func runDeploymentScript(ctx context.Context, siteID int, deploymentID int64, sc
 	}
 	cmd := exec.Command("bash", tmpScript.Name())
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: credential}
+	rust := envMap["FLUXO_APP_TYPE"] == "laravel-rust"
 	if budget != nil {
 		cmd = budget.command(tmpScript.Name(), credential)
+	} else if rust {
+		boundRustPipeDrain(cmd)
 	}
 	if err := os.Chown(tmpScript.Name(), int(credential.Uid), int(credential.Gid)); err != nil {
 		return "", err
@@ -109,7 +113,7 @@ func runDeploymentScript(ctx context.Context, siteID int, deploymentID int64, sc
 		broadcaster = &noOpBroadcaster{}
 	}
 	writer := &broadcasterWriter{siteID: siteID, deploymentID: deploymentID, broadcaster: broadcaster}
-	if envMap["FLUXO_APP_TYPE"] == "laravel-rust" {
+	if rust {
 		writer.limit = maxRustLogBytes
 	}
 	cmd.Stdout = writer
@@ -136,7 +140,11 @@ func runDeploymentScript(ctx context.Context, siteID int, deploymentID int64, sc
 			// anything that outlived the shell before releasing the site queue.
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		case <-ctx.Done():
-			broadcaster.BroadcastLog(siteID, deploymentID, "Deployment cancellation requested; stopping all child processes...\n")
+			message := "Deployment cancellation requested; stopping all child processes...\n"
+			if rust {
+				message = "Deployment cancellation requested; stopping the Rust deployment process group...\n"
+			}
+			broadcaster.BroadcastLog(siteID, deploymentID, message)
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 			select {
 			case <-done:
@@ -198,6 +206,12 @@ func writeTempScript(pattern, content string) (*os.File, error) {
 	}
 	removeOnError = false
 	return tmpScript, nil
+}
+
+func boundRustPipeDrain(cmd *exec.Cmd) {
+	// A detached descendant can inherit stdout after the shell exits.
+	// Bound Go's pipe drain even after the process group has been killed.
+	cmd.WaitDelay = rustPipeDrain
 }
 
 // broadcasterWriter implements io.Writer, forwarding output to LogBroadcaster and accumulating the full log.

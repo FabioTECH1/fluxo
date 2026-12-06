@@ -160,11 +160,7 @@ func CopyAssets(checkout, candidate, project, frontend string, ssr bool) error {
 		return err
 	}
 	defer root.Close()
-	path, err := filepath.Rel(checkout, candidate)
-	if err != nil || path != filepath.Join(ReleaseDirectory, "releases", filepath.Base(path)) || !releaseID.MatchString(filepath.Base(path)) {
-		return errors.New("invalid Rust runtime asset destination")
-	}
-	dest, err := confinedOpen(root, path, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	dest, err := openAssetCandidate(root, checkout, candidate)
 	if err != nil {
 		return err
 	}
@@ -188,6 +184,130 @@ func CopyAssets(checkout, candidate, project, frontend string, ssr bool) error {
 		return verifySSRBundle(dest, "bootstrap/ssr/app.js")
 	}
 	return nil
+}
+
+func openAssetCandidate(root *os.File, checkout, candidate string) (*os.File, error) {
+	path, err := filepath.Rel(checkout, candidate)
+	if err != nil || path != filepath.Join(ReleaseDirectory, "releases", filepath.Base(path)) || !releaseID.MatchString(filepath.Base(path)) {
+		return nil, errors.New("invalid Rust runtime asset destination")
+	}
+	return confinedOpen(root, path, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+}
+
+// VerifyCapturedAssets checks the release after editable commands have run.
+// The persistent storage and environment links live outside these served trees.
+func VerifyCapturedAssets(checkout, candidate, driver string, ssr bool) error {
+	value, err := EnvValue(checkout, "DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	current, err := DatabaseFeature(value)
+	if err != nil {
+		return err
+	}
+	if current != driver {
+		return errors.New("DATABASE_URL changed database drivers during the Rust build")
+	}
+	value, err = EnvValue(checkout, "INERTIA_SSR")
+	if err != nil {
+		return err
+	}
+	currentSSR, err := SSREnabled(value)
+	if err != nil {
+		return err
+	}
+	if currentSSR != ssr {
+		return errors.New("INERTIA_SSR changed during the Rust build")
+	}
+	root, err := openDirectory(checkout)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dest, err := openAssetCandidate(root, checkout, candidate)
+	if err != nil {
+		return err
+	}
+	defer dest.Close()
+	for _, name := range []string{".env", "storage"} {
+		expected := filepath.Join(checkout, name)
+		buf := make([]byte, len(expected)+1)
+		n, err := unix.Readlinkat(int(dest.Fd()), name, buf)
+		if err != nil || string(buf[:n]) != expected {
+			return fmt.Errorf("Rust release %s does not match its persistent site path", name)
+		}
+	}
+	if err := verifyCapturedAsset(dest, "app", false, 0); err != nil {
+		return err
+	}
+	for _, tree := range []struct {
+		parent *os.File
+		name   string
+	}{
+		{dest, "public"}, {dest, "resources"}, {dest, "bootstrap"},
+		{root, "storage/app/public"},
+	} {
+		dir, err := confinedOpen(tree.parent, tree.name, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("open release %s: %w", tree.name, err)
+		}
+		err = verifyCapturedTree(dir, 0)
+		dir.Close()
+		if err != nil {
+			return fmt.Errorf("validate release %s: %w", tree.name, err)
+		}
+	}
+	if ssr {
+		return verifySSRBundle(dest, "bootstrap/ssr/app.js")
+	}
+	return nil
+}
+
+func verifyCapturedAsset(parent *os.File, name string, allowDirectory bool, depth int) error {
+	asset, err := confinedOpen(parent, name, unix.O_PATH, 0)
+	if err != nil {
+		return err
+	}
+	defer asset.Close()
+	info, err := asset.Stat()
+	if err != nil {
+		return err
+	}
+	if singleRegular(info) {
+		return nil
+	}
+	if !info.IsDir() || !allowDirectory {
+		return fmt.Errorf("%s must be a regular file with one link or an allowed directory", name)
+	}
+	dir, err := confinedOpen(asset, ".", unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return verifyCapturedTree(dir, depth+1)
+}
+
+func verifyCapturedTree(dir *os.File, depth int) error {
+	if depth > 64 {
+		return errors.New("Rust release asset tree exceeds its directory depth limit")
+	}
+	for {
+		names, err := dir.Readdirnames(64)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, child := range names {
+			if err := verifyCapturedAsset(dir, child, true, depth); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 func copyAssetDirectory(root, dest *os.File, from, to string, required bool) error {

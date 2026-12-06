@@ -297,6 +297,8 @@ func validateFixedCommandArguments(args []string) error {
 	counts := map[string]int{
 		"--supports-rust-toolchain":   0,
 		"laravel-rust-prepare-assets": 2, "laravel-rust-copy-assets": 5, "laravel-rust-validate-features": 2,
+		"laravel-rust-verify-assets":                4,
+		"rust-package-worker":                       1,
 		"laravel-rust-build-plan":                   2,
 		"laravel-rust-selection":                    2,
 		"server-reboot-execute":                     1,

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -59,11 +60,10 @@ func StatusReferences(ctx context.Context, db *sql.DB) (map[string]bool, error) 
 	if err != nil {
 		return nil, err
 	}
-	refs[bootstrap] = bootstrap != ""
-	rows, err := db.QueryContext(ctx, `SELECT version FROM rust_site_compilers
-		UNION SELECT previous_version FROM rust_site_compilers WHERE previous_version!=''
-		UNION SELECT p.version FROM rust_deployment_compilers p JOIN deployments d ON d.id=p.deployment_id WHERE d.status IN ('success','running')
-		LIMIT 4097`)
+	if bootstrap != "" {
+		refs[bootstrap] = true
+	}
+	rows, err := db.QueryContext(ctx, statusReferenceSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +85,13 @@ func StatusReferences(ctx context.Context, db *sql.DB) (map[string]bool, error) 
 	}
 	return activeFailedReferences(ctx, db, refs)
 }
+
+const statusReferenceSQL = `SELECT version FROM rust_site_compilers
+	UNION SELECT previous_version FROM rust_site_compilers WHERE previous_version!=''
+	UNION SELECT p.version FROM deployments AS d INDEXED BY idx_rust_retained_deployments
+	CROSS JOIN rust_deployment_compilers p ON p.deployment_id=d.id
+	WHERE d.status IN ('success','running')
+	LIMIT 4097`
 
 func activeFailedReferences(ctx context.Context, db *sql.DB, refs map[string]bool) (map[string]bool, error) {
 	rows, err := db.QueryContext(ctx, "SELECT id,path FROM sites WHERE app_type=? LIMIT 4097", AppType)
@@ -172,7 +179,7 @@ func Installation(version string) (Distribution, error) {
 	if !ok || stat.Uid != 0 || UnsafeManagedMode(info.Mode()) || info.Mode().Perm() != 0644 || stat.Nlink != 1 {
 		return Distribution{}, errors.New("unsafe Rust release receipt")
 	}
-	data, err := readRegular(root, "fluxo-release.json", maxReceipt)
+	data, err := readCompilerReceipt(root, info)
 	if err != nil {
 		return Distribution{}, err
 	}
@@ -188,6 +195,35 @@ func Installation(version string) (Distribution, error) {
 		return Distribution{}, err
 	}
 	return receipt, nil
+}
+
+func readCompilerReceipt(root *os.Root, expected os.FileInfo) ([]byte, error) {
+	file, err := root.OpenFile("fluxo-release.json", os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != 0 || !singleRegular(info) || UnsafeManagedMode(info.Mode()) ||
+		info.Mode().Perm() != 0644 || !os.SameFile(info, expected) {
+		return nil, errors.New("unsafe or replaced Rust release receipt")
+	}
+	if err := rejectFileCapabilities(file, unix.Fgetxattr); err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxReceipt+1))
+	if err != nil || len(data) > maxReceipt {
+		return nil, errors.Join(errors.New("could not read bounded Rust receipt"), err)
+	}
+	check, err := file.Stat()
+	if err != nil || !sameFileState(info, check) || int64(len(data)) != info.Size() {
+		return nil, errors.New("Rust release receipt changed while inspected")
+	}
+	return data, nil
 }
 
 func Ready(ctx context.Context, version string) error {
@@ -320,7 +356,7 @@ func SelectBootstrap(version string) error {
 	if defaultVersion, err := bootstrapVersion(); err != nil {
 		return err
 	} else if defaultVersion == version {
-		return nil
+		return SyncDirectory(CompilerRoot)
 	} else if defaultVersion != "" {
 		return errors.New("an existing Rust bootstrap selection must be kept")
 	}
@@ -388,8 +424,9 @@ func QuickReady(version string, receipt Distribution) bool {
 			return false
 		}
 		info, err := handle.Stat()
+		capErr := rejectFileCapabilities(handle, unix.Fgetxattr)
 		handle.Close()
-		if err != nil || !info.Mode().IsRegular() || info.Size() != file.Size || UnsafeManagedMode(info.Mode()) || uint32(info.Mode().Perm()) != file.Mode {
+		if err != nil || capErr != nil || !info.Mode().IsRegular() || info.Size() != file.Size || UnsafeManagedMode(info.Mode()) || uint32(info.Mode().Perm()) != file.Mode {
 			return false
 		}
 		st, ok := info.Sys().(*syscall.Stat_t)
@@ -417,10 +454,6 @@ func managedReceiptIdentity(directory string) (Identity, error) {
 		return Identity{}, err
 	}
 	defer root.Close()
-	receipt, err := readRegular(root, "fluxo-release.json", maxReceipt)
-	if err != nil {
-		return Identity{}, err
-	}
 	info, err := root.Lstat("fluxo-release.json")
 	if err != nil {
 		return Identity{}, err
@@ -428,6 +461,10 @@ func managedReceiptIdentity(directory string) (Identity, error) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || st.Uid != 0 || st.Nlink != 1 || UnsafeManagedMode(info.Mode()) || info.Mode().Perm() != 0644 {
 		return Identity{}, errors.New("unsafe Rust receipt identity")
+	}
+	receipt, err := readCompilerReceipt(root, info)
+	if err != nil {
+		return Identity{}, err
 	}
 	identity.ReceiptInode = st.Ino
 	identity.ReceiptSHA256 = sha256.Sum256(receipt)

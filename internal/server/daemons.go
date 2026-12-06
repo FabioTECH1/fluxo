@@ -15,7 +15,10 @@ import (
 	"fluxo/internal/database"
 	"fluxo/internal/safeinput"
 	"fluxo/internal/services/daemon"
+	"fluxo/internal/services/laravelgoruntime"
+	"fluxo/internal/services/laravelrust"
 	sitepkg "fluxo/internal/services/site"
+	"fluxo/internal/services/siteexecution"
 	"fluxo/internal/syscmd"
 )
 
@@ -210,6 +213,11 @@ func (s *Server) handleDeleteDaemon() http.HandlerFunc {
 func (s *Server) handleRestartDaemon() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		daemonID, _ := strconv.Atoi(r.PathValue("daemon_id"))
+		unlock, ok := s.admitDaemonControl(w, r, daemonID)
+		if !ok {
+			return
+		}
+		defer unlock()
 		var pending int
 		if err := database.DB.QueryRow("SELECT COUNT(*) FROM daemons WHERE id=? AND managed_kind='laravel_octane' AND status IN ('enable_pending','enable_publish_pending','enable_fallback_pending','enable_cleanup_pending')", daemonID).Scan(&pending); err != nil {
 			http.Error(w, "Unable to inspect pending Octane cleanup", http.StatusInternalServerError)
@@ -280,6 +288,11 @@ func (s *Server) handleUpdateDaemonDeploymentPolicy() http.HandlerFunc {
 func (s *Server) handleStartDaemon() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		daemonID, _ := strconv.Atoi(r.PathValue("daemon_id"))
+		unlock, ok := s.admitDaemonControl(w, r, daemonID)
+		if !ok {
+			return
+		}
+		defer unlock()
 		var pending int
 		if err := database.DB.QueryRow("SELECT COUNT(*) FROM daemons WHERE id=? AND managed_kind='laravel_octane' AND status IN ('enable_pending','enable_publish_pending','enable_fallback_pending','enable_cleanup_pending')", daemonID).Scan(&pending); err != nil {
 			http.Error(w, "Unable to inspect pending Octane cleanup", http.StatusInternalServerError)
@@ -303,6 +316,11 @@ func (s *Server) handleStartDaemon() http.HandlerFunc {
 func (s *Server) handleStopDaemon() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		daemonID, _ := strconv.Atoi(r.PathValue("daemon_id"))
+		unlock, ok := s.admitDaemonControl(w, r, daemonID)
+		if !ok {
+			return
+		}
+		defer unlock()
 		var pending int
 		if err := database.DB.QueryRow("SELECT COUNT(*) FROM daemons WHERE id=? AND managed_kind='laravel_octane' AND status IN ('enable_pending','enable_publish_pending','enable_fallback_pending','enable_cleanup_pending')", daemonID).Scan(&pending); err != nil {
 			http.Error(w, "Unable to inspect pending Octane cleanup", http.StatusInternalServerError)
@@ -320,6 +338,52 @@ func (s *Server) handleStopDaemon() http.HandlerFunc {
 
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+func (s *Server) admitDaemonControl(w http.ResponseWriter, r *http.Request, id int) (func(), bool) {
+	var siteID int
+	var kind, status string
+	err := database.DB.QueryRowContext(r.Context(), "SELECT COALESCE(site_id,0),COALESCE(managed_kind,''),status FROM daemons WHERE id=?", id).Scan(&siteID, &kind, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "Daemon not found", http.StatusNotFound)
+		return nil, false
+	}
+	if err != nil {
+		http.Error(w, "Unable to inspect daemon ownership", http.StatusInternalServerError)
+		return nil, false
+	}
+	if raw := r.PathValue("id"); raw != "" {
+		want, err := strconv.Atoi(raw)
+		if err != nil || want <= 0 || want != siteID {
+			http.Error(w, "Daemon not found", http.StatusNotFound)
+			return nil, false
+		}
+	}
+	if kind != laravelrust.QueueKind {
+		return func() {}, true
+	}
+	releaseSite := func() {}
+	if r.PathValue("id") == "" {
+		var admitted bool
+		releaseSite, admitted = siteexecution.Write(siteID)
+		if !admitted {
+			http.Error(w, "The Rust site is busy", http.StatusConflict)
+			return nil, false
+		}
+	}
+	unlock, err := s.lockExistingGitHubSite(r.Context(), siteID)
+	if err != nil {
+		releaseSite()
+		writeGitHubSiteLockError(w, err)
+		return nil, false
+	}
+	if err := laravelgoruntime.CheckRustWorkerUnit(r.Context(), siteID, id, status); err != nil {
+		unlock()
+		releaseSite()
+		http.Error(w, err.Error(), http.StatusConflict)
+		return nil, false
+	}
+	return func() { unlock(); releaseSite() }, true
 }
 
 // handleGetDaemonLogs returns the last 100 lines of a daemon's log file.

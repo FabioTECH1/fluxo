@@ -63,6 +63,12 @@ func acquireFile(ctx context.Context, path string, shared bool) (*os.File, error
 	}
 	for {
 		if err := syscall.Flock(fd, mode|syscall.LOCK_NB); err == nil {
+			if path == LifecycleLockPath || path == LockPath || path == goBuildLockPath {
+				if err := rustPackageAdmission(ctx); err != nil {
+					f.Close()
+					return nil, err
+				}
+			}
 			if path == LifecycleLockPath && !shared {
 				if err := tinkerDomainsIdle(); err != nil {
 					_ = syscall.Flock(fd, syscall.LOCK_UN)

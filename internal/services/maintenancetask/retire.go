@@ -66,6 +66,10 @@ func retireLocked(ctx context.Context, j journal, r registration) error {
 	return syncDir(filepath.Dir(cronPath(id)))
 }
 
+var ownedWithdrawalGate = gate
+var ownedWithdrawalJournal = read
+var ownedWithdrawalArchive = readRegular
+
 // WithdrawOwnedApplication cancels an exact application registration under
 // its task gate. Only positively new publication without any invocation or
 // predecessor history can be withdrawn before acknowledgement.
@@ -73,7 +77,7 @@ func WithdrawOwnedApplication(ctx context.Context, c Contract, database, identit
 	if c.Kind != ApplicationJob || c.SiteID <= 0 || !validOwnedIdentity(identity) {
 		return errors.New("invalid application Scheduler ownership")
 	}
-	unlock, err := gate(ctx, false)
+	unlock, err := ownedWithdrawalGate(ctx, false)
 	if os.IsNotExist(err) {
 		empty, err := absent()
 		if err != nil || !empty {
@@ -85,13 +89,28 @@ func WithdrawOwnedApplication(ctx context.Context, c Contract, database, identit
 		return err
 	}
 	defer unlock()
-	j, err := read()
+	j, err := ownedWithdrawalJournal()
 	if err != nil {
 		return err
 	}
 	r, exists := j.Entries[c.ID]
 	if !exists {
-		return requireMissingTrigger(c.ID)
+		for _, other := range j.Entries {
+			if other.Identity == identity {
+				return errors.New("Scheduler withdrawal identity belongs to a different registration")
+			}
+		}
+		if err := requireNoInvocation(ctx, j, c.ID, identity); err != nil {
+			return err
+		}
+		if err := requireMissingTrigger(c.ID); err != nil {
+			return err
+		}
+		backend, err := scheduler.QualifyCronBackend(ctx)
+		if err != nil {
+			return err
+		}
+		return scheduler.VerifyCronBackendEmpty(ctx, backend)
 	}
 	if r.Contract != c || r.Database != database || r.Identity != identity {
 		return errors.New("guarded application Scheduler identity changed")
@@ -105,7 +124,7 @@ func WithdrawOwnedApplication(ctx context.Context, c Contract, database, identit
 	if !withdrawalCandidate(r, j) {
 		return errors.New("Scheduler withdrawal needs its exact loader acknowledgement and history review")
 	}
-	if err := requireNoArchivedInvocation(ctx, r.Contract.ID); err != nil {
+	if err := requireNoInvocation(ctx, j, c.ID, identity); err != nil {
 		return err
 	}
 	if err := verifyRetainedHelper(r); err != nil {
@@ -155,7 +174,12 @@ func withdrawalCandidate(r registration, j journal) bool {
 	return true
 }
 
-func requireNoArchivedInvocation(ctx context.Context, id int) error {
+func requireNoInvocation(ctx context.Context, j journal, id int, identity string) error {
+	for _, current := range j.Invocations {
+		if current.Registration.Contract.ID == id || current.Registration.Identity == identity {
+			return errors.New("Scheduler withdrawal cannot prove the job has no prior invocation")
+		}
+	}
 	dir := filepath.Join(stateRoot, "history")
 	entries, err := os.Open(dir)
 	if os.IsNotExist(err) {
@@ -182,12 +206,12 @@ func requireNoArchivedInvocation(ctx context.Context, id int) error {
 			return errors.New("Scheduler history requires review before withdrawal")
 		}
 		for _, entry := range batch {
-			raw, err := readRegular(filepath.Join(dir, entry.Name()), 8<<20)
+			raw, err := ownedWithdrawalArchive(filepath.Join(dir, entry.Name()), 8<<20)
 			if err != nil {
 				return err
 			}
 			var old invocation
-			if json.Unmarshal(raw, &old) != nil || old.Registration.Contract.ID == 0 || old.Registration.Contract.ID == id {
+			if json.Unmarshal(raw, &old) != nil || old.Registration.Contract.ID == 0 || old.Registration.Contract.ID == id || old.Registration.Identity == identity {
 				return errors.New("Scheduler withdrawal cannot prove the job has no prior invocation")
 			}
 		}

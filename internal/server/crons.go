@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"fluxo/internal/database"
 	"fluxo/internal/safeinput"
 	"fluxo/internal/services/cron"
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/maintenancetask"
 	"fluxo/internal/services/scheduler"
 	sitepkg "fluxo/internal/services/site"
@@ -159,6 +162,10 @@ func (s *Server) handleCreateCron() http.HandlerFunc {
 			return
 		}
 		req.Command = resolveArtisanCronCommand(req.Command, siteID)
+		if req.Command == laravelrust.SchedulerCommand(workingDirectory) {
+			http.Error(w, "Use the site's Rust Scheduler control to create this job", http.StatusConflict)
+			return
+		}
 		res, err := database.DB.Exec("INSERT INTO crons (site_id, name, expression, command, user) VALUES (?, ?, ?, ?, ?)", siteID, req.Name, req.Expression, req.Command, req.User)
 		if err != nil {
 			http.Error(w, "Failed to insert", http.StatusInternalServerError)
@@ -227,6 +234,17 @@ func syncSiteCrons(siteID int) error {
 		return err
 	}
 	for _, record := range records {
+		if err := cron.GuardGenericMutation(context.Background(), record.id); errors.Is(err, cron.ErrRustSchedulerOwned) {
+			intent, err := loadRustScheduler(context.Background(), database.DB, siteID, workingDirectory)
+			if err != nil || intent.contract.ID != record.id {
+				return errors.New("Rust Scheduler ownership changed")
+			}
+			// The feature owns this registration. The generic sync cannot
+			// change its working directory or replace its registration UUID.
+			continue
+		} else if err != nil {
+			return err
+		}
 		if err := cron.Create(record.id, workingDirectory, record.expression, record.command, record.user, siteID); err != nil {
 			return fmt.Errorf("recreate cron %d: %w", record.id, err)
 		}
@@ -234,10 +252,42 @@ func syncSiteCrons(siteID int) error {
 	return nil
 }
 
+func allowGenericCron(w http.ResponseWriter, r *http.Request, cronID int) bool {
+	var siteID int
+	err := database.DB.QueryRowContext(r.Context(), "SELECT COALESCE(site_id,0) FROM crons WHERE id=?", cronID).Scan(&siteID)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "Cron not found", http.StatusNotFound)
+		return false
+	}
+	if err != nil {
+		http.Error(w, "Could not inspect the cron owner", http.StatusInternalServerError)
+		return false
+	}
+	if raw := r.PathValue("id"); raw != "" {
+		want, err := strconv.Atoi(raw)
+		if err != nil || want <= 0 || want != siteID {
+			http.Error(w, "Cron not found", http.StatusNotFound)
+			return false
+		}
+	}
+	if err := cron.GuardGenericMutation(r.Context(), cronID); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, cron.ErrRustSchedulerOwned) {
+			status = http.StatusConflict
+		}
+		http.Error(w, err.Error(), status)
+		return false
+	}
+	return true
+}
+
 // handleDeleteCron removes a cron job from the system and database.
 func (s *Server) handleDeleteCron() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cronID, _ := strconv.Atoi(r.PathValue("cron_id"))
+		if !allowGenericCron(w, r, cronID) {
+			return
+		}
 		if owned, err := wordpressCronOwned("cron_id", cronID); err != nil {
 			http.Error(w, "Could not inspect WordPress Cron settings", 500)
 			return
@@ -310,6 +360,9 @@ func (s *Server) handleCreateGlobalCron() http.HandlerFunc {
 func (s *Server) handleRunCron() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cronID, _ := strconv.Atoi(r.PathValue("cron_id"))
+		if !allowGenericCron(w, r, cronID) {
+			return
+		}
 
 		var command, cronUser, expression string
 		var siteID int

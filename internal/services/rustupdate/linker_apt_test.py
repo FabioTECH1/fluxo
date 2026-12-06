@@ -1,6 +1,8 @@
 """Inert guard fixtures. No native package commands run."""
 import io
+import os
 import sys
+import tempfile
 import unittest
 
 adapter = {"__name__": "fixture"}
@@ -10,6 +12,7 @@ plan = {
     "packages": packages,
     "protected": {"cron:amd64": ["1", "installed", "cron-daemon"]},
     "triggers": {"man-db:amd64": "1"},
+    "hooks": {},
 }
 installed = {"cron:amd64": ("1", "installed", "ok", "cron-daemon", "", "")}
 archive = "gcc - - none < 4:13.2.0 amd64 none /tmp/gcc.deb\n"
@@ -59,15 +62,15 @@ class RustLinkerGuard(unittest.TestCase):
     def test_only_reviewed_triggers(self):
         expected = dict(installed, **{"man-db:amd64": ("1", "triggers-pending", "ok", "", "file", "")})
         self.assertEqual(adapter["qualified_dpkg"](plan, ["--triggers-only", "--pending"], expected),
-                         ["--triggers-only", "--pending"])
+                         ["--no-triggers", "--triggers-only", "man-db:amd64"])
         expected["cron:amd64"] = ("1", "triggers-pending", "ok", "cron-daemon", "file", "")
         with self.assertRaises(RuntimeError):
             adapter["qualified_dpkg"](plan, ["--triggers-only", "--pending"], expected)
 
     def test_real_unpack_uses_only_the_private_authenticated_archive(self):
-        source, retained = "/var/cache/apt/archives/gcc.deb", "/private/hash.deb"
+        source, retained = "/var/cache/apt/archives/gcc.deb", "/private/" + packages[0]["sha256"] + ".deb"
         original = adapter["archive_identity"]
-        adapter["archive_identity"] = lambda path: (packages[0]["sha256"], packages[0]["size"]) if path == retained else ("unexpected", 0)
+        adapter["archive_identity"] = lambda path, size: (packages[0]["sha256"], size) if path == retained else ("unexpected", 0)
         try:
             self.assertEqual(adapter["qualified_dpkg"](plan,
                 ["--status-fd", "3", "--unpack", "--auto-deconfigure", source], installed, {source: retained}),
@@ -76,6 +79,70 @@ class RustLinkerGuard(unittest.TestCase):
                 adapter["qualified_dpkg"](plan, ["--unpack", source + ".other"], installed, {source: retained})
         finally:
             adapter["archive_identity"] = original
+
+    def test_hook_contract_refuses_unknown_and_preserves_one_guarded_stock_hook(self):
+        config = adapter["apt_pkg"].Configuration()
+        config.set("DPkg::Pre-Install-Pkgs::", adapter["DEBCONF"])
+        observed = adapter["qualify_hooks"](config, lambda hook: {"hook": hook}, lambda _: {})
+        self.assertEqual(observed, {"hook": adapter["DEBCONF"]})
+        for key in ("DPkg::Pre-Invoke::", "DPkg::Post-Invoke::", "DPkg::Pre-Install-Pkgs::"):
+            with self.subTest(key=key):
+                unknown = adapter["apt_pkg"].Configuration()
+                unknown.set(key, "/unrecognized --hook")
+                with self.assertRaises(RuntimeError):
+                    adapter["qualify_hooks"](unknown, lambda hook: self.fail("unknown hook reached executable qualification"))
+        pkg = adapter["apt_pkg"]
+        old = pkg.config
+        pkg.config = config
+        adapter["APT_GUARD_SOURCE"] = "# inert fixture"
+        try:
+            with tempfile.TemporaryDirectory() as path:
+                adapter["dpkg_handoff"](path, plan, 100)
+                self.assertEqual(config.value_list("DPkg::Pre-Install-Pkgs"), [path + "/dpkg-guard --verify-actions"])
+                self.assertNotIn(adapter["DEBCONF"], config.value_list("DPkg::Pre-Install-Pkgs"))
+        finally:
+            pkg.config = old
+
+    def test_named_trigger_cascade_rechecks_state_after_every_handler(self):
+        pending = dict(installed, **{"man-db:amd64": ("1", "triggers-pending", "ok", "", "file", "")})
+        unexpected = dict(installed, **{"other:amd64": ("1", "triggers-pending", "ok", "", "second", "")})
+        approved = ["--no-triggers", "--triggers-only", "man-db:amd64"]
+        states = iter((pending, unexpected))
+        ran = []
+        with self.assertRaises(RuntimeError):
+            adapter["drain_named_triggers"](plan, approved, states.__next__, ran.append)
+        self.assertEqual(ran, [approved])
+        states = iter((pending, installed))
+        adapter["drain_named_triggers"](plan, approved, states.__next__, ran.append)
+        self.assertEqual(ran, [approved, approved])
+
+    def test_archive_copy_checks_reviewed_length_growth_and_cancellation(self):
+        with tempfile.TemporaryDirectory() as path:
+            archive = os.path.join(path, "archive.deb")
+            with open(archive, "wb") as f:
+                f.write(b"a")
+            os.chmod(archive, 0o600)
+            original = adapter["os"].fstat
+            before = os.stat(archive)
+            def grow(fd):
+                with open(archive, "ab") as f:
+                    f.write(b"b" * (1 << 20))
+                return before
+            adapter["os"].fstat = grow
+            original_uid = adapter["pwd"].getpwnam
+            adapter["pwd"].getpwnam = lambda _, uid=before.st_uid: type("Owner", (), {"pw_uid": uid})
+            try:
+                with self.assertRaisesRegex(RuntimeError, "reviewed length"):
+                    adapter["archive_identity"](archive, 1, io.BytesIO())
+            finally:
+                adapter["os"].fstat = original
+                adapter["pwd"].getpwnam = original_uid
+            adapter["CANCEL_FILE"] = archive
+            try:
+                with self.assertRaisesRegex(RuntimeError, "cancelled"):
+                    adapter["require_preparation_time"]()
+            finally:
+                adapter["CANCEL_FILE"] = None
 
 
 unittest.main()

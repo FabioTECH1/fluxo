@@ -81,6 +81,11 @@ func ReconcileSchedulers(ctx context.Context) error {
 	}
 	var failures []string
 	for _, r := range records {
+		if err := GuardGenericMutation(ctx, r.id); errors.Is(err, ErrRustSchedulerOwned) {
+			continue
+		} else if err != nil {
+			return err
+		}
 		dir := sitepkg.ActiveSitePath(r.path, r.strategy)
 		e, ok := scheduler.Qualify(r.id, r.site, dir, r.expr, r.cmd, r.user)
 		if !ok {

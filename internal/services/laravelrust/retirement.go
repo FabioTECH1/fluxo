@@ -181,13 +181,16 @@ func retirementEntry(ctx context.Context, f *os.File, path string, uid uint32) (
 	if !info.Mode().IsRegular() || st.Nlink != 1 || info.Size() > 512<<20 {
 		return entry, fmt.Errorf("unsupported path in Rust retirement inventory: %s", path)
 	}
+	if err := rejectFileCapabilities(f, unix.Fgetxattr); err != nil {
+		return entry, err
+	}
 	hash := sha256.New()
 	size, err := io.Copy(hash, cancelReader{ctx, io.LimitReader(f, info.Size()+1)})
 	if err != nil {
 		return entry, err
 	}
 	current, err := f.Stat()
-	if err != nil || size != info.Size() || current.Size() != size || current.Mode() != info.Mode() || !current.ModTime().Equal(info.ModTime()) {
+	if err != nil || size != info.Size() || !sameFileState(info, current) {
 		return entry, fmt.Errorf("Rust retirement path changed while read: %s", path)
 	}
 	entry.Size = size
@@ -274,6 +277,14 @@ func unlinkReviewedEntry(ctx context.Context, root *os.File, expected RetiredEnt
 	}
 	if entry != expected {
 		return fmt.Errorf("reviewed Rust retirement entry changed: %s", expected.Path)
+	}
+	var named unix.Stat_t
+	if err := unix.Fstatat(int(parent.Fd()), base, &named, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return err
+	}
+	if uint64(named.Dev) != entry.Device || named.Ino != entry.Inode ||
+		!entry.Mode.IsDir() && (named.Size != entry.Size || named.Nlink != 1) {
+		return fmt.Errorf("reviewed Rust retirement name changed: %s", expected.Path)
 	}
 	flags := 0
 	if expected.Mode.IsDir() {

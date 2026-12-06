@@ -51,6 +51,44 @@ func loadRustScheduler(ctx context.Context, db rustSchedulerQuery, siteID int, p
 	return intent, nil
 }
 
+// A site may be the recorded intent owner or the cron owner of an
+// inconsistent intent. Neither side may cascade-delete the other side's job.
+func rustSchedulerForTeardown(ctx context.Context, siteID int) (rustSchedulerIntent, error) {
+	var ours, foreign int
+	err := database.DB.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE f.site_id=? AND c.site_id=?),
+		COUNT(*) FILTER (WHERE f.site_id!=? OR c.site_id IS NULL OR c.site_id!=?)
+		FROM rust_site_schedulers f LEFT JOIN crons c ON c.id=f.cron_id WHERE f.site_id=? OR c.site_id=?`,
+		siteID, siteID, siteID, siteID, siteID, siteID).Scan(&ours, &foreign)
+	if err != nil {
+		return rustSchedulerIntent{}, err
+	}
+	if foreign != 0 || ours > 1 {
+		return rustSchedulerIntent{}, errors.New("Rust Scheduler ownership needs review before site deletion")
+	}
+	if ours == 0 {
+		return rustSchedulerIntent{}, nil
+	}
+	config, err := laravelgoruntime.Load(siteID)
+	if err != nil {
+		return rustSchedulerIntent{}, err
+	}
+	if config.AppType != laravelrust.AppType {
+		return rustSchedulerIntent{}, errors.New("Rust Scheduler has the wrong site application")
+	}
+	return loadRustScheduler(ctx, database.DB, siteID, config.Path)
+}
+
+func removeOwnedRustScheduler(ctx context.Context, intent rustSchedulerIntent, attest func() (rustSchedulerIntent, error)) error {
+	confirm := func() error {
+		current, err := attest()
+		if err != nil || current != intent {
+			return errors.New("Rust Scheduler ownership changed")
+		}
+		return nil
+	}
+	return retireRustSchedule(ctx, intent.contract, intent.identity, confirm, func() error { return deleteRustScheduler(ctx, intent) })
+}
+
 func rustSchedulerStatus(ctx context.Context, siteID int, path string) (configured bool, state string) {
 	intent, err := loadRustScheduler(ctx, database.DB, siteID, path)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -147,8 +185,9 @@ func (s *Server) setRustScheduler(w http.ResponseWriter, r *http.Request, id int
 		}
 		w.WriteHeader(http.StatusCreated)
 	} else {
-		deleteIntent := func() error { return deleteRustScheduler(ctx, intent) }
-		if err := retireRustSchedule(ctx, intent.contract, intent.identity, confirm, deleteIntent); err != nil {
+		if err := removeOwnedRustScheduler(ctx, intent, func() (rustSchedulerIntent, error) {
+			return loadRustScheduler(ctx, database.DB, id, config.Path)
+		}); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}

@@ -92,8 +92,14 @@ func Load(siteID int) (Site, error) {
 }
 
 func HasRole(siteID int, kind string) bool {
+	enabled, _ := RoleEnabled(siteID, kind)
+	return enabled
+}
+
+func RoleEnabled(siteID int, kind string) (bool, error) {
 	var count int
-	return database.DB.QueryRow("SELECT COUNT(*) FROM daemons WHERE site_id=? AND managed_kind=? AND (managed_kind!='laravel_rust_queue' OR status NOT IN ('rust_setup_reserved','rust_setup_pending','rust_setup_failed'))", siteID, kind).Scan(&count) == nil && count > 0
+	err := database.DB.QueryRow("SELECT COUNT(*) FROM daemons WHERE site_id=? AND managed_kind=? AND (managed_kind!='laravel_rust_queue' OR status NOT IN ('rust_setup_reserved','rust_setup_pending','rust_setup_failed'))", siteID, kind).Scan(&count)
+	return count > 0, err
 }
 
 func (s Site) Kinds() (app, queue string) {
@@ -145,6 +151,35 @@ func WorkerSetupState(siteID int) string {
 		return "pending"
 	}
 	return ""
+}
+
+// CheckRustWorkerUnit protects generic service controls from adopting a
+// reserved or replaced systemd unit. Feature recovery owns transitional rows.
+var ErrRustWorkerUnitAbsent = errors.New("the owned Rust queue worker unit is missing")
+
+func CheckRustWorkerUnit(ctx context.Context, siteID, unitID int, status string) error {
+	if status == "rust_setup_reserved" || status == "rust_setup_pending" || status == "rust_setup_failed" {
+		return errors.New("Rust queue worker setup needs recovery from the feature control")
+	}
+	config, err := Load(siteID)
+	if err != nil {
+		return err
+	}
+	if config.AppType != laravelrust.AppType {
+		return errors.New("Rust queue worker has the wrong site owner")
+	}
+	var command, directory, user string
+	if err := database.DB.QueryRowContext(ctx, "SELECT command,directory,user FROM daemons WHERE id=? AND site_id=? AND managed_kind=? AND status=?", unitID, siteID, laravelrust.QueueKind, status).Scan(&command, &directory, &user); err != nil {
+		return err
+	}
+	if command != laravelrust.Command(config.Path, config.Port, true) || directory != config.ArtifactPath() || user != "fluxo" {
+		return errors.New("Rust queue worker no longer matches its owned configuration")
+	}
+	present, _, _, err := observeRustWorker(ctx, unitID, command, directory)
+	if err == nil && !present {
+		return ErrRustWorkerUnitAbsent
+	}
+	return err
 }
 
 func ReconcileRustWorker(ctx context.Context, siteID int) error {

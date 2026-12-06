@@ -52,6 +52,9 @@ class InstallerAPTDownload(unittest.TestCase):
             binary = root / 'apt-get'
             binary.write_text(FAKE_APT.replace('{python}', sys.executable))
             binary.chmod(0o700)
+            # This fixture isolates the shell retry/reporting policy. The
+            # custody adapter itself has separate real process/flock coverage.
+            (root / 'custody.py').write_text('import os, sys\nos.execvp("apt-get", ["apt-get"] + sys.argv[1:])\n')
             if scenario == 'logging':
                 tee = root / 'tee'
                 tee.write_text('#!/bin/sh\ncat >/dev/null\nexit 1\n')
@@ -62,6 +65,7 @@ class InstallerAPTDownload(unittest.TestCase):
 trap 'printf "parent cleanup\\n" >> "$TMPDIR/parent-exit"; installer_report_freeze; printf "%s|%s|%s|%s|%s" "$INSTALLER_REPORT_STAGE" "$INSTALLER_REPORT_STEP" "$INSTALLER_REPORT_CAUSE" "$INSTALLER_REPORT_TOOL_EXIT" "$INSTALLER_REPORT_HTTP_STATUS" > "$TMPDIR/diagnostic"' EXIT
 sudo() { [ "$1" = env ] || exit 99; shift; env "$@"; }
 INSTALLER_APT_ENV=("APT_CONFIG=$TMPDIR/protected-apt.conf")
+INSTALLER_APT_GUARD_DIR="$TMPDIR"
 ''' + WRAPPER + '\ninstaller_report_open\ninstaller_report_context packages package_install\ninstaller_apt "$@"\n'
             result = subprocess.run(['bash', '-c', script, 'fixture', *command],
                                     env=env, capture_output=True, text=True, timeout=5)

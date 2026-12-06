@@ -16,6 +16,22 @@ import (
 	"fluxo/internal/services/scheduler"
 )
 
+var ErrRustSchedulerOwned = errors.New("use the site's Rust Scheduler control for this job")
+
+// GuardGenericMutation protects the reserved ID even if the intent points to
+// a cron owned by the wrong site. Only the exact owned operation can proceed.
+func GuardGenericMutation(ctx context.Context, cronID int) error {
+	var owned bool
+	err := database.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM rust_site_schedulers WHERE cron_id=?)", cronID).Scan(&owned)
+	if err != nil {
+		return err
+	}
+	if owned {
+		return ErrRustSchedulerOwned
+	}
+	return nil
+}
+
 // Create writes a cron file to /etc/cron.d for the given cron job.
 func Create(cronID int, workingDirectory, expression, command, cronUser string, siteIDs ...int) error {
 	ctx := context.Background()
@@ -29,6 +45,9 @@ func Create(cronID int, workingDirectory, expression, command, cronUser string, 
 		return err
 	}
 	defer unlock()
+	if err := GuardGenericMutation(ctx, cronID); err != nil {
+		return err
+	}
 	if cronID <= 0 {
 		return errors.New("Invalid scheduled-job identity")
 	}
@@ -135,6 +154,9 @@ func Delete(cronID int) error {
 		return err
 	}
 	defer unlock()
+	if err := GuardGenericMutation(ctx, cronID); err != nil {
+		return err
+	}
 	if managed, err := maintenancetask.Registered(context.Background(), cronID); err != nil {
 		return err
 	} else if managed {

@@ -148,6 +148,16 @@ func TestRustTarRequiresTerminatorPaddingAndConcreteDirectories(t *testing.T) {
 		"one-block":         valid[:len(valid)-512],
 		"extra-data":        append(append([]byte(nil), valid...), 'x'),
 		"missing-directory": makeTar(false),
+		"hidden-nonzero-member-padding": func() []byte {
+			raw := append([]byte(nil), valid...)
+			raw[1024+len("dir:bin\n")] = 'P'
+			return raw
+		}(),
+		"nonzero-second-block": func() []byte {
+			raw := append([]byte(nil), valid...)
+			raw[len(raw)-512] = 'P'
+			return raw
+		}(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := check(invalid); err == nil {

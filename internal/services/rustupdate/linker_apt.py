@@ -74,7 +74,7 @@ def check_state(state, expected=None, started=False):
     return protected_now, pending_now
 
 
-def resolve(cache, state):
+def resolve(cache, state, hooks):
     if cache.dpkg_journal_dirty or cache.broken_count:
         raise RuntimeError("Repair the interrupted Ubuntu package transaction before installing Rust")
     protected_now, _ = check_state(state)
@@ -85,7 +85,7 @@ def resolve(cache, state):
     changes = cache.get_changes()
     if cache.broken_count or not changes or len(changes) > 100:
         raise RuntimeError("Could not resolve an additive Ubuntu linker package plan")
-    result = []
+    result, candidates = [], []
     for package in changes:
         if (not package.marked_install or package.is_installed or package.marked_delete
                 or package.marked_downgrade or package.marked_upgrade or package.marked_reinstall):
@@ -99,45 +99,51 @@ def resolve(cache, state):
         if protected(name, record.get("Provides", "")) or key in protected_now:
             raise RuntimeError("Rust linker setup would change a protected PHP or Scheduler package")
         digest = record.get("SHA256", "").lower()
-        origins = [origin for origin in candidate.origins if origin.archive != "now"]
-        if (not origins or any(not origin.trusted or origin.origin not in {"Ubuntu", "UbuntuESM", "UbuntuESMApps"}
-                               or origin.archive.split("-")[0] not in RELEASE for origin in origins)
-                or not re.fullmatch(r"[a-f0-9]{64}", digest) or not 0 < candidate.size <= 256 * 1024**2):
+        if not re.fullmatch(r"[a-f0-9]{64}", digest) or not 0 < candidate.size <= 256 * 1024**2:
             raise RuntimeError("Rust linker setup requires a verified Ubuntu package archive")
+        candidates.append((candidate, record))
         result.append(dict(id=key, version=candidate.version, sha256=digest, size=candidate.size))
     result.sort(key=lambda entry: entry["id"])
     if sum(entry["size"] for entry in result) > 512 * 1024**2:
         raise RuntimeError("Rust linker package download exceeds its size limit")
     triggers = {key: values[0] for key, values in state.items()
                 if key.split(":")[0] in TRIGGER_PACKAGES and values[1] == "installed"}
-    return dict(packages=result, triggers=triggers, protected=protected_now)
+    return dict(packages=result, triggers=triggers, protected=protected_now,
+                sources=ubuntu_sources(candidates), hooks=hooks)
 
 
-def archive_identity(path, destination=None):
+def archive_identity(path, limit, destination=None):
     if not os.path.isabs(path) or not path.endswith(".deb"):
         raise RuntimeError("APT returned an unexpected archive name")
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
         info = os.fstat(stream.fileno())
         owners = {0} if destination is None else {0, pwd.getpwnam("_apt").pw_uid}
-        if (not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 256 * 1024**2
-                or info.st_uid not in owners or info.st_mode & 0o7022):
+        if (not stat.S_ISREG(info.st_mode) or not 0 < limit <= 256 * 1024**2 or info.st_size != limit
+                or info.st_nlink != 1 or info.st_uid not in owners or info.st_mode & 0o7022):
             raise RuntimeError("APT returned an unsafe linker archive")
         digest = hashlib.sha256()
-        for piece in iter(lambda: stream.read(1 << 18), b""):
+        total = 0
+        while total <= limit:
             require_preparation_time()
+            piece = stream.read(min(1 << 18, limit + 1 - total))
+            if not piece:
+                break
+            total += len(piece)
+            if total > limit:
+                raise RuntimeError("APT archive exceeded its reviewed length")
             digest.update(piece)
             if destination is not None:
                 destination.write(piece)
         after = os.fstat(stream.fileno())
         named = os.stat(path, follow_symlinks=False)
         identity = lambda st: (st.st_dev, st.st_ino, st.st_mode, st.st_uid, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-        if identity(info) != identity(after) or identity(info) != identity(named):
+        if total != limit or identity(info) != identity(after) or identity(info) != identity(named):
             raise RuntimeError("APT archive changed while inspected")
         return digest.hexdigest(), info.st_size
 
 
 def verify_archive(path, package):
-    if archive_identity(path) != (package["sha256"], package["size"]):
+    if archive_identity(path, package["size"]) != (package["sha256"], package["size"]):
         raise RuntimeError("APT archive differs from the reviewed Ubuntu package")
 
 
@@ -147,7 +153,7 @@ def retain_reviewed_archive(directory, path, package):
     target = os.path.join(directory, package["sha256"] + ".deb")
     with open(target, "xb") as retained:
         os.fchmod(retained.fileno(), 0o600)
-        if archive_identity(path, retained) != (package["sha256"], package["size"]):
+        if archive_identity(path, package["size"], retained) != (package["sha256"], package["size"]):
             raise RuntimeError("APT archive differs from the reviewed Ubuntu package")
         retained.flush()
         os.fsync(retained.fileno())
@@ -217,12 +223,13 @@ def qualified_dpkg(plan, arguments, state, archives=None):
             operands = operands[1:]
         if not operands:
             raise RuntimeError("dpkg did not supply a reviewed archive")
-        approved_archives = {(item["sha256"], item["size"]) for item in packages.values()}
+        approved_archives = {item["sha256"] + ".deb": item for item in packages.values()}
         retained = []
         for archive in operands:
             verified = (archives or {}).get(archive)
-            if verified is None or archive_identity(verified) not in approved_archives:
+            if verified is None or os.path.basename(verified) not in approved_archives:
                 raise RuntimeError("dpkg would unpack an unreviewed archive")
+            verify_archive(verified, approved_archives[os.path.basename(verified)])
             retained.append(verified)
         return options + ["--no-triggers", action] + retained
     if action == "--configure":
@@ -231,10 +238,12 @@ def qualified_dpkg(plan, arguments, state, archives=None):
                for item in exact if item in state) or any(item not in state for item in exact):
             raise RuntimeError("dpkg would configure a package outside its reviewed state")
         return options + ["--no-triggers", action] + operands
-    if action == "--triggers-only" and operands == ["--pending"]:
-        return [option for option in options if option != "--no-triggers"] + [action, "--pending"] if pending else []
-    if action == "--triggers-only" and all(resolve_operand(operand, plan["triggers"]) in pending for operand in operands):
-        return [option for option in options if option != "--no-triggers"] + [action] + operands
+    if action == "--triggers-only":
+        if operands != ["--pending"]:
+            exact = [resolve_operand(operand, plan["triggers"]) for operand in operands]
+            if not set(exact).issubset(pending):
+                raise RuntimeError("dpkg would run an unreviewed trigger")
+        return options + ["--no-triggers", action] + sorted(pending) if pending else []
     raise RuntimeError("dpkg would run an unreviewed action")
 
 
@@ -247,11 +256,15 @@ def resolve_operand(operand, approved):
 
 PREPARATION_DEADLINE = None
 NATIVE_HANDOFF = None
+CANCEL_FILE = None
+NATIVE_STARTED = False
 
 
 def require_preparation_time(now=time.monotonic):
-    if PREPARATION_DEADLINE is not None and now() >= PREPARATION_DEADLINE:
-        if NATIVE_HANDOFF is None or not os.path.exists(NATIVE_HANDOFF):
+    if NATIVE_HANDOFF is None or not os.path.exists(NATIVE_HANDOFF):
+        if CANCEL_FILE is not None and os.path.exists(CANCEL_FILE):
+            raise RuntimeError("Rust linker preparation was cancelled before package handoff")
+        if PREPARATION_DEADLINE is not None and now() >= PREPARATION_DEADLINE:
             raise RuntimeError("Rust linker preparation or downloads exceeded their deadline")
 
 
@@ -264,34 +277,152 @@ class BoundedAcquisition(apt.progress.base.AcquireProgress):
         return super().pulse(owner)
 
 
+DEBCONF = "/usr/sbin/dpkg-preconfigure --apt || true"
+UPDATE_NOTIFIER = ("if [ -d /var/lib/update-notifier ]; then touch /var/lib/update-notifier/dpkg-run-stamp; fi; "
+                   "/usr/lib/update-notifier/update-motd-updates-available 2>/dev/null || true")
+NEEDRESTART = ("test -x /usr/lib/needrestart/apt-pinvoke && "
+               "/usr/lib/needrestart/apt-pinvoke -m u || true")
+DPKG_CONFIG_DIGEST = "fead43b89af3ea5691c48f32d7fe1ba0f7ab229fb5d230f612d76fe8e6f5a015"
+HOOK_INPUTS = {
+    NEEDRESTART: {
+        "/etc/apt/apt.conf.d/99needrestart": "d453d945957bf2fb33a26cb74eacd38244291919715a1bb1d6179d0290c95c52",
+        "/etc/dpkg/dpkg.cfg.d/needrestart": "a906969392a7a72cbe731718792a98c396f8aee414760b8b0c51fbc7477d5ca7",
+        "/usr/sbin/needrestart": "b9e500935f06d6116823d1d6ab2d89587ce02e28c231dd3b0120524e4077c5a8",
+        "/usr/lib/needrestart/apt-pinvoke": "ee34cc66a524a871515f2aaf23e558f1f29382c499fd3918136f2371820df0ca",
+        "/usr/lib/needrestart/dpkg-status": "7431617eeb9f795caa235078f4d3c59fc46661f68f6188ebc80c781ad83f4010",
+        "/usr/lib/needrestart/iucode-scan-versions": "28422c54a34545b8d93f4dddde618fee90756de22c34fb9713b8a79e2149b620",
+        "/usr/lib/needrestart/notify.d.sh": "ad6b414e467b6315489ef705d5e65942e18ade8587759376fc32b76e39157c27",
+        "/usr/lib/needrestart/vmlinuz-get-version": "278c65ab6e49f46df0eb9ab0cffc0a7ea409fe861b7d4483982873e8833f361b",
+        "/etc/needrestart/conf.d/README.needrestart": "7d6b97614b312a84399ea53794de7f612e03a730379535bb147ae6a2af62b6ef",
+        "/etc/needrestart/hook.d/10-dpkg": "bb8418d20760a4aa4fe850e9737697e1ce078db33882c7c6d041bf8ba7fb4e77",
+        "/etc/needrestart/hook.d/20-rpm": "9a1bcc44a0508a26b0bcea734ef80470b10f1a340474ddbfc07ad5ceb29192e6",
+        "/etc/needrestart/hook.d/90-none": "4530510a8f4da70767313961d54c6881ed2377dd2d21fcce916fff851f0de6a1",
+        "/etc/needrestart/iucode.sh": "016969ecd10c131bc1da62cd44debd219f742cde5fd61d9cf5251b39cb54284e",
+        "/etc/needrestart/needrestart.conf": "baacdd683222532d35770efbf7cd83360fc33a4c49ef010787628f0da778f7ee",
+        "/etc/needrestart/notify.conf": "534c1bce75dabd46e265a6e3854c1ae37ea77cce6c66dd72351c85f7651e5687",
+        "/etc/needrestart/notify.d/200-write": "05a0da3eec442338faae83ffeec76ba54e5ace50fa9aa7723886f142ad57753c",
+        "/etc/needrestart/notify.d/400-notify-send": "ac5a3f05ce0bddfc5a245612e0188ccd8d807c659d51bcbdd94a76406fa57cb8",
+        "/etc/needrestart/notify.d/600-mail": "77a76c4570de51d391c13d9252af208195c053400f76e1b4313bbb64653c96f8",
+        "/etc/needrestart/notify.d/README.needrestart": "e1997480e5e5829efda69ef4157f203d384003d0fafff9019166407624fa6b0b",
+        "/etc/needrestart/restart.d/README.needrestart": "475ee62eace4fe4138747765b849182575266722bf07bd1da4039237dde35fd8",
+        "/etc/needrestart/restart.d/dbus.service": "f902fde4b71d365f81c906bc5bf34a31b2395a616aace913442382f3fd8cfee8",
+        "/etc/needrestart/restart.d/systemd-manager": "e817b5de2d29d819502f664c4dc9fc7397b38ccffaf51e60b16f0a9cd15d454b",
+        "/etc/needrestart/restart.d/sysv-init": "454732f0e6886e81c4bafedb72461d123fd62c29a3de417bb5c04e5211f81ac8",
+    },
+    DEBCONF: {
+        "/etc/apt/apt.conf.d/70debconf": "db749e19baf3b72ca2c157c70c52522cae23d94bc8b2dc5793fd43d427445367",
+        "/usr/sbin/dpkg-preconfigure": "8f389d049e6b15029ca7311cd449861f47b7e3381f4083646b812380f07f28c9",
+        "/etc/debconf.conf": "0d0e7109df366b0e963add08e218d62afb516218deeb3b5aa9259b821efb569c",
+    },
+    UPDATE_NOTIFIER: {
+        "/etc/apt/apt.conf.d/99update-notifier": "c01bac21ce3df26d6a5ef0bcd6fae53c924d6915121f20f1d412824367bfe930",
+        "/usr/lib/update-notifier/update-motd-updates-available": "67534b56d8258013df3f4994b5738d9178278362af77da07da9afb902ab3a9cf",
+        "/usr/lib/update-notifier/apt-check": "a398c9a220df61480269e30b0471ad68cffca86ae7498620ca938af67a77a2e6",
+    },
+}
+
+
+def approved_hook_inputs(hook):
+    qualified = {}
+    for path, digest in HOOK_INPUTS[hook].items():
+        if hashlib.sha256(protected_bytes(path, 1 << 20)).hexdigest() != digest:
+            raise RuntimeError("Rust linker setup cannot qualify the installed APT hook input " + path)
+        qualified[path] = digest
+    if hook == NEEDRESTART:
+        for directory in ("conf.d", "hook.d", "notify.d", "restart.d"):
+            path = "/etc/needrestart/" + directory
+            expected = sorted(os.path.basename(file) for file in qualified if os.path.dirname(file) == path)
+            if sorted(os.listdir(path)) != expected:
+                raise RuntimeError("Rust linker setup cannot qualify additional needrestart configuration")
+    if hook == DEBCONF and os.path.lexists("/usr/bin/apt-extracttemplates"):
+        path = "/usr/bin/apt-extracttemplates"
+        # This is the stock helper that extracts debconf scripts from the
+        # exact archives. Bind its reviewed bytes as well as the driver.
+        digest = "c6a92a81dc5b26f12a2ae2ce0a6de3b3783d22ca0a8cf5d8c01807f34201f197"
+        if hashlib.sha256(protected_bytes(path, 1 << 20)).hexdigest() != digest:
+            raise RuntimeError("Rust linker setup cannot qualify the installed debconf archive helper")
+        qualified[path] = digest
+    return qualified
+
+
+def qualify_dpkg_config(needrestart):
+    conf = "/etc/dpkg/dpkg.cfg"
+    digest = hashlib.sha256(protected_bytes(conf, 1 << 20)).hexdigest()
+    if digest != DPKG_CONFIG_DIGEST or os.path.lexists("/root/.dpkg.cfg"):
+        raise RuntimeError("Rust linker setup requires the reviewed dpkg configuration")
+    fragments = "/etc/dpkg/dpkg.cfg.d"
+    expected = ["needrestart"] if needrestart else []
+    if sorted(os.listdir(fragments)) != expected:
+        raise RuntimeError("Rust linker setup cannot qualify the installed dpkg configuration fragments")
+    return {conf: digest}
+
+
+def qualify_hooks(config=None, verify=approved_hook_inputs, dpkg_config=qualify_dpkg_config):
+    config = apt_pkg.config if config is None else config
+    before = config.value_list("DPkg::Pre-Invoke")
+    install = config.value_list("DPkg::Pre-Install-Pkgs")
+    after = config.value_list("DPkg::Post-Invoke")
+    if (before or install not in ([], [DEBCONF]) or after not in ([], [UPDATE_NOTIFIER], [NEEDRESTART], [NEEDRESTART, UPDATE_NOTIFIER])
+            or any(config.find("DPkg::" + key) for key in ("Pre-Invoke", "Pre-Install-Pkgs", "Post-Invoke"))
+            or config.value_list("DPkg::Options") or config.keys("DPkg::Tools::Options")
+            or config.find("Dir::Bin::dpkg", DPKG) != DPKG
+            or config.find("DPkg::Path", "/usr/sbin:/usr/bin:/sbin:/bin") != "/usr/sbin:/usr/bin:/sbin:/bin"):
+        raise RuntimeError("Rust linker setup requires review of the host's APT hook and dpkg configuration")
+    result = dpkg_config(NEEDRESTART in after)
+    for hook in install + after:
+        result.update(verify(hook))
+    return result
+
+
 def dpkg_handoff(directory, plan, deadline):
     # The approved plan and launcher exist only within this native locked
     # transaction. These fixed paths never come from project inputs.
     raw = os.path.join(directory, "review.json")
     with open(raw, "x", encoding="utf-8") as stream:
         os.fchmod(stream.fileno(), 0o600)
-        json.dump(dict(plan=plan, deadline=deadline), stream)
+        json.dump(dict(plan=plan, deadline=deadline, cancel_file=CANCEL_FILE), stream)
     guard = os.path.join(directory, "dpkg-guard")
     with open(guard, "x", encoding="utf-8") as stream:
         os.fchmod(stream.fileno(), 0o700)
         stream.write("#!/usr/bin/python3 -I\n" + APT_GUARD_SOURCE)
     hook = guard + " --verify-actions"
+    # The approved stock preconfigurer executes inside the guarded hook
+    # after the complete v3 action list has been bound to private archives.
+    # Unknown host hooks were refused before reaching this configuration.
+    apt_pkg.config.clear("DPkg::Pre-Install-Pkgs")
     apt_pkg.config.set("DPkg::Pre-Install-Pkgs::", hook)
+    apt_pkg.config.clear("DPkg::Post-Invoke")
+    for stock, name in ((NEEDRESTART, "--needrestart"), (UPDATE_NOTIFIER, "--notify")):
+        if any(path in plan["hooks"] for path in HOOK_INPUTS[stock] if path.startswith("/etc/apt/apt.conf.d/")):
+            apt_pkg.config.set("DPkg::Post-Invoke::", guard + " " + name)
     # APT looks up the first word of the hook command in Tools::Options.
     apt_pkg.config.set("DPkg::Tools::Options::" + guard + "::Version", "3")
     apt_pkg.config.set("PackageManager::Configure", "all")
     apt_pkg.config.set("DPkg::ConfigurePending", "false")
     apt_pkg.config.set("DPkg::TriggersPending", "true")
     apt_pkg.config.set("DPkg::Install::Recursive", "false")
+    apt_pkg.config.set("DPkg::Options::", "--force-confold")
     apt_pkg.config.set("Dir::Bin::dpkg", guard)
 
 
+def verify_installed(plan, cache):
+    check_state(dpkg_status(), plan)
+    if cache.broken_count or cache.dpkg_journal_dirty:
+        raise RuntimeError("Ubuntu package state requires review after Rust linker setup")
+    for entry in plan["packages"]:
+        package = cache[entry["id"].removesuffix(":all")]
+        if (not package.is_installed or package.installed.version != entry["version"]
+                or package_id(package.shortname, package.installed.architecture) != entry["id"]):
+            raise RuntimeError("A reviewed Rust linker package did not finish configuring")
+
+
 def run(request):
-    global PREPARATION_DEADLINE, NATIVE_HANDOFF
+    global PREPARATION_DEADLINE, NATIVE_HANDOFF, CANCEL_FILE, NATIVE_STARTED
     seconds = request["prepare_seconds"]
     if not isinstance(seconds, (int, float)) or not 0 < seconds <= 180:
         raise RuntimeError("Rust linker preparation budget expired")
     PREPARATION_DEADLINE = time.monotonic() + seconds
+    CANCEL_FILE = request.get("cancel_file")
     apt_pkg.init()
     if (apt_pkg.config.find_file("Dir::State::status") != "/var/lib/dpkg/status"
             or apt_pkg.config.find_dir("Dir::Cache::archives").rstrip("/") != "/var/cache/apt/archives"
@@ -299,14 +430,18 @@ def run(request):
         raise RuntimeError("Rust linker setup requires the installed Ubuntu APT and dpkg paths")
     for key, value in {
         "APT::Install-Recommends": "false", "APT::Get::AllowUnauthenticated": "false",
-        "Dpkg::Use-Pty": "false", "DPkg::Options::": "--force-confold", "Acquire::Retries": "0",
+        "Dpkg::Use-Pty": "false", "Acquire::Retries": "0",
         "Acquire::http::Timeout": "25", "Acquire::https::Timeout": "25",
     }.items():
         apt_pkg.config.set(key, value)
     with system_lock("Rust linker setup", PREPARATION_DEADLINE):
         require_preparation_time()
+        hooks = qualify_hooks()
         cache = apt.Cache(apt.progress.base.OpProgress())
-        plan = resolve(cache, dpkg_status())
+        if request["action"] == "observe":
+            verify_installed(request["plan"], cache)
+            return {}
+        plan = resolve(cache, dpkg_status(), hooks)
         require_preparation_time()
         if request["action"] == "inspect":
             return plan
@@ -315,31 +450,68 @@ def run(request):
         with tempfile.TemporaryDirectory(prefix="rust-apt-", dir="/var/lib/fluxo") as directory:
             dpkg_handoff(directory, plan, PREPARATION_DEADLINE)
             NATIVE_HANDOFF = os.path.join(directory, "accepted-dpkg")
-            if not cache.commit(BoundedAcquisition(), apt.progress.base.InstallProgress(), allow_unauthenticated=False):
-                raise RuntimeError("APT did not finish the reviewed Rust linker transaction")
-            check_state(dpkg_status(), plan)
+            try:
+                if not cache.commit(BoundedAcquisition(), apt.progress.base.InstallProgress(), allow_unauthenticated=False):
+                    raise RuntimeError("APT did not finish the reviewed Rust linker transaction")
+            finally:
+                NATIVE_STARTED = os.path.lexists(NATIVE_HANDOFF)
             cache.open(apt.progress.base.OpProgress())
-            if cache.broken_count or cache.dpkg_journal_dirty:
-                raise RuntimeError("Ubuntu package state requires review after Rust linker setup")
-            for entry in plan["packages"]:
-                lookup = entry["id"].removesuffix(":all")
-                package = cache[lookup]
-                if (not package.is_installed or package.installed.version != entry["version"]
-                        or package_id(package.shortname, package.installed.architecture) != entry["id"]):
-                    raise RuntimeError("A reviewed Rust linker package did not finish configuring")
+            verify_installed(plan, cache)
         return {}
 
 
+def mark_native_started():
+    if not os.path.exists(NATIVE_HANDOFF):
+        require_preparation_time()
+        with open(NATIVE_HANDOFF, "x", encoding="utf-8") as marker:
+            marker.flush()
+            os.fsync(marker.fileno())
+        parent = os.open(os.path.dirname(NATIVE_HANDOFF), os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+
+
+def execute_dpkg(checked):
+    fds = tuple(int(checked[i + 1]) for i, word in enumerate(checked) if word == "--status-fd")
+    subprocess.run([DPKG] + checked, check=True, pass_fds=fds)
+
+
+def drain_named_triggers(plan, checked, current=dpkg_status, run=execute_dpkg):
+    action = checked.index("--triggers-only")
+    prefix = checked[:action + 1]
+    seen = set()
+    for _ in range(128):
+        state = current()
+        _, pending = check_state(state, plan, True)
+        if not pending:
+            return
+        name = min(pending)
+        key = (name, state[name][4])
+        if key in seen:
+            raise RuntimeError("Ubuntu named triggers did not converge")
+        seen.add(key)
+        run(prefix + [name])
+    raise RuntimeError("Ubuntu named triggers exceeded their reviewed action budget")
+
+
 def guard_main():
-    global PREPARATION_DEADLINE, NATIVE_HANDOFF
+    global PREPARATION_DEADLINE, NATIVE_HANDOFF, CANCEL_FILE
     directory = os.path.dirname(__file__)
     with open(os.path.join(directory, "review.json"), encoding="utf-8") as stream:
         review = json.load(stream)
     plan = review["plan"]
     PREPARATION_DEADLINE = review["deadline"]
+    CANCEL_FILE = review.get("cancel_file")
     NATIVE_HANDOFF = os.path.join(directory, "accepted-dpkg")
     archive_record = os.path.join(directory, "archives.json")
     arguments = sys.argv[1:]
+    needrestart = "/etc/dpkg/dpkg.cfg.d/needrestart" in plan["hooks"]
+    if any(plan["hooks"].get(path) != digest for path, digest in qualify_dpkg_config(needrestart).items()):
+        raise RuntimeError("Ubuntu dpkg configuration changed after review")
+    if needrestart and any(plan["hooks"].get(path) != digest for path, digest in approved_hook_inputs(NEEDRESTART).items()):
+        raise RuntimeError("Ubuntu dpkg status logger changed after review")
     if arguments == ["--verify-actions"]:
         require_preparation_time()
         check_state(dpkg_status(), plan)
@@ -352,18 +524,33 @@ def guard_main():
         with open(archive_record, "x", encoding="utf-8") as stream:
             os.fchmod(stream.fileno(), 0o600)
             json.dump(approved, stream)
+        if "/etc/apt/apt.conf.d/70debconf" in plan["hooks"]:
+            if any(plan["hooks"].get(path) != digest for path, digest in approved_hook_inputs(DEBCONF).items()):
+                raise RuntimeError("Ubuntu debconf hook identity changed after review")
+            mark_native_started()
+            # Keep the stock hook exit contract and its input order. The
+            # archives are now root-private and byte-for-byte verified.
+            subprocess.run(["/usr/sbin/dpkg-preconfigure", "--apt"],
+                           input="".join(path + "\n" for path in approved.values()), text=True, check=False)
     elif arguments in (["--print-architecture"], ["--print-foreign-architectures"], ["--version"], ["--assert-multi-arch"]):
         os.execv(DPKG, [DPKG] + arguments)
+    elif arguments in (["--needrestart"], ["--notify"]):
+        if os.path.exists(NATIVE_HANDOFF):
+            hook = NEEDRESTART if arguments == ["--needrestart"] else UPDATE_NOTIFIER
+            if any(plan["hooks"].get(path) != digest for path, digest in approved_hook_inputs(hook).items()):
+                raise RuntimeError("Ubuntu post-install hook changed after review")
+            subprocess.run(["/bin/sh", "-c", hook], check=True)
     else:
         with open(archive_record, encoding="utf-8") as stream:
             archives = json.load(stream)
         checked = qualified_dpkg(plan, arguments, dpkg_status(), archives)
         if checked:
-            require_preparation_time()
-            if not os.path.exists(NATIVE_HANDOFF):
-                with open(NATIVE_HANDOFF, "x", encoding="utf-8"):
-                    pass
-            os.execv(DPKG, [DPKG] + checked)
+            mark_native_started()
+            if "--triggers-only" in checked:
+                drain_named_triggers(plan, checked)
+            else:
+                execute_dpkg(checked)
+                check_state(dpkg_status(), plan, True)
 
 
 if __name__ == "__main__":
@@ -374,7 +561,7 @@ if __name__ == "__main__":
             guard_main()
     except Exception as error:
         if sys.argv[0] == "-c":
-            print(MARKER + json.dumps({"error": str(error)}), flush=True)
+            print(MARKER + json.dumps({"error": str(error), "before_handoff": not NATIVE_STARTED}), flush=True)
         else:
             print("Unreviewed Rust linker package work was blocked: " + str(error), file=sys.stderr)
         sys.exit(1)

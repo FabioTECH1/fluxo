@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-	"text/scanner"
 
 	"github.com/pelletier/go-toml/v2"
 	"golang.org/x/mod/semver"
@@ -106,9 +105,7 @@ type cargoPackage struct {
 	DefaultRun                string `json:"default_run"`
 	RustVersion               string `json:"rust_version"`
 	Targets                   []cargoTarget
-	Dependencies              []cargoDeclaration
 }
-type cargoDeclaration struct{ Name, Source, Kind, Target string }
 type cargoDependency struct {
 	Pkg   string
 	Kinds []cargoDependencyKind `json:"dep_kinds"`
@@ -267,22 +264,14 @@ func OfflineSelection(path, version string) (string, error) {
 		return "", err
 	}
 	binDir := CompilerBin(version)
-	rustc := filepath.Join(binDir, "rustc")
-	cfg := exec.Command(rustc, "--print=cfg", "--target", target)
-	cfg.Env = []string{"PATH=" + binDir + ":/usr/bin:/bin"}
-	cfgData, err := cfg.Output()
-	if err != nil || len(cfgData) > 64<<10 {
-		return "", errors.New("could not read Rust native target settings")
-	}
-	flags := make(map[string]bool)
-	for _, flag := range strings.Fields(string(cfgData)) {
-		if flag == "unix" || strings.HasPrefix(flag, "target_") {
-			flags[flag] = true
-		}
-	}
-	cmd := exec.Command(filepath.Join(binDir, "cargo"), "metadata", "--offline", "--locked", "--no-deps", "--format-version", "1")
+	return inspectOfflineSelection(path, version, target, filepath.Join(binDir, "cargo"), filepath.Join(binDir, "rustc"))
+}
+
+func inspectOfflineSelection(path, version, target, cargo, rustc string) (string, error) {
+	cmd := exec.Command(cargo, "metadata", "--offline", "--locked", "--format-version", "1", "--filter-platform", target)
 	cmd.Dir = path
-	cmd.Env = []string{"HOME=/home/fluxo", "PATH=" + binDir + ":/usr/bin:/bin", "RUSTC=" + rustc,
+	cmd.Env = []string{"HOME=/home/fluxo", "PATH=" + filepath.Dir(cargo) + ":/usr/bin:/bin", "RUSTC=" + rustc,
+		"CARGO_HOME=" + filepath.Join(path, ReleaseDirectory, "cargo"),
 		"RUSTC_WRAPPER=", "RUSTC_WORKSPACE_WRAPPER=", "CARGO_NET_OFFLINE=true"}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -291,110 +280,14 @@ func OfflineSelection(path, version string) (string, error) {
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
-	m, parseErr := readCargoMetadata(out)
+	var plan strings.Builder
+	parseErr := BuildPlan(out, &plan, version, path)
 	out.Close()
 	if err := errors.Join(parseErr, cmd.Wait()); err != nil {
-		return "", fmt.Errorf("could not read the selected Cargo workspace offline: %w", err)
+		return "", fmt.Errorf("could not resolve the selected Cargo workspace from its locked offline cache: %w", err)
 	}
-	return offlineSelectionDigest(path, version, target, flags, m)
-}
-
-func offlineSelectionDigest(path, version, target string, flags map[string]bool, m cargoMetadata) (string, error) {
-	var conditionError error
-	member, bin, _, err := selectCargoApplication(m, version, func(p cargoPackage) string {
-		for _, dep := range p.Dependencies {
-			if dep.Kind != "" && dep.Kind != "normal" || !frameworkDependency(dep.Name, dep.Source) {
-				continue
-			}
-			applies, err := cargoTargetApplies(dep.Target, target, flags)
-			if err != nil {
-				conditionError = err
-				return ""
-			}
-			if applies {
-				return dep.Name
-			}
-		}
-		return ""
-	})
-	if conditionError != nil {
-		return "", conditionError
-	}
-	if err != nil {
-		return "", err
-	}
-	return workspaceDigest(path, m, member, bin)
-}
-
-func cargoTargetApplies(condition, target string, flags map[string]bool) (bool, error) {
-	if !strings.HasPrefix(condition, "cfg(") {
-		return condition == "" || condition == target, nil
-	}
-	if len(condition) > 4096 || !strings.HasSuffix(condition, ")") {
-		return false, errors.New("invalid Cargo native target condition")
-	}
-	var parser scanner.Scanner
-	parser.Init(strings.NewReader(condition[4 : len(condition)-1]))
-	parser.Mode = scanner.ScanIdents | scanner.ScanStrings
-	token := parser.Scan()
-	advance := func() { token = parser.Scan() }
-	invalid := errors.New("invalid Cargo native target condition")
-	var expression func(int) (bool, error)
-	expression = func(depth int) (bool, error) {
-		if depth > 16 || token != scanner.Ident {
-			return false, invalid
-		}
-		name := parser.TokenText()
-		advance()
-		switch token {
-		case '=':
-			advance()
-			if token != scanner.String {
-				return false, invalid
-			}
-			value := flags[name+"="+parser.TokenText()]
-			advance()
-			return value, nil
-		case '(':
-			if name != "all" && name != "any" && name != "not" {
-				return false, invalid
-			}
-			advance()
-			result := name == "all"
-			count := 0
-			for token != ')' {
-				value, err := expression(depth + 1)
-				if err != nil {
-					return false, err
-				}
-				count++
-				switch name {
-				case "all":
-					result = result && value
-				case "any":
-					result = result || value
-				case "not":
-					result = !value
-				}
-				if token != ',' {
-					break
-				}
-				advance()
-			}
-			if token != ')' || name == "not" && count != 1 {
-				return false, invalid
-			}
-			advance()
-			return result, nil
-		default:
-			return flags[name], nil
-		}
-	}
-	result, err := expression(0)
-	if token != scanner.EOF || parser.ErrorCount != 0 {
-		return false, invalid
-	}
-	return result, err
+	lines := strings.Split(strings.TrimSuffix(plan.String(), "\n"), "\n")
+	return lines[4], nil
 }
 
 func workspaceDigest(path string, m cargoMetadata, member cargoPackage, bin string) (string, error) {

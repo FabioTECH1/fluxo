@@ -22,7 +22,7 @@ func TestRustLinkerReviewIsAdditiveAndExact(t *testing.T) {
 	if err := exec.Command("/usr/bin/python3", "-I", "-c", "import apt, apt_pkg").Run(); err != nil {
 		t.Skip("python3-apt is needed for resolver fixtures")
 	}
-	program := packages.APTNativeLock + "\n" + linkerAPT
+	program := packages.APTNativeLock + "\n" + linkerProvenance + "\n" + linkerAPT
 	cmd := exec.Command("/usr/bin/python3", "-I", "-c", linkerAPTTest, program)
 	if log, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Rust APT guard fixtures: %v\n%s", err, log)

@@ -471,17 +471,41 @@ func (m *Manager) Apply(ctx context.Context, planID, requestID string) (Operatio
 	if plan.Action != "remove" {
 		plan.retirement.Identity = plan.identity
 	}
-	identity, err := json.Marshal(plan.retirement)
+	phase := "claimed"
+	var worker *packageReview
+	if len(plan.linker.Packages) != 0 {
+		if err := requirePackageUnitIdle(ctx); err != nil {
+			return fail(err)
+		}
+		phase = "package_queued"
+		worker = &packageReview{Linker: plan.linker, Expires: plan.Expires}
+	}
+	identity, err := json.Marshal(struct {
+		laravelrust.Retirement
+		Worker *packageReview `json:"package_worker,omitempty"`
+	}{plan.retirement, worker})
 	if err != nil {
 		return fail(err)
 	}
 	if err := requireInstalledPanel(ctx); err != nil {
 		return fail(err)
 	}
-	if err := claimOperation(ctx, database.DB, plan, op, identity); err != nil {
+	if err := claimOperationPhase(ctx, database.DB, plan, op, identity, phase); err != nil {
 		return fail(err)
 	}
 	delete(m.plans, plan.ID)
+	if worker != nil {
+		unlock()
+		releaseHost()
+		releaseSite()
+		// A missing launch reply is ambiguous. Only the fixed unit may
+		// claim this generation and recovery will fence any delayed start.
+		if err := launchPackageUnit(ctx, op.ID); err != nil {
+			log.Printf("Rust package worker %s launch needs reconciliation: %v", op.ID, err)
+		}
+		go retryRecovery()
+		return op, nil
+	}
 	go func() {
 		defer releaseSite()
 		defer releaseHost()
@@ -514,12 +538,16 @@ func (m *Manager) Apply(ctx context.Context, planID, requestID string) (Operatio
 }
 
 func claimOperation(ctx context.Context, db *sql.DB, plan Plan, op Operation, identity []byte) error {
+	return claimOperationPhase(ctx, db, plan, op, identity, "claimed")
+}
+
+func claimOperationPhase(ctx context.Context, db *sql.DB, plan Plan, op Operation, identity []byte, phase string) error {
 	return withWriter(ctx, db, func(conn *sql.Conn) error {
 		if !time.Now().Before(plan.Expires) {
 			return errors.New("Rust review expired before it could be recorded")
 		}
-		_, err := conn.ExecContext(ctx, `INSERT INTO rust_toolchain_operations(id,plan_id,action,version,site_id,status,reviewed_identity,manifest_sha256)
-			VALUES(?,?,?,?,?,?,?,?)`, op.ID, plan.ID, op.Action, op.Version, op.SiteID, op.Status, string(identity), plan.distribution.ManifestSHA256)
+		_, err := conn.ExecContext(ctx, `INSERT INTO rust_toolchain_operations(id,plan_id,action,version,site_id,status,reviewed_identity,manifest_sha256,phase)
+			VALUES(?,?,?,?,?,?,?,?,?)`, op.ID, plan.ID, op.Action, op.Version, op.SiteID, op.Status, string(identity), plan.distribution.ManifestSHA256, phase)
 		return err
 	})
 }
@@ -536,17 +564,10 @@ func applyPlan(ctx context.Context, plan Plan, operation string) error {
 		return err
 	case "install":
 		if len(plan.linker.Packages) > 0 {
-			if _, err := db.ExecContext(ctx, "UPDATE rust_toolchain_operations SET phase='package_setup' WHERE id=?", operation); err != nil {
-				return err
-			}
+			return errors.New("Rust linker packages require their supervised worker")
 		}
-		if err := setupLinker(ctx, plan.linker); err != nil {
+		if err := laravelrust.NativeLinkerReady(ctx); err != nil {
 			return err
-		}
-		if len(plan.linker.Packages) > 0 {
-			if _, err := db.ExecContext(ctx, "UPDATE rust_toolchain_operations SET phase='packages_ready' WHERE id=?", operation); err != nil {
-				return err
-			}
 		}
 		_, err := laravelrust.StageDistribution(ctx, plan.distribution, operation, func(stage laravelrust.Identity) error {
 			raw, err := json.Marshal(stage)
@@ -563,6 +584,16 @@ func applyPlan(ctx context.Context, plan Plan, operation string) error {
 		retirement, err := laravelrust.ReviewRetirement(ctx, plan.Version)
 		if err != nil || retirement.Identity != plan.retirement.Identity || !slices.Equal(retirement.Children, plan.retirement.Children) {
 			return errors.New("reviewed Rust tree changed before retirement")
+		}
+		if err := requireInstalledPanel(ctx); err != nil {
+			return err
+		}
+		used, err := laravelrust.Referenced(db, plan.Version)
+		if err != nil || used {
+			return errors.Join(errors.New("Rust compiler retirement references changed"), err)
+		}
+		if err := requireInstalledPanel(ctx); err != nil {
+			return err
 		}
 		if err := unix.Renameat2(unix.AT_FDCWD, from, unix.AT_FDCWD, retired, unix.RENAME_NOREPLACE); err != nil {
 			return err
@@ -582,10 +613,18 @@ func finishRetirement(ctx context.Context, id string, expected laravelrust.Retir
 			if err := laravelrust.SyncDirectory(laravelrust.CompilerRoot); err != nil {
 				return err
 			}
+			if err := requireInstalledPanel(ctx); err != nil {
+				return err
+			}
 			_, err := database.DB.Exec("UPDATE rust_toolchain_operations SET phase='retired' WHERE id=?", id)
 			return err
 		},
-		func() error { return laravelrust.RemoveRetiredPayload(ctx, id, expected) })
+		func() error {
+			if err := requireInstalledPanel(ctx); err != nil {
+				return err
+			}
+			return laravelrust.RemoveRetiredPayload(ctx, id, expected)
+		})
 }
 
 func retireReviewedTree(phase string, inspect, commit, remove func() error) error {
@@ -678,6 +717,7 @@ func Recover(ctx context.Context) error {
 	if err := requireInstalledPanel(ctx); err != nil {
 		return err
 	}
+	ctx = packages.RustPackageRecoveryContext(ctx)
 	release, err := admitHost(ctx)
 	if err != nil {
 		return err
@@ -689,6 +729,9 @@ func Recover(ctx context.Context) error {
 	}
 	defer unlock()
 	if err := packages.GoBuildIdle(); err != nil {
+		return err
+	}
+	if err := requireInstalledPanel(ctx); err != nil {
 		return err
 	}
 	rows, err := database.DB.QueryContext(ctx, "SELECT id FROM rust_toolchain_operations WHERE status='running'")
@@ -728,6 +771,9 @@ func recoverOperation(ctx context.Context, id string, failure error) error {
 	}
 	var identityJSON, manifest, phase, stageJSON string
 	var expected laravelrust.Retirement
+	var reviewed struct {
+		Worker *packageReview `json:"package_worker"`
+	}
 	var stage laravelrust.Identity
 	if err := database.DB.QueryRowContext(ctx, "SELECT reviewed_identity,manifest_sha256,phase,stage_identity FROM rust_toolchain_operations WHERE id=?", id).
 		Scan(&identityJSON, &manifest, &phase, &stageJSON); err != nil {
@@ -736,25 +782,29 @@ func recoverOperation(ctx context.Context, id string, failure error) error {
 	if err := json.Unmarshal([]byte(identityJSON), &expected); err != nil {
 		return err
 	}
+	if err := json.Unmarshal([]byte(identityJSON), &reviewed); err != nil {
+		return err
+	}
 	matches := func() (bool, error) {
 		identity, err := laravelrust.InstallationIdentity(ctx, op.Version)
 		return identity == expected.Identity, err
 	}
 	switch op.Action {
 	case "install":
-		if phase == "package_setup" {
-			// An interrupted panel may have left the package child in charge
-			// of dpkg. Do not settle recovery while native custody is held.
-			unlock, err := packages.NativeDPKG(ctx)
-			if err != nil {
+		if reviewed.Worker != nil {
+			if err := recoverPackageUnit(ctx, id, phase, *reviewed.Worker); err != nil {
 				return err
 			}
-			unlock()
+		} else if phase == "package_setup" {
+			return errors.New("an older Rust package operation requires manual outcome review")
 		}
 		if stageJSON != "" {
 			if err := json.Unmarshal([]byte(stageJSON), &stage); err != nil {
 				return err
 			}
+		}
+		if err := requireInstalledPanel(ctx); err != nil {
+			return err
 		}
 		if err := laravelrust.CleanupStage(id, stage); err != nil {
 			return err
@@ -809,10 +859,25 @@ func recoverOperation(ctx context.Context, id string, failure error) error {
 			}
 		}
 	}
+	if err := requireInstalledPanel(ctx); err != nil {
+		return err
+	}
 	return finish(id, failure)
 }
 
 func admitHost(ctx context.Context) (func(), error) {
+	release, err := acquireHostLocks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkHostMaintenance(); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+func acquireHostLocks(ctx context.Context) (func(), error) {
 	lifecycle, err := packages.Lifecycle(ctx, false)
 	if err != nil {
 		return nil, err
@@ -822,7 +887,10 @@ func admitHost(ctx context.Context) (func(), error) {
 		lifecycle()
 		return nil, err
 	}
-	release := func() { pkg(); lifecycle() }
+	return func() { pkg(); lifecycle() }, nil
+}
+
+func checkHostMaintenance() error {
 	busy, err := database.PHPMaintenancePending()
 	if err == nil && !busy {
 		busy, err = database.NodeMaintenancePending()
@@ -832,11 +900,10 @@ func admitHost(ctx context.Context) (func(), error) {
 		busy, err = scheduler.UpgradeBusy()
 	}
 	if err != nil || busy {
-		release()
 		if err != nil {
-			return nil, err
+			return err
 		}
-		return nil, errors.New("installer or runtime maintenance is in progress")
+		return errors.New("installer or runtime maintenance is in progress")
 	}
-	return release, nil
+	return nil
 }

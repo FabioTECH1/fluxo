@@ -28,6 +28,9 @@ func taskContract(id, siteID int, dir, expression, command, user string) (mainte
 // CreateManagedTask returns false only when no prior managed identity exists
 // and the host/profile cannot be adopted. An adopted job never falls back to sh.
 func CreateManagedTask(ctx context.Context, id, siteID int, dir, expression, command, user string) (bool, error) {
+	if err := GuardGenericMutation(ctx, id); err != nil {
+		return true, err
+	}
 	c, ok := taskContract(id, siteID, dir, expression, command, user)
 	registered, err := maintenancetask.Registered(ctx, id)
 	if err != nil {
@@ -88,6 +91,11 @@ func ReconcileSystemTasks(ctx context.Context) error {
 	}
 	var failures []string
 	for _, r := range records {
+		if err := GuardGenericMutation(ctx, r.id); errors.Is(err, ErrRustSchedulerOwned) {
+			continue
+		} else if err != nil {
+			return err
+		}
 		if _, ok := scheduler.QualifySite(r.id, r.site, r.path, r.strategy, r.appType, r.expr, r.cmd, r.user); ok {
 			continue
 		}

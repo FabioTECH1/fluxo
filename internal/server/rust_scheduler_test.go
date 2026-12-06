@@ -89,6 +89,75 @@ func TestRustSchedulerMispairRefusesBeforeExternalRetirement(t *testing.T) {
 	if err := database.DB.QueryRow("SELECT count(*) FROM crons").Scan(&count); err != nil || count != 2 {
 		t.Fatalf("unrelated cron changed: count %d / %v", count, err)
 	}
+	s := &Server{}
+	for _, path := range []struct {
+		site, status string
+		want         int
+	}{{"", "global delete", 409}, {"2", "own-path delete with mispaired intent", 409}, {"1", "wrong-path delete", 404}} {
+		t.Run(path.status, func(t *testing.T) {
+			req := httptest.NewRequest("DELETE", "/", nil)
+			req.SetPathValue("cron_id", "22")
+			req.SetPathValue("id", path.site)
+			w := httptest.NewRecorder()
+			s.handleDeleteCron()(w, req)
+			if w.Code != path.want {
+				t.Fatalf("generic delete returned %d %s", w.Code, w.Body)
+			}
+		})
+	}
+	req := httptest.NewRequest("POST", "/", nil)
+	req.SetPathValue("cron_id", "22")
+	w = httptest.NewRecorder()
+	s.handleRunCron()(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("generic run changed the owned cron: %d %s", w.Code, w.Body)
+	}
+	for _, site := range []string{"1", "2"} {
+		req := httptest.NewRequest("DELETE", "/", nil)
+		req.SetPathValue("id", site)
+		w := httptest.NewRecorder()
+		s.handleDeleteSite()(w, req)
+		if w.Code != http.StatusConflict {
+			t.Fatalf("teardown of inconsistent pair (%s) returned %d %s", site, w.Code, w.Body)
+		}
+	}
+	if err := database.DB.QueryRow("SELECT count(*) FROM crons").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("generic route changed a cron row: count %d / %v", count, err)
+	}
+}
+
+func TestRustWorkerReservationRefusesGenericControlAndSiteTeardown(t *testing.T) {
+	old := database.DB
+	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.DB.Close(); database.DB = old })
+	if _, err := database.DB.Exec(`INSERT INTO sites(id,domain,path,app_type,app_port)
+		VALUES(1,'rust.test','/home/fluxo/rust.test','laravel-rust',8081);
+		INSERT INTO daemons(id,site_id,managed_kind,command,directory,status)
+		VALUES(73,1,'laravel_rust_queue','do not act on this unit','/home/fluxo/rust.test','rust_setup_reserved');`); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{}
+	for _, control := range []http.HandlerFunc{s.handleStartDaemon(), s.handleStopDaemon(), s.handleRestartDaemon()} {
+		for _, site := range []string{"", "1"} {
+			req := httptest.NewRequest("POST", "/", nil)
+			req.SetPathValue("id", site)
+			req.SetPathValue("daemon_id", "73")
+			w := httptest.NewRecorder()
+			control(w, req)
+			if w.Code != http.StatusConflict {
+				t.Fatalf("generic control reached the conflicted reservation: %d %s", w.Code, w.Body)
+			}
+		}
+	}
+	req := httptest.NewRequest("DELETE", "/", nil)
+	req.SetPathValue("id", "1")
+	w := httptest.NewRecorder()
+	s.handleDeleteSite()(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("teardown reached the conflicted reservation: %d %s", w.Code, w.Body)
+	}
 }
 
 func TestRustRollbackBindsExplicitDeploymentRatherThanCommit(t *testing.T) {

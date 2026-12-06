@@ -39,6 +39,13 @@ func installRustToolchain(args []string) error {
 		return err
 	}
 	defer release()
+	admission, err := bridge.BaseInspect(ctx, "/var/lib/fluxo")
+	if err != nil {
+		return err
+	}
+	if admission.Mode != "fresh-pending" {
+		return errors.New("Rust bootstrap requires a pending fresh Fluxo installation")
+	}
 	if err := bridge.BaseValidateFreshImage("/var/lib/fluxo", version); err != nil {
 		return err
 	}

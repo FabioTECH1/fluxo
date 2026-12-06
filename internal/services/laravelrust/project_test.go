@@ -231,44 +231,64 @@ backend.workspace = true
 		assetFile(t, root, path, "fn main() {}")
 	}
 	assetFile(t, root, "web/build.rs", `compile_error!("this code may not run during selection");`)
-	cache := t.TempDir()
-	const target = "x86_64-unknown-linux-gnu"
-	flags := map[string]bool{"unix": true, "target_os=\"linux\"": true}
-	read := func() cargoMetadata {
-		t.Helper()
-		cmd := exec.CommandContext(t.Context(), cargo, "metadata", "--no-deps", "--offline", "--locked", "--format-version", "1")
-		cmd.Env = []string{"CARGO_HOME=" + cache, "HOME=" + cache, "PATH=/usr/bin:/bin", "RUSTC_WRAPPER=", "RUSTC_WORKSPACE_WRAPPER="}
-		cmd.Dir = root
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("offline Cargo selection: %v", err)
-		}
-		m, err := readCargoMetadata(bytes.NewReader(out))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return m
-	}
-	before, err := offlineSelectionDigest(root, "1.100.1", target, flags, read())
-	if err != nil || before == "" {
-		t.Fatalf("eligible web member incorrectly refused for the unrelated root tool: %s %v", before, err)
-	}
-	assetFile(t, root, "other/Cargo.toml", `[package]
-name = "other"
-version = "0.1.1"
-edition = "2021"
-[target.'cfg(windows)'.dependencies]
-backend.workspace = true
+	assetFile(t, root, "vendor/laravel-rust/Cargo.toml", "[package]\nname='laravel-rust'\nversion='0.2.0'\nedition='2021'\n")
+	assetFile(t, root, "vendor/laravel-rust/src/lib.rs", "")
+	assetFile(t, root, "vendor/laravel-rust/.cargo-checksum.json", `{"package":null,"files":{}}`)
+	assetFile(t, root, ".cargo/config.toml", `[source.crates-io]
+replace-with = "fixture"
+[source.fixture]
+directory = "vendor"
 `)
-	after, err := offlineSelectionDigest(root, "1.100.1", target, flags, read())
+	target, _, err := HostTarget()
+	if err != nil {
+		t.Skip(err)
+	}
+	rustc := filepath.Join(filepath.Dir(cargo), "rustc")
+	generate := func() {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), cargo, "generate-lockfile", "--offline")
+		cmd.Dir = root
+		cmd.Env = []string{"CARGO_HOME=" + filepath.Join(root, ReleaseDirectory, "cargo"), "RUSTC=" + rustc, "PATH=/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("generate fixture lock: %v: %s", err, out)
+		}
+	}
+	inspect := func() (string, error) { return inspectOfflineSelection(root, "1.100.1", target, cargo, rustc) }
+	// The second default member declares the same framework, but it is inactive.
+	const other = `[package]
+name = "other"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+backend = { package = "laravel-rust", version = "0.2.0", optional = true }
+[features]
+default = []
+`
+	assetFile(t, root, "other/Cargo.toml", other)
+	generate()
+	lockfile, err := os.ReadFile(filepath.Join(root, "Cargo.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := inspect()
+	if err != nil || before == "" {
+		t.Fatalf("eligible web member incorrectly refused: %s %v", before, err)
+	}
+	assetFile(t, root, "other/Cargo.toml", other+"metadata-marker = []\n")
+	after, err := inspect()
 	if err != nil || before == after {
 		t.Fatalf("workspace input change did not alter review identity: %v", err)
 	}
 	assetFile(t, root, "Cargo.toml", header+"1.101"+dependencies)
-	if _, err := offlineSelectionDigest(root, "1.100.1", target, flags, read()); err == nil || !strings.Contains(err.Error(), "requires Rust 1.101") {
+	if _, err := inspect(); err == nil || !strings.Contains(err.Error(), "requires Rust 1.101") {
 		t.Fatalf("incompatible inherited default-member requirement was not refused: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "Cargo.lock")); !os.IsNotExist(err) {
+	assetFile(t, root, "Cargo.toml", header+"1.99"+dependencies)
+	assetFile(t, root, "other/Cargo.toml", strings.Replace(other, "default = []", "default = ['dep:backend']", 1))
+	if _, err := inspect(); err == nil || !strings.Contains(err.Error(), "ambiguous Laravel Rust workspace") {
+		t.Fatalf("active default member was excluded from review: %v", err)
+	}
+	if current, err := os.ReadFile(filepath.Join(root, "Cargo.lock")); err != nil || !bytes.Equal(current, lockfile) {
 		t.Fatal("selection changed the repository lockfile")
 	}
 }
