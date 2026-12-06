@@ -287,6 +287,10 @@ func freshInitializationRuntimeAbsent(lstat func(string) (os.FileInfo, error), g
 // cores directly through the existing durable absent-state activation protocol.
 // First startup establishes loader epochs; no cron acknowledgement is invented.
 func BaseInitializeFresh(ctx context.Context, dataDir, version string, initializeData func() error) (ExecutionActivationReport, error) {
+	return initializeBaseFresh(ctx, dataDir, version, initializeData, "")
+}
+
+func initializeBaseFresh(ctx context.Context, dataDir, version string, initializeData func() error, recoveryCandidate string) (ExecutionActivationReport, error) {
 	var empty ExecutionActivationReport
 	if os.Geteuid() != 0 || dataDir != "/var/lib/fluxo" {
 		return empty, errors.New("fresh base initialization requires the installed root scope")
@@ -306,6 +310,11 @@ func BaseInitializeFresh(ctx context.Context, dataDir, version string, initializ
 	}
 	if err = requireFreshImage(*intent, digest(image), version); err != nil {
 		return empty, err
+	}
+	if recoveryCandidate != "" {
+		if err := validateBaseFreshRetry(ctx, dataDir, recoveryCandidate, *intent); err != nil {
+			return empty, err
+		}
 	}
 	request := activationRequest{LifecycleOwned: true}
 	if intent.Phase == "pending" {

@@ -770,3 +770,23 @@ test('Rust creation uses an accepted opening response across the real shared ref
   if(!superseded)assert.equal(f.payloads[0].rust_version,'1.99.0');
  });
 });
+
+
+test('reopened Rust dialog keeps the current diagnostic when an older request rejects',async t=>{
+ const state={ready:true,cpus:2,default_version:'1.100.1',catalog:[],installed:[{version:'1.100.1',ready:true,default:true}]};
+ const pending=[],client={apiClient:{get:()=>{const request=deferred();pending.push(request);return request.promise;}}};
+ const toast={useToast:()=>({showToast(){},updateToast(){},removeToast(){}})};
+ const read=async name=>readFile(new URL('../src/composables/'+name+'.ts',import.meta.url),'utf8');
+ const notifications=await load(await read('useRustCompilerNotifications'),{'../api/client':client,'./useToast':toast});
+ const auth=vue.reactive({token:'diagnostic-session'}),tracker=notifications.useRustCompilerNotifications();
+ const compiler=await load(await read('useRustCompiler'),{'../stores/auth':{useAuthStore:()=>auth},'../api/client':client,'./useRustCompilerNotifications':notifications,'./useToast':toast,'./useConfirm':{useConfirm:()=>({confirm:async()=>true})}});
+ tracker.setSession(auth.token);pending.shift().resolve(state);await settle();t.after(()=>tracker.setSession(''));
+ const f=await compilerCreationFixture(t,goCreationInfo(),compiler),older=pending.shift();
+ f.opened.value=false;await settle();f.opened.value=true;await settle();
+ pending.shift().reject(Error('Current opening diagnostic'));await settle();
+ assert.ok(f.h.text().includes('Current opening diagnostic'));
+ older.reject(Error('Previous opening diagnostic'));await settle();
+ assert.ok(f.h.text().includes('Current opening diagnostic'));
+ assert.equal(f.h.text().includes('Previous opening diagnostic'),false);
+ assert.equal(f.radio('laravel-rust').props.disabled,true);
+});

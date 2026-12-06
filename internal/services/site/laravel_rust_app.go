@@ -35,12 +35,40 @@ func (*LaravelRustApp) DefaultEnv(req ProvisionRequest) string {
 }
 
 func (app *LaravelRustApp) initialEnvironment(root *os.Root, req ProvisionRequest) (string, error) {
-	return initialCompiledEnvironmentWithLookup(root, app.DefaultEnv(req), map[string]string{
+	var originalKey string
+	content, err := initialCompiledEnvironmentWithRules(root, app.DefaultEnv(req), map[string]string{
 		"DB_READ_HOSTS": "", "DB_WRITE_URL": "",
 	}, func(content, name string) (bool, error) {
 		value, err := laravelrust.ParseEnvValue([]byte(content), name)
+		if name == "APP_KEY" {
+			originalKey = value
+		}
 		return value != "", err
-	})
+	}, mergeRustDotEnvValues)
+	if err != nil {
+		return "", err
+	}
+	finalKey, err := laravelrust.ParseEnvValue([]byte(content), "APP_KEY")
+	if err != nil {
+		return "", err
+	}
+	if originalKey != "" && finalKey != originalKey {
+		if strings.ContainsRune(originalKey, '\'') {
+			return "", fmt.Errorf("use a literal APP_KEY to preserve it independently of production settings")
+		}
+		content, err = mergeRustDotEnvValues(content, map[string]string{"APP_KEY": quoteDotEnvValue(originalKey)})
+		if err != nil {
+			return "", err
+		}
+		finalKey, err = laravelrust.ParseEnvValue([]byte(content), "APP_KEY")
+		if err != nil || finalKey != originalKey {
+			return "", fmt.Errorf("could not preserve the repository's effective application key")
+		}
+	}
+	if finalKey == "" {
+		return "", fmt.Errorf("the provisioned application requires a populated APP_KEY")
+	}
+	return content, nil
 }
 
 func (*LaravelRustApp) LogSources(domain, sitePath, php string) []LogSource {

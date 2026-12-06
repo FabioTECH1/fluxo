@@ -33,6 +33,10 @@ func databaseDotEnvReplacements(req ProvisionRequest) map[string]string {
 }
 
 func mergeDotEnvValues(content string, replacements map[string]string) string {
+	return mergeDotEnvStatements(content, replacements, physicalDotEnvStatements(strings.TrimPrefix(content, "\ufeff")))
+}
+
+func mergeDotEnvStatements(content string, replacements map[string]string, lines []dotEnvStatement) string {
 	bom := ""
 	if strings.HasPrefix(content, "\ufeff") {
 		bom, content = "\ufeff", strings.TrimPrefix(content, "\ufeff")
@@ -41,7 +45,6 @@ func mergeDotEnvValues(content string, replacements map[string]string) string {
 	if end := strings.IndexByte(content, '\n'); end > 0 && content[end-1] == '\r' {
 		newline = "\r\n"
 	}
-	lines := physicalDotEnvStatements(content)
 	databaseKeys := []string{"DB_CONNECTION", "DB_HOST", "DB_PORT", "DB_DATABASE", "DB_USERNAME", "DB_PASSWORD"}
 	grouped := make(map[string]bool)
 	var databaseLines []string

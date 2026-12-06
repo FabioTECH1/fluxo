@@ -15,6 +15,12 @@ The production binary is installed at `/usr/local/bin/fluxo`. Most server manage
 
 v0.4.61 is the current base release. `fluxo --base-support` reports `fluxo.base.v1`. The authenticated base installer uses `base-install inspect` for read-only eligibility, `prepare-fresh` to record exact fresh origin before provisioning, `initialize-fresh` to publish current empty state before panel startup, and `accept` to record admitted installation/key identity under stopped-panel exclusion. These are installer orchestration commands, not extra upgrade steps to run manually. Retained archives, committed floors and genuine loader receipts continue to own execution authority.
 
+For an interrupted fresh activation, the original installer can ask the exact
+installed image to run `base-install recover-fresh CANDIDATE` before its regular
+reader checks. The command requires the protected installer candidate, a stopped
+panel, and the original installation and activation archive. It resumes that
+operation without creating a database or key.
+
 New servers use the normal base installer. Older installations complete the [published v0.4.59 bridge installer](https://fluxo.fabiotech.dev/releases/v0.4.59/install.sh) with `FLUXO_VERSION=v0.4.59`, then rerun the base installer. Use the exact command in the [handoff guide](../operations/baseline-bridge); selecting the tagged installer alone does not pin the binary release. It verifies the bridge automatically before provisioning. Partial or pending state keeps its exact original recovery requirements, and later base updates recognize the admitted base identity.
 
 ## Execution reader formats

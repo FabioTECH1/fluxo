@@ -86,8 +86,13 @@ async function refresh(force = false): Promise<boolean> {
   const generation = session;
   const request = ++epoch;
   const next = (async () => {
-    const state: RustStatus = await apiClient.get(rustUpdatesEndpoint, { useCache: false, bypassCache: true });
-    return remember(state, generation, request);
+    try {
+      const state: RustStatus = await apiClient.get(rustUpdatesEndpoint, { useCache: false, bypassCache: true });
+      return remember(state, generation, request);
+    } catch (cause) {
+      if (generation !== session || request !== epoch) return false;
+      throw cause;
+    }
   })();
   pending = next;
   try { return await next; }

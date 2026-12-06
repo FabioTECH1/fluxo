@@ -27,6 +27,7 @@ export function useRustCompiler() {
   const reviewing = ref(false);
   const busy = computed(() => checking.value || reviewing.value || notifications.operation.value?.status === 'running');
   let view = 0;
+  let refreshRequest = 0;
   onDeactivated(() => { view++; });
   onActivated(() => { void refresh(); });
   onScopeDispose(() => { view++; });
@@ -39,13 +40,15 @@ export function useRustCompiler() {
   async function refresh(force = false): Promise<boolean> {
     if (!auth.token || (!force && notifications.snapshot.value)) return false;
     const session = notifications.session(), request = view;
+    const attempt = ++refreshRequest;
+    const current = () => valid(session, request) && attempt === refreshRequest;
     try {
       const accepted = await notifications.refresh(force);
-      if (!accepted || !valid(session, request)) return false;
+      if (!accepted || !current()) return false;
       error.value = '';
       return true;
     } catch (cause) {
-      if (valid(session, request)) error.value = apiErrorMessage(cause, 'Couldn’t check Rust setup. Try again.');
+      if (current()) error.value = apiErrorMessage(cause, 'Couldn’t check Rust setup. Try again.');
       return false;
     }
   }

@@ -508,7 +508,13 @@ func cargoUsesUnrenamedEdge(dep cargoPackage, edge string) bool {
 		return true
 	}
 	return slices.ContainsFunc(dep.Targets, func(target cargoTarget) bool {
-		return target.Name == edge && (slices.Contains(target.Kind, "lib") || slices.Contains(target.Kind, "proc-macro"))
+		return target.Name == edge && slices.ContainsFunc(target.Kind, func(kind string) bool {
+			switch kind {
+			case "lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro":
+				return true
+			}
+			return false
+		})
 	})
 }
 

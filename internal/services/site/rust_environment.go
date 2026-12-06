@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"syscall"
+	"unicode"
 
 	"fluxo/internal/safeinput"
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/syscmd"
 	"github.com/google/uuid"
 )
@@ -84,11 +87,64 @@ func UpdateRustAppURL(path, domain string, ssl bool) error {
 	if ssl {
 		scheme = "https://"
 	}
-	after := mergeDotEnvValues(before, map[string]string{"APP_URL": scheme + domain})
+	after, err := mergeRustDotEnvValues(before, map[string]string{"APP_URL": scheme + domain})
+	if err != nil {
+		return err
+	}
 	if after == before {
 		return nil
 	}
 	return writeRustEnvironment(root, after)
+}
+
+// Rust accepts quoted spans anywhere in a value. Keep its statement boundaries
+// tied to the same parser used for capture; Go/PHP retain their existing rules.
+func mergeRustDotEnvValues(content string, replacements map[string]string) (string, error) {
+	if _, err := laravelrust.ParseEnvValue([]byte(content), ""); err != nil {
+		return "", err
+	}
+	physical := strings.SplitAfter(strings.TrimPrefix(content, "\ufeff"), "\n")
+	var statements []dotEnvStatement
+	line := func(raw string) dotEnvStatement {
+		ending := ""
+		if strings.HasSuffix(raw, "\n") {
+			raw, ending = strings.TrimSuffix(raw, "\n"), "\n"
+			if strings.HasSuffix(raw, "\r") {
+				raw, ending = strings.TrimSuffix(raw, "\r"), "\r\n"
+			}
+		}
+		return dotEnvStatement{raw, ending}
+	}
+	for i := 0; i < len(physical); i++ {
+		if physical[i] == "" && i+1 == len(physical) {
+			break
+		}
+		statement := line(physical[i])
+		trimmed := strings.TrimSpace(statement.text)
+		_, value, assignment := strings.Cut(trimmed, "=")
+		if assignment && !strings.HasPrefix(trimmed, "#") {
+			value = strings.TrimLeftFunc(value, unicode.IsSpace)
+			for count := 0; ; count++ {
+				more, err := laravelrust.EnvValueContinues(value)
+				if err != nil {
+					return "", err
+				}
+				if !more {
+					break
+				}
+				if count >= 64 || i+1 >= len(physical) {
+					return "", errors.New("invalid Laravel Rust multiline environment value")
+				}
+				i++
+				next := line(physical[i])
+				value += statement.ending + next.text
+				statement.text += statement.ending + next.text
+				statement.ending = next.ending
+			}
+		}
+		statements = append(statements, statement)
+	}
+	return mergeDotEnvStatements(content, replacements, statements), nil
 }
 
 func writeRustEnvironment(root *os.Root, content string) error {

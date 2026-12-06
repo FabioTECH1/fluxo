@@ -62,6 +62,7 @@ MAINTENANCE_REGISTRATION_REQUEST=""
 ARTIFACT_MAINTENANCE_AUTHORITY=""
 MAINTENANCE_AUTH_BINARY=""
 BASE_INSTALL_MODE=""
+BASE_RECOVER_FRESH=false
 REINSTALL=false
 MIGRATE_PHP_REPOSITORY=false
 MYSQL_EXISTS=false
@@ -3183,7 +3184,7 @@ base_install_command() {
 }
 
 preflight_base_installation() {
-    local admission
+    local admission mode_and_recovery
     if [ -z "$PREPARED_BINARY" ]; then prepare_fluxo_binary; fi
     if [ "$PREPARED_BINARY" != "$MAINTENANCE_AUTH_BINARY" ] || [ -z "$MAINTENANCE_AUTH_BINARY" ]; then
         authenticate_maintenance_candidate
@@ -3244,7 +3245,8 @@ preflight_base_installation() {
         fluxo_message error "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         exit 1
     fi
-    BASE_INSTALL_MODE="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["mode"])' <<< "$admission")"
+    mode_and_recovery="$(python3 -c 'import json,sys; a=json.load(sys.stdin); print(a["mode"], str(a.get("recover_fresh") is True).lower())' <<< "$admission")"
+    read -r BASE_INSTALL_MODE BASE_RECOVER_FRESH <<< "$mode_and_recovery"
     case "$BASE_INSTALL_MODE" in
         fresh|fresh-pending|bridge|base|base-recovery) ;;
         *) echo "ERROR: Unsupported base admission response."; exit 1 ;;
@@ -3276,6 +3278,11 @@ fi
 if [ "$BASE_INSTALL_MODE" = base ] || [ "$BASE_INSTALL_MODE" = base-recovery ]; then
     resume_installer_execution_setup
     if [ "$BASE_INSTALL_MODE" = base-recovery ]; then preflight_base_installation; fi
+fi
+if [ "$BASE_INSTALL_MODE" = fresh-pending ] && [ "$BASE_RECOVER_FRESH" = true ]; then
+    installer_report_context compatibility installation_state
+    installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo /usr/local/bin/fluxo \
+        base-install recover-fresh "$PREPARED_BINARY" >/dev/null
 fi
 preflight_execution_reader_formats
 skip_current_fluxo_release

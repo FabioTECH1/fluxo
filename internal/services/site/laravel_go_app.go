@@ -150,6 +150,12 @@ func initialCompiledEnvironment(root *os.Root, defaults string, additional map[s
 }
 
 func initialCompiledEnvironmentWithLookup(root *os.Root, defaults string, additional map[string]string, populated func(string, string) (bool, error)) (string, error) {
+	return initialCompiledEnvironmentWithRules(root, defaults, additional, populated, func(content string, replacements map[string]string) (string, error) {
+		return mergeDotEnvValues(content, replacements), nil
+	})
+}
+
+func initialCompiledEnvironmentWithRules(root *os.Root, defaults string, additional map[string]string, populated func(string, string) (bool, error), merge func(string, map[string]string) (string, error)) (string, error) {
 	if _, err := root.Lstat(".env"); !os.IsNotExist(err) {
 		return "", fmt.Errorf("refusing to replace an existing environment file")
 	}
@@ -203,5 +209,5 @@ func initialCompiledEnvironmentWithLookup(root *os.Root, defaults string, additi
 	for key, value := range additional {
 		replacements[key] = value
 	}
-	return mergeDotEnvValues(content, replacements), nil
+	return merge(content, replacements)
 }

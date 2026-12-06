@@ -113,6 +113,23 @@ func ParseEnvValue(data []byte, name string) (string, error) {
 	return dotenvValue(data, name)
 }
 
+// EnvValueContinues uses the same value grammar as effective-value inspection.
+// Callers locating editable statements must retain every quoted continuation,
+// including quoted spans after literal text or a previously closed quote.
+func EnvValueContinues(value string) (bool, error) {
+	if len(value) > 64<<10 {
+		return false, errors.New("Laravel Rust environment value exceeds its size limit")
+	}
+	_, more, valid := parseDotenvValue(value, nil)
+	if more {
+		return true, nil
+	}
+	if !valid {
+		return false, errors.New("invalid Laravel Rust environment value")
+	}
+	return false, nil
+}
+
 type dotenvAssignment struct {
 	value      string
 	unresolved bool

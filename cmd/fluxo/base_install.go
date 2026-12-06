@@ -19,8 +19,12 @@ func baseInstallCommand(args []string) bool {
 	if len(args) == 0 || args[0] != "base-install" {
 		return false
 	}
-	if len(args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: fluxo base-install inspect|inspect-installer|bridge-command|supports-fresh-publication|prepare-fresh|publish-fresh|initialize-fresh|accept")
+	argc := 2
+	if len(args) > 1 && args[1] == "recover-fresh" {
+		argc = 3
+	}
+	if len(args) != argc {
+		fmt.Fprintln(os.Stderr, "usage: fluxo base-install inspect|inspect-installer|bridge-command|supports-fresh-publication|prepare-fresh|publish-fresh|initialize-fresh|accept, or base-install recover-fresh CANDIDATE")
 		os.Exit(2)
 	}
 	if args[1] == "bridge-command" {
@@ -41,12 +45,27 @@ func baseInstallCommand(args []string) bool {
 	var result any
 	var err error
 	switch args[1] {
-	case "inspect", "inspect-installer":
+	case "inspect":
 		result, err = bridge.BaseInspect(ctx, dataDir)
+	case "inspect-installer":
+		admission, inspectErr := bridge.BaseInspect(ctx, dataDir)
+		result, err = admission, inspectErr
+		if err == nil && admission.Mode == "fresh-pending" {
+			var recoverFresh bool
+			recoverFresh, err = bridge.InspectBaseFreshRecovery(dataDir, version)
+			if err == nil && recoverFresh {
+				result = struct {
+					bridge.BaseAdmission
+					RecoverFresh bool `json:"recover_fresh"`
+				}{admission, true}
+			}
+		}
 	case "prepare-fresh":
 		err = bridge.BasePrepareFresh(ctx, dataDir, version)
 	case "publish-fresh":
 		err = bridge.BasePublishFresh(ctx, dataDir, version)
+	case "recover-fresh":
+		result, err = bridge.BaseRecoverFresh(ctx, dataDir, version, args[2])
 	case "initialize-fresh":
 		result, err = bridge.BaseInitializeFresh(ctx, dataDir, version, func() error {
 			if err := database.InitBaseDB(filepath.Join(dataDir, "fluxo.db")); err != nil {

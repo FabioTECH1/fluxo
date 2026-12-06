@@ -28,6 +28,9 @@ func TestInstallerBaseGateBeforeRecoveryAndProvisioning(t *testing.T) {
 	}{
 		{"new server", "fresh", "stage\nauth\ninspect\nfresh-publication\nformats\nskip\nhost\n", "MODE=fresh", nil, 0},
 		{"interrupted fresh", "fresh-pending", "stage\nauth\ninspect\nfresh-publication\nformats\nskip\nhost\n", "MODE=fresh-pending", nil, 0},
+		{"activating fresh", "fresh-pending", "stage\nauth\ninspect\nfresh-publication\nrecover-fresh\nformats\nskip\nhost\n", "MODE=fresh-pending", []string{"TEST_RECOVER_FRESH=true"}, 0},
+		{"refused activating fresh", "fresh-pending", "stage\nauth\ninspect\nfresh-publication\nrecover-fresh\n", "FRESH_RECOVERY_REFUSED", []string{"TEST_RECOVER_FRESH=true", "TEST_RECOVERY_FAIL=true"}, 1},
+		{"upgrade ignores fresh recovery flag", "base", "stage\nauth\ninspect\nresume\nformats\nskip\nhost\n", "MODE=base", []string{"TEST_RECOVER_FRESH=true"}, 0},
 		{"older fresh candidate", "fresh", "stage\nauth\ninspect\nfresh-publication\n", "requires its own installer", []string{"TEST_FRESH_PUBLICATION=0"}, 1},
 		{"older interrupted fresh candidate", "fresh-pending", "stage\nauth\ninspect\nfresh-publication\n", "requires its own installer", []string{"TEST_FRESH_PUBLICATION=0"}, 1},
 		{"completed bridge", "bridge", "stage\nauth\ninspect\nformats\nskip\nhost\n", "Completed bridge verified. Continuing to the base automatically.", nil, 0},
@@ -53,7 +56,7 @@ case "$*" in
  'base-install inspect-installer')
    echo inspect >> "$TRACE"
    [ "$TEST_MODE" != refuse ] || { echo 'original bridge evidence incomplete: GitHub account index' >&2; printf '{"refusal_action":"%s"}\n' "${TEST_ACTION:-bridge}"; exit 1; }
-   printf '{"mode":"%s"}\n' "$TEST_MODE" ;;
+   printf '{"mode":"%s","recover_fresh":%s}\n' "$TEST_MODE" "${TEST_RECOVER_FRESH:-false}" ;;
  *) echo UNEXPECTED_CANDIDATE_COMMAND >&2;exit 99 ;;
 esac
 `
@@ -74,6 +77,11 @@ authenticate_maintenance_candidate() {
  MAINTENANCE_AUTH_BINARY="$PREPARED_BINARY"
 }
 sudo() {
+ if [ "$*" = "env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo /usr/local/bin/fluxo base-install recover-fresh $CANDIDATE" ]; then
+  echo recover-fresh >> "$TRACE"
+  [ "${TEST_RECOVERY_FAIL:-false}" = false ] || { echo FRESH_RECOVERY_REFUSED >&2; return 1; }
+  return
+ fi
  case "$1" in
   env|timeout) "$@" ;;
   *) echo UNEXPECTED_PRIVILEGED_ACTION >&2;exit 99 ;;

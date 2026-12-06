@@ -398,6 +398,8 @@ New Rust sites start from the repository's `.env.example` and apply the
 selected production settings. Rust uses the first active assignment for a
 duplicate key. Fluxo preserves a populated effective application key and
 generates a unique key when it is missing. Existing `.env` files are retained.
+If production settings would change a populated template key through an alias,
+Fluxo preserves its effective value as a literal or refuses before writing.
 
 Set managed database, SSR and queue values in the site's `.env`. Use literal
 values or expand aliases defined earlier in that file. Fluxo refuses an

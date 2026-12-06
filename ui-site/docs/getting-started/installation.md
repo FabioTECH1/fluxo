@@ -95,6 +95,13 @@ publishing the panel executable, the current installer verifies that its staged
 binary still matches the saved fresh-install origin. If another attempt has
 selected a different release, finish with the installer for that recorded release.
 
+If fresh setup stopped while recording execution compatibility, rerun the same
+release's installer with the panel stopped. The installer checks the original
+installed binary and saved activation archive, finishes that exact activation,
+and runs its normal compatibility checks before continuing. Keep the installed
+binary, database, and recovery files in place. If the installer refuses recovery,
+follow its diagnostic before making further changes.
+
 A resumed run performs the final daemon, configured panel-domain, and previously active managed Node.js application checks before reporting success. Missing upgrade snapshots or optional cleanup failures do not suppress the final summary. If first login is still pending, the installer displays the saved bootstrap token; if you already claimed the administrator account, it directs you to your existing login. If credentials cannot be read safely, the summary includes recovery guidance.
 
 ## Install a specific release
