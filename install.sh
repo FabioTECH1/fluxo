@@ -3677,12 +3677,10 @@ install_composer() (
 
 install_wp_cli() (
     set -Eeuo pipefail
-    local temp_dir fingerprint version_output
+    local temp_dir fingerprint version_output existing_verified=false
     temp_dir="$(mktemp -d)"
     trap 'rm -rf "$temp_dir"' EXIT
 
-    # The PHAR can exceed five minutes on slower server connections.
-    curl_fetch "$temp_dir/wp-cli.phar" "https://github.com/wp-cli/wp-cli/releases/download/v${WP_CLI_VERSION}/wp-cli-${WP_CLI_VERSION}.phar" 900
     curl_fetch "$temp_dir/wp-cli.phar.asc" "https://github.com/wp-cli/wp-cli/releases/download/v${WP_CLI_VERSION}/wp-cli-${WP_CLI_VERSION}.phar.asc" 60
     curl_fetch "$temp_dir/wp-cli.pgp" https://raw.githubusercontent.com/wp-cli/builds/gh-pages/wp-cli.pgp 60
 
@@ -3693,6 +3691,18 @@ install_wp_cli() (
     if [ "$fingerprint" != "63AF7AA15067C05616FDDD88A3A2E8F226F0BC06" ]; then
         fluxo_message error "ERROR: WP-CLI signing key fingerprint did not match the pinned official key."
         exit 1
+    fi
+    # Reuse an installed copy only when the pinned release signature verifies it.
+    # Copy into the private stage so source permissions and capabilities are not inherited.
+    if [ -f /usr/local/bin/wp ] && [ ! -L /usr/local/bin/wp ]; then
+        if installer_report_run install -m 0600 -- /usr/local/bin/wp "$temp_dir/wp-cli.phar" &&
+            GNUPGHOME="$temp_dir/gnupg" installer_report_run gpg --batch --verify "$temp_dir/wp-cli.phar.asc" "$temp_dir/wp-cli.phar" >/dev/null 2>&1; then
+            existing_verified=true
+        fi
+    fi
+    if [ "$existing_verified" != true ]; then
+        # The PHAR can exceed five minutes on slower server connections.
+        curl_fetch "$temp_dir/wp-cli.phar" "https://github.com/wp-cli/wp-cli/releases/download/v${WP_CLI_VERSION}/wp-cli-${WP_CLI_VERSION}.phar" 900
     fi
     GNUPGHOME="$temp_dir/gnupg" installer_report_run gpg --batch --verify "$temp_dir/wp-cli.phar.asc" "$temp_dir/wp-cli.phar"
     installer_report_run php "$temp_dir/wp-cli.phar" --info >/dev/null
