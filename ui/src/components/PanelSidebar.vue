@@ -97,7 +97,7 @@ const storedPreference = () => {
   }
 };
 const collapsed = ref(storedPreference());
-const sidebarWidth = computed(() => collapsed.value ? 'w-14' : 'w-36');
+const sidebarWidth = computed(() => collapsed.value ? 'w-14' : 'w-40');
 const actionClass = computed(() => [
   'flex min-h-10 items-center gap-3 rounded-md text-xs font-medium hover:bg-gray-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-500 dark:hover:bg-gray-800',
   collapsed.value ? 'justify-center' : 'mx-1 px-2',
