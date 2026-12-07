@@ -7,11 +7,23 @@ import {renderToString} from '@vue/server-renderer';
 import {loadVue} from './helpers/loadVue.mjs';
 import {APIError,apiErrorMessage} from '../src/utils/apiError.ts';
 import {stickyGeometry} from '../src/utils/stickyLayout.ts';
+import { cpuCapacityLabel, cpuLoadPercent } from '../src/utils/cpuMetrics.ts';
 
 const source = await readFile(new URL('../src/api/client.ts',import.meta.url),'utf8');
 const dependencies=`const calls=[];const router={push:path=>calls.push(path)};const useToast=()=>({addToast:message=>calls.push(message)});const useAuthStore=()=>({token:'test',clearToken:()=>calls.push('cleared')});const clearLogViewSnapshots=()=>{};`;
 const isolated=stripTypeScriptTypes(dependencies+source.replace(/^import .*;\r?\n/gm,line=>line.includes('utils/apiError')?line.replace(/['"][^'"]+['"]/,JSON.stringify(new URL('../src/utils/apiError.ts',import.meta.url).href)):'')+'\nexport {calls};');
 const {apiClient,calls}=await import('data:text/javascript;base64,'+Buffer.from(isolated).toString('base64'));
+
+test('CPU capacity labels and load bars use the reported logical CPU count', () => {
+  assert.equal(cpuCapacityLabel(1), '1 logical CPU');
+  assert.equal(cpuCapacityLabel(8), '8 logical CPUs');
+  assert.equal(cpuCapacityLabel(undefined), '');
+  assert.equal(cpuLoadPercent('0.75 0.50 0.40', 1), 75);
+  assert.equal(cpuLoadPercent('4.00 2.00 2.00', 8), 50);
+  assert.equal(cpuLoadPercent('2.00 2.00 2.00', 1), 100);
+  assert.equal(cpuLoadPercent('1.00 0.50 0.50', undefined), 25);
+  assert.equal(cpuLoadPercent('', 4), 0);
+});
 
 test('cross-feature HTTP errors remain structured for predicates but display only readable public fields',async t=>{
  const old=globalThis.fetch;t.after(()=>globalThis.fetch=old);

@@ -745,11 +745,15 @@ body or a `type` selector. Select an allowed path from the log-source list.
 | `POST /system/logs/clear` | Required query `path`, no body | `200 {"success":true}` | `400 Missing path`; `403 Access denied`; `500 Failed to clear log: …` |
 | `GET /system/logs/download` | Required query `path` | `200` `text/plain` attachment | `400 Missing path`; `403 Access denied`; `500 Failed to read log: …` |
 
-Log sources have strings `id`, `label`, `path`, boolean `exists`. A metrics
-object contains string `cpu_load`, integer MiB `mem_total`, `mem_used`, string
-`disk_total`, `disk_used`, `disk_usage`, integer `daemon_pid`, strings `platform`,
-`port`, `host_address`, `os_version`, `os_created`, `hostname`, boolean
-`nginx_guard_active`, and optional string `nginx_guard_error`. Activity items have
+Log sources have strings `id`, `label`, and `path`, plus boolean `exists`. A metrics
+object contains the 1-, 5-, and 15-minute load averages as a space-separated string
+`cpu_load` and the optional integer `cpu_count`. For example, a VPS with four
+online logical CPUs reports `"cpu_count": 4`. Fluxo omits the field when the count
+is unavailable. The object also includes integer MiB fields `mem_total` and
+`mem_used`, strings `disk_total`, `disk_used`, and `disk_usage`, integers
+`daemon_pid` and `port`, strings `platform`, `host_address`, `os_version`,
+`os_created`, and `hostname`, boolean `nginx_guard_active`, and optional string
+`nginx_guard_error`. Activity items have
 integer `id`, `site_id`, strings `type`, `summary`, `username`, `ip_address`,
 `created_at`. Activity is an informational feed, not an authorization or execution
 ledger. Invalid supplied `site_id` yields empty results rather than a global feed.

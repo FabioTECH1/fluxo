@@ -4,15 +4,18 @@
     <template v-else>
       <!-- CPU -->
       <div class="bg-white dark:bg-gray-900 rounded-lg shadow-sm border border-gray-100 dark:border-gray-800 p-6">
-      <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">CPU Load</h2>
-      <div class="flex justify-between text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-        <span>Load Averages (1m, 5m, 15m)</span>
-        <span class="font-mono text-gray-900 dark:text-gray-100">{{ metrics.cpu_load || '0.00 0.00 0.00' }}</span>
+        <div class="mb-4 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+          <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">CPU Load</h2>
+          <span v-if="cpuCapacity" class="text-sm text-gray-600 dark:text-gray-400">{{ cpuCapacity }}</span>
+        </div>
+        <div class="flex justify-between text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+          <span>Load Averages (1m, 5m, 15m)</span>
+          <span class="font-mono text-gray-900 dark:text-gray-100">{{ metrics.cpu_load || '0.00 0.00 0.00' }}</span>
+        </div>
+        <div class="w-full bg-gray-100 dark:bg-gray-700 rounded-full h-3">
+          <div class="bg-blue-600 h-3 rounded-full transition-all duration-500" :style="{ width: cpuPercent + '%' }"></div>
+        </div>
       </div>
-      <div class="w-full bg-gray-100 dark:bg-gray-700 rounded-full h-3">
-        <div class="bg-blue-600 h-3 rounded-full transition-all duration-500" :style="{ width: cpuPercent + '%' }"></div>
-      </div>
-    </div>
 
     <!-- Memory -->
     <div class="bg-white dark:bg-gray-900 rounded-lg shadow-sm border border-gray-100 dark:border-gray-800 p-6">
@@ -57,18 +60,14 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onActivated, onDeactivated, onUnmounted } from 'vue';
 import { apiClient } from '../api/client';
+import { cpuCapacityLabel, cpuLoadPercent } from '../utils/cpuMetrics';
 import SkeletonLoader from '../components/SkeletonLoader.vue';
 
 const metrics = ref<any>({});
 const loading = ref(true);
 
-const cpuPercent = computed(() => {
-  if (!metrics.value.cpu_load) return 0;
-  const parts = metrics.value.cpu_load.split(' ');
-  const first = parseFloat(parts[0]);
-  if (isNaN(first)) return 0;
-  return Math.min(Math.round((first / 4) * 100), 100);
-});
+const cpuCapacity = computed(() => cpuCapacityLabel(metrics.value.cpu_count));
+const cpuPercent = computed(() => cpuLoadPercent(metrics.value.cpu_load, metrics.value.cpu_count));
 
 const memPercent = computed(() => {
   if (!metrics.value.mem_total) return 0;

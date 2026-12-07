@@ -70,8 +70,11 @@
           <div class="space-y-4">
             <!-- CPU -->
             <div>
-              <div class="flex justify-between text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                <span>CPU Load (1m, 5m, 15m)</span>
+              <div class="mb-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-sm font-medium text-gray-700 dark:text-gray-300">
+                <span>
+                  CPU Load (1m, 5m, 15m)
+                  <span v-if="cpuCapacity" class="whitespace-nowrap text-xs font-normal text-gray-600 dark:text-gray-400">· {{ cpuCapacity }}</span>
+                </span>
                 <span class="font-mono text-gray-900 dark:text-gray-100">{{ metrics.cpu_load || '0.00 0.00 0.00' }}</span>
               </div>
               <div class="w-full bg-gray-100 dark:bg-gray-800 rounded-full h-2">
@@ -329,6 +332,7 @@ import StickySection from '../components/StickySection.vue';
 import { activitySummary } from '../utils/nodeMaintenancePresentation';
 import { ref, computed, onMounted, onActivated, onDeactivated, onUnmounted } from 'vue';
 import { apiClient } from '../api/client';
+import { cpuCapacityLabel, cpuLoadPercent } from '../utils/cpuMetrics';
 import AppButton from '../components/AppButton.vue';
 import PersistentFailureBanner from '../components/PersistentFailureBanner.vue';
 import SkeletonLoader from '../components/SkeletonLoader.vue';
@@ -412,13 +416,8 @@ const latestPhp = computed(() => {
   return sorted[sorted.length - 1];
 });
 
-const cpuProgress = computed(() => {
-  if (!metrics.value.cpu_load) return 0;
-  const parts = metrics.value.cpu_load.split(' ');
-  const first = parseFloat(parts[0]);
-  if (isNaN(first)) return 0;
-  return Math.min(Math.round((first / 4) * 100), 100);
-});
+const cpuCapacity = computed(() => cpuCapacityLabel(metrics.value.cpu_count));
+const cpuProgress = computed(() => cpuLoadPercent(metrics.value.cpu_load, metrics.value.cpu_count));
 
 const memPercent = computed(() => {
   if (!metrics.value.mem_total) return 0;

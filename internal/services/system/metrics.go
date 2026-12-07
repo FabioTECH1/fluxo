@@ -1,8 +1,10 @@
 package system
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"runtime"
@@ -16,6 +18,7 @@ import (
 
 type ServerMetrics struct {
 	CPULoad          string `json:"cpu_load"`
+	CPUCount         int    `json:"cpu_count,omitempty"`
 	MemTotal         int    `json:"mem_total"` // in MB
 	MemUsed          int    `json:"mem_used"`  // in MB
 	DiskTotal        string `json:"disk_total"`
@@ -103,6 +106,32 @@ func getLocalIP() string {
 	return "127.0.0.1"
 }
 
+// countOnlineCPUs counts the per-CPU rows before the other counters in /proc/stat.
+func countOnlineCPUs(stat io.Reader) int {
+	reader := bufio.NewReader(stat)
+	count := 0
+	for {
+		prefix, err := reader.Peek(3)
+		if err == io.EOF {
+			return count
+		}
+		if err != nil {
+			return 0
+		}
+		if string(prefix) != "cpu" {
+			return count
+		}
+		line, err := reader.ReadSlice('\n')
+		if err != nil {
+			return 0
+		}
+		label, _, _ := strings.Cut(string(line), " ")
+		if _, err := strconv.ParseUint(label[3:], 10, 32); err == nil {
+			count++
+		}
+	}
+}
+
 // GetMetrics collects system metrics: CPU load, memory, disk, and server info.
 func GetMetrics(ctx context.Context) ServerMetrics {
 	metrics := ServerMetrics{}
@@ -123,7 +152,11 @@ func GetMetrics(ctx context.Context) ServerMetrics {
 	metrics.Port = cfg.Port
 	metrics.HostAddress = getLocalIP()
 
-	// CPU Load
+	// Count the guest's online logical CPUs to contextualize its load averages.
+	if stat, err := os.Open("/proc/stat"); err == nil {
+		metrics.CPUCount = countOnlineCPUs(stat)
+		stat.Close()
+	}
 	loadData, err := os.ReadFile("/proc/loadavg")
 	if err == nil {
 		parts := strings.Fields(string(loadData))

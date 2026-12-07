@@ -230,6 +230,7 @@ export const mockFirewallRules = [
 
 export const mockMetrics = {
   cpu_load: '0.85 0.90 0.65',
+  cpu_count: 4,
   mem_total: 8192,
   mem_used: 3276,
   disk_total: '80G',
