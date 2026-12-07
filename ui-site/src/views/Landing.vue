@@ -38,6 +38,7 @@ const sshCommand = 'ssh root@SERVER_IP'
 const prepareServerCommand = 'sudo apt update && sudo apt upgrade'
 const installCommand = 'curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash'
 const automatedInstallCommand = `${installCommand} -s -- --db-engine=mysql --redis --no-node`
+const releaseUrl = `https://github.com/FabioTECH1/fluxo/releases/tag/v${appVersion}`
 const loginUrl = 'https://SERVER_IP:9595'
 const pinnedUpgradeCommand = 'curl -fsSL https://fluxo.fabiotech.dev/releases/RELEASE_TAG/install.sh | sudo env FLUXO_VERSION=RELEASE_TAG bash'
 const showAdminUsernameCommand = 'sudo fluxo --show-admin-username'
@@ -664,6 +665,7 @@ function scrollTo(id: string) {
                 <p class="text-gray-400">Add <code>--python</code> for Python app tools, <code>--go</code> for Laravel Go, or <code>--rust</code> for Laravel Rust.</p>
                 <p class="flex flex-wrap gap-x-4 gap-y-1">
                   <a href="/docs/getting-started/installation#unattended-installation" class="text-blue-300 underline">See installer flags</a>
+                  <a :href="releaseUrl" class="text-blue-300 underline">Read the v{{ appVersion }} release notes</a>
                 </p>
               </div>
 

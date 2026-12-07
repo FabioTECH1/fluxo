@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitepress'
+import { version as appVersion } from '../../package.json'
 
 const docsUrl = 'https://fluxo.fabiotech.dev/docs/'
 const defaultDescription = 'Install, configure, deploy, and operate sites with Fluxo.'
@@ -91,6 +92,7 @@ export default defineConfig({
       { text: 'Site Types', link: '/sites/' },
       { text: 'Deployments', link: '/deployments/' },
       { text: 'Operations', link: '/operations/runtimes' },
+      { text: `v${appVersion}`, link: `https://github.com/FabioTECH1/fluxo/releases/tag/v${appVersion}` },
       { text: 'Website', link: 'https://fluxo.fabiotech.dev/' },
       { text: 'Live Demo', link: 'https://fluxo.fabiotech.dev/demo/sites' },
     ],

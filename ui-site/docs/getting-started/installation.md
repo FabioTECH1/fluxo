@@ -79,7 +79,7 @@ curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash -s -- \
 | `--skip-release-attestation` | Explicitly trust a custom `FLUXO_BINARY_URL` that cannot carry Fluxo release provenance |
 | `--reinstall` | Reinstall the selected release, including optional component or configuration changes; pin `FLUXO_VERSION` to repair a specific release |
 
-Use the `--no-*` runtime flags to skip setup explicitly. They override saved choices and answer the corresponding prompt when the installer would ask. Existing installations manage runtime removal separately.
+Use the `--no-*` runtime flags to skip setup explicitly. They override saved choices for that component. Existing installations manage runtime removal separately.
 
 If a component is skipped, install it later from the Runtime section of the dashboard. Creating a Node.js or Python site remains disabled until its runtime page reports ready. WordPress site creation requires MariaDB/MySQL.
 
@@ -87,7 +87,7 @@ If a component is skipped, install it later from the Runtime section of the dash
 
 ### Python application support
 
-Python app support is opt-in. Add `--python` during installation or add the tools later from **Runtime > Python**. Use `--no-python` to override a saved selection on a retry or upgrade.
+To install Python app tools, pass `--python` during setup or use **Runtime > Python** later. The installer skips the app tools silently by default. Pass `--no-python` to override a saved selection on a retry or upgrade.
 
 System `python3` is a separate prerequisite for Ubuntu and Fluxo's checks. Each site's `.venv` is created at deployment time.
 

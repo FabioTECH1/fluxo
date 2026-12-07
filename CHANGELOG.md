@@ -1,5 +1,25 @@
 # Release notes
 
+## [v0.4.63](https://github.com/FabioTECH1/fluxo/compare/v0.4.61...v0.4.63) — 2026-12-07
+
+### Added
+
+- Deploy Laravel Go and Laravel Rust from GitHub with managed compilers, health checks, and rollback. Choose a compiler under **Runtime** or when creating a site. See the [Go](ui-site/docs/sites/laravel-go.md) and [Rust](ui-site/docs/sites/laravel-rust.md) guides.
+- Use Scheduler and Queue Worker on Go and Rust sites when supported by the deployed application. Go also supports maintenance mode. The queue worker form shows the `QUEUE_CONNECTION` change before it saves it.
+- See the server's logical CPU count and get an unused application port suggestion when creating a site that needs one.
+
+### Changed
+
+- Install Python app tools on demand with `--python` or **Runtime > Python**. On a fresh installation, the component questions cover Node.js, your database engine, and Redis.
+- Use a collapsible desktop sidebar for server navigation, with site tabs kept visible while scrolling.
+- Allow 15 minutes for Laravel Go deployments. The default Go and Rust commands show concise frontend, compilation, and release staging steps.
+- Bundle WP-CLI 3.0.1. The installer reuses the installed version after verifying it against the pinned release signature.
+
+### Fixed
+
+- Keep Storage content visible while refreshing the Files and Databases tabs.
+- Connect adjacent readings in Traffic Analytics across the Overview, API, and Pages charts while preserving collection gaps.
+
 ## v0.4.62-go-test.6 — 2026-12-06 (opt-in test)
 
 - Match Laravel Go feature rows, confirmations and notifications to the existing PHP interface. Put the Go application log first and remove duplicate Runtime feedback.
