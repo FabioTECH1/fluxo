@@ -494,7 +494,7 @@ async function siteFeatureFixture(options = {}) {
     './useToast': { useToast: () => ({ addToast: (...args) => toasts.push(args) }) },
     './useConfirm': { useConfirm: () => ({ confirm: () => options.confirmGate || Promise.resolve(true) }) },
   });
-  const featureCard = await component('components/LaravelFeaturesCard.vue', { './ToggleSwitch.vue': toggle });
+  const featureCard = await component('components/LaravelFeaturesCard.vue', { './ToggleSwitch.vue': toggle, './AppButton.vue': button });
   const phpFeatures = await component('components/LaravelPHPFeatures.vue', {
     './LaravelFeaturesCard.vue': featureCard, './QueueWorkerModal.vue': { render: () => null },
   });

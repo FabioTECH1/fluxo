@@ -6,4 +6,19 @@ export interface LaravelFeatureControl {
   enabled: boolean;
   disabled: boolean;
   description: string;
+  pending?: boolean;
+  checkPending?: boolean;
+}
+
+export interface CompiledLaravelFeatures {
+  scheduler_available?: boolean;
+  scheduler_enabled?: boolean;
+  scheduler_pending?: boolean;
+  scheduler_configured?: boolean;
+  scheduler_state?: string;
+  queue_worker_available?: boolean;
+  queue_worker_enabled?: boolean;
+  queue_worker_setup?: string;
+  maintenance_available?: boolean;
+  in_maintenance?: boolean;
 }

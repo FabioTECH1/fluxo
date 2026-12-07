@@ -1,37 +1,64 @@
 <template>
-  <LaravelFeaturesCard v-if="controls.length" :title="rust ? 'Laravel (Rust) Features' : 'Laravel (Go) Features'" :features="controls" @toggle="toggle" />
+  <SkeletonLoader v-if="loading" type="card" aria-label="Loading Laravel features" />
+  <LaravelFeaturesCard v-else-if="controls.length" :title="rust ? 'Laravel (Rust) Features' : 'Laravel (Go) Features'" :features="controls" @toggle="toggle" @check="checkScheduler" />
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onScopeDispose, ref, watch } from 'vue';
+import { computed, onActivated, onDeactivated, onScopeDispose, ref, watch } from 'vue';
 import { apiClient } from '../api/client';
 import { apiErrorMessage } from '../utils/apiError';
 import { useConfirm } from '../composables/useConfirm';
 import { useToast } from '../composables/useToast';
-import type { LaravelFeatureControl, LaravelFeatureId } from '../utils/laravelFeatures';
+import type { CompiledLaravelFeatures, LaravelFeatureControl, LaravelFeatureId } from '../utils/laravelFeatures';
 import LaravelFeaturesCard from './LaravelFeaturesCard.vue';
+import SkeletonLoader from './SkeletonLoader.vue';
 
-const props = defineProps<{ siteId: string; deploymentStatus?: string; rust?: boolean }>();
+const props = defineProps<{ siteId: string; deploymentStatus?: string; rust?: boolean; initialFeatures?: CompiledLaravelFeatures }>();
 const emit = defineEmits<{ changed: [] }>();
 const { confirm } = useConfirm();
 const { addToast } = useToast();
-const state = ref<{
-  scheduler_available?: boolean;
-  scheduler_enabled?: boolean;
-  scheduler_pending?: boolean;
-  scheduler_configured?: boolean;
-  scheduler_state?: string;
-  queue_worker_available?: boolean;
-  queue_worker_enabled?: boolean;
-  queue_worker_setup?: string;
-  maintenance_available?: boolean;
-  in_maintenance?: boolean;
-}>({});
+const state = ref<CompiledLaravelFeatures>({});
 const busy = ref(false);
+const loading = ref(true);
+const startingScheduler = ref(false);
+const checksStopped = ref(false);
 let request = 0;
 let active = true;
 let generation = 0;
-onScopeDispose(() => { active = false; request++; generation++; });
+let checkTimer: ReturnType<typeof setTimeout> | undefined;
+let checkCount = 0;
+let notifySchedulerReady = false;
+const pendingScheduler = () => props.rust && ['pending_publication', 'pending_loader'].includes(state.value.scheduler_state || '');
+const stopCheck = () => { clearTimeout(checkTimer); checkTimer = undefined; };
+onScopeDispose(() => { active = false; request++; generation++; stopCheck(); });
+
+function followScheduler() {
+  stopCheck();
+  if (!pendingScheduler()) {
+    if (props.rust && notifySchedulerReady && state.value.scheduler_state === 'ready' && state.value.scheduler_enabled) {
+      addToast('Scheduler enabled', 'success');
+    } else if (props.rust && notifySchedulerReady && state.value.scheduler_state === 'needs_review') {
+      addToast('Scheduler setup needs review. Check its scheduled job.', 'error');
+    }
+    notifySchedulerReady = false;
+    checkCount = 0;
+    checksStopped.value = false;
+    return;
+  }
+  notifySchedulerReady = true;
+  if (checkCount >= 24) {
+    checksStopped.value = true;
+    return;
+  }
+  checksStopped.value = false;
+  checkTimer = setTimeout(() => { checkCount++; void refresh(); }, 5000);
+}
+
+function checkScheduler() {
+  checkCount = 0;
+  checksStopped.value = false;
+  void refresh();
+}
 
 const controls = computed<LaravelFeatureControl[]>(() => {
   const features = state.value;
@@ -41,11 +68,15 @@ const controls = computed<LaravelFeatureControl[]>(() => {
     list.push({ id, label, description: '', enabled: !!enabled, disabled: busy.value });
   };
   add('scheduler', 'Scheduler', features.scheduler_available || features.scheduler_pending || features.scheduler_state === 'needs_review',
-    features.scheduler_configured ?? features.scheduler_enabled);
+    features.scheduler_enabled);
   const scheduler = list.find(item => item.id === 'scheduler');
   if (scheduler) {
-    if (features.scheduler_state === 'pending_publication') scheduler.description = 'Waiting for the scheduled job to be set up.';
-    if (features.scheduler_state === 'pending_loader') scheduler.description = 'Waiting for cron to load the scheduled job.';
+    if (startingScheduler.value || pendingScheduler()) {
+      scheduler.enabled = false;
+      scheduler.pending = true;
+      scheduler.checkPending = checksStopped.value;
+      scheduler.description = checksStopped.value ? 'Setup is taking longer than expected. Check its status.' : 'Enabling Scheduler…';
+    }
     if (features.scheduler_state === 'needs_review') scheduler.description = 'The scheduled job needs review before it can run.';
   }
   add('queueWorker', 'Queue Worker', features.queue_worker_available || !!features.queue_worker_setup,
@@ -62,22 +93,27 @@ const controls = computed<LaravelFeatureControl[]>(() => {
 
 async function refresh() {
   if (!active) return;
+  stopCheck();
   const current = ++request;
   const siteId = props.siteId;
   try {
     const result = await apiClient.getSiteFeatures(siteId, true);
     if (!active || current !== request || siteId !== props.siteId) return;
     state.value = result;
+    followScheduler();
   } catch {
     if (!active || current !== request || siteId !== props.siteId) return;
     addToast('Could not check Laravel features. Reload the site overview to try again.', 'error');
-    state.value = {};
+    if (pendingScheduler()) checksStopped.value = true;
+    else state.value = {};
+  } finally {
+    if (active && current === request && siteId === props.siteId) loading.value = false;
   }
 }
 
 async function toggle(feature: LaravelFeatureId, enabled: boolean) {
   const control = controls.value.find(control => control.id === feature && !control.disabled);
-  if (!active || !control || control.enabled === enabled) return;
+  if (!active || !control || (control.enabled === enabled && !control.pending)) return;
   const siteId = props.siteId;
   const siteGeneration = generation;
   const current = () => active && siteId === props.siteId && siteGeneration === generation;
@@ -97,34 +133,59 @@ async function toggle(feature: LaravelFeatureId, enabled: boolean) {
     });
     if (!accepted || !current()) return;
     request++;
+    stopCheck();
     attempted = true;
+    startingScheduler.value = feature === 'scheduler' && !!props.rust && enabled;
     if (feature === 'scheduler') await apiClient.toggleSiteScheduler(siteId, enabled);
     if (feature === 'queueWorker') await apiClient.toggleSiteQueueWorker(siteId, enabled, {});
     if (feature === 'maintenance') await apiClient.toggleSiteMaintenance(siteId, enabled);
     if (!current()) return;
-    addToast(feature === 'maintenance'
+    if (startingScheduler.value) {
+      state.value = { ...state.value, scheduler_configured: true, scheduler_enabled: false, scheduler_state: 'pending_publication' };
+      notifySchedulerReady = true;
+      checkCount = 0;
+      checksStopped.value = false;
+    } else addToast(feature === 'maintenance'
       ? `Site ${enabled ? 'put into maintenance mode' : 'brought back online'}`
-      : feature === 'scheduler' && props.rust && enabled
-        ? 'Scheduler setup requested'
-        : `${control.label} ${enabled ? 'enabled' : 'disabled'}`, 'success');
+      : `${control.label} ${enabled ? 'enabled' : 'disabled'}`, 'success');
+    if (feature === 'scheduler' && !enabled) notifySchedulerReady = false;
     emit('changed');
   } catch (failure) {
     if (current()) addToast(apiErrorMessage(failure, 'Could not change this Laravel feature. Try again.'), 'error');
   } finally {
     if (current()) {
+      startingScheduler.value = false;
       if (attempted) await refresh();
       if (current()) busy.value = false;
     }
   }
 }
 
-watch(() => props.siteId, () => {
+watch(() => props.siteId, (_, previous) => {
   generation++;
   request++;
   busy.value = false;
+  stopCheck();
+  startingScheduler.value = false;
+  checksStopped.value = false;
+  checkCount = 0;
+  notifySchedulerReady = false;
   state.value = {};
-  void refresh();
+  if (previous === undefined && props.initialFeatures) {
+    state.value = props.initialFeatures;
+    loading.value = false;
+    followScheduler();
+  } else {
+    loading.value = true;
+    void refresh();
+  }
 }, { immediate: true });
 watch(() => props.deploymentStatus, () => void refresh());
-onActivated(() => void refresh());
+let activated = false;
+onActivated(() => {
+  active = true;
+  if (activated) void refresh();
+  activated = true;
+});
+onDeactivated(() => { active = false; request++; generation++; busy.value = false; startingScheduler.value = false; stopCheck(); });
 </script>

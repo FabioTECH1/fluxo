@@ -18,6 +18,7 @@ const core = () => ({ laravel_detected: true, laravel_version: 'v12.2.0', schedu
   queue_worker_enabled: false, in_maintenance: false, nightwatch_enabled: false,
   horizon_enabled: false, octane_enabled: false });
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
+const appButton = { props:['disabled'], emits:['click'], setup:(props,{slots,emit})=>()=>vue.h('button',{disabled:props.disabled,onClick:()=>emit('click')},slots.default?.()) };
 
 async function fixture(t, initial = core()) {
   let id = '4', state = { ...initial }, approval = true;
@@ -196,7 +197,7 @@ test('late reads, route changes and disposed confirmations cannot update or muta
 
 test('shared card renders actual switches and delegates feature actions without PHP knowledge', async t => {
   const Toggle = (await import(await loadVue(new URL('../src/components/ToggleSwitch.vue', import.meta.url)))).default;
-  const Card = await component('components/LaravelFeaturesCard.vue', { './ToggleSwitch.vue': Toggle });
+  const Card = await component('components/LaravelFeaturesCard.vue', { './ToggleSwitch.vue': Toggle, './AppButton.vue': appButton });
   const events = [], features = [{ id: 'scheduler', label: 'Scheduler', enabled: false, disabled: false, description: '' },
     { id: 'horizon', label: 'Horizon', enabled: true, disabled: true, description: 'Waiting for current action' }];
   const h = host(), app = h.renderer.createApp(Card, { features, onToggle: (...args) => events.push(args) });
@@ -214,7 +215,7 @@ test('actual overview uses the extracted PHP controller and resets it when switc
   api.getSiteDeployments = async () => ({ data: [] }); api.getSiteDaemons = async () => [];
   api.getSiteCrons = async () => []; api.getSiteActivity = async () => ({ items: [] }); api.getMetrics = async () => ({});
   const Toggle = (await import(await loadVue(new URL('../src/components/ToggleSwitch.vue', import.meta.url)))).default;
-  const Card = await component('components/LaravelFeaturesCard.vue', { './ToggleSwitch.vue': Toggle });
+  const Card = await component('components/LaravelFeaturesCard.vue', { './ToggleSwitch.vue': Toggle, './AppButton.vue': appButton });
   const PHP = await component('components/LaravelPHPFeatures.vue', { './LaravelFeaturesCard.vue': Card, './QueueWorkerModal.vue': box });
   const Overview = await component('views/site/SiteOverview.vue', {
     '../../api/client': { apiClient: api }, '../../composables/useLaravelPHPFeatures': f.mod,
@@ -234,19 +235,19 @@ test('actual overview uses the extracted PHP controller and resets it when switc
   assert.doesNotMatch(h.text(), /Laravel \(PHP\) Features|Laravel v12.2.0/);
 });
 
-async function goFixture(t, initial = core(), rust = false) {
+async function goFixture(t, initial = core(), rust = false, options = {}) {
   let features = {...initial}, approval = true;
   const calls = [], confirmations = [], toasts = [], changed = [];
-  const props = vue.reactive({siteId:'7',deploymentStatus:'success'});
+  const props = vue.reactive({siteId:'7',deploymentStatus:'success',...options.props});
   const visible = vue.ref(true);
   const api = {getSiteFeatures:async id=>{calls.push(['read',id]);return {...features};}};
   for (const [method,field] of [['Scheduler','scheduler_enabled'],['QueueWorker','queue_worker_enabled'],['Maintenance','in_maintenance']]) {
     api['toggleSite'+method]=async(...args)=>{calls.push([method,...args]);features[field]=args[1];};
   }
   const Toggle = (await import(await loadVue(new URL('../src/components/ToggleSwitch.vue', import.meta.url)))).default;
-  const Card = await component('components/LaravelFeaturesCard.vue', { './ToggleSwitch.vue': Toggle });
+  const Card = await component('components/LaravelFeaturesCard.vue', { './ToggleSwitch.vue': Toggle, './AppButton.vue': appButton });
   const Go = await component('components/LaravelGoFeatures.vue', {
-    '../api/client':{apiClient:api},'./LaravelFeaturesCard.vue':Card,
+    '../api/client':{apiClient:api},'./LaravelFeaturesCard.vue':Card,'./SkeletonLoader.vue':box,
     '../composables/useConfirm':{useConfirm:()=>({confirm:async options=>{confirmations.push(options);return approval;}})},
     '../composables/useToast':{useToast:()=>({addToast:(...args)=>toasts.push(args)})},
   });
@@ -674,19 +675,151 @@ test('global Rust completion updates one site pin and deduplicates an already di
   assert.deepEqual(removed,[21,22]);
 });
 
-test('Rust Scheduler pending intent stays on and can be cancelled', async t => {
+test('Rust Scheduler pending intent stays off and can be cancelled separately', async t => {
   const f = await goFixture(t, { scheduler_available: true, scheduler_configured: true, scheduler_enabled: false, scheduler_state: 'pending_loader' }, true);
   assert.match(f.h.text(), /Laravel \(Rust\) Features/);
-  assert.equal(f.switches()[0].props['aria-checked'], true);
-  assert.match(f.h.text(), /Waiting for cron to load the scheduled job/);
+  assert.equal(f.switches()[0].props['aria-checked'], false);
+  assert.equal(f.switches()[0].props.disabled, true);
+  assert.match(f.h.text(), /Enabling Scheduler/);
   f.api.toggleSiteScheduler = async (...args) => {
     f.calls.push(['Scheduler', ...args]);
     f.state({ scheduler_available: true, scheduler_configured: false, scheduler_enabled: false, scheduler_state: 'disabled' });
   };
-  f.switches()[0].props.onClick();
+  f.h.button('Cancel setup').props.onClick();
   await settle();
   assert.deepEqual(f.calls.find(([action]) => action === 'Scheduler'), ['Scheduler', '7', false]);
   assert.equal(f.switches()[0].props['aria-checked'], false);
+  assert.equal(f.h.button('Cancel setup'), undefined);
+});
+
+test('Rust Scheduler success and enabled switch wait for readiness, then stop checking', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=await goFixture(t,{scheduler_available:true,scheduler_enabled:false,scheduler_state:'disabled'},true);
+  f.api.toggleSiteScheduler=async (...args)=>{
+    f.calls.push(['Scheduler',...args]);
+    f.state({scheduler_available:true,scheduler_configured:true,scheduler_enabled:false,scheduler_state:'pending_loader'});
+  };
+  f.switches()[0].props.onClick();await settle();
+  assert.equal(f.switches()[0].props['aria-checked'],false);
+  assert.equal(f.switches()[0].props.disabled,true);
+  assert.deepEqual(f.toasts,[],'publication must not display success');
+  t.mock.timers.tick(5000);await settle();
+  assert.equal(f.switches()[0].props['aria-checked'],false);
+  assert.deepEqual(f.toasts,[]);
+  f.state({scheduler_available:true,scheduler_configured:true,scheduler_enabled:true,scheduler_state:'ready'});
+  t.mock.timers.tick(5000);await settle();
+  assert.equal(f.switches()[0].props['aria-checked'],true);
+  assert.equal(f.switches()[0].props.disabled,false);
+  assert.deepEqual(f.toasts,[['Scheduler enabled','success']]);
+  const reads=f.calls.length;t.mock.timers.tick(60_000);await settle();
+  assert.equal(f.calls.length,reads);
+});
+
+test('Rust Scheduler limits automatic waiting without claiming failure or success',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=await goFixture(t,{scheduler_available:true,scheduler_configured:true,scheduler_enabled:false,scheduler_state:'pending_loader'},true);
+  for(let i=0;i<24;i++){t.mock.timers.tick(5000);await settle();}
+  assert.equal(f.switches()[0].props['aria-checked'],false);
+  assert.match(f.h.text(),/taking longer than expected/);
+  assert.ok(f.h.button('Check status'));
+  assert.ok(f.h.button('Cancel setup'));
+  assert.deepEqual(f.toasts,[]);
+  const reads=f.calls.length;t.mock.timers.tick(60_000);await settle();assert.equal(f.calls.length,reads);
+  f.state({scheduler_available:true,scheduler_configured:true,scheduler_enabled:true,scheduler_state:'ready'});
+  f.h.button('Check status').props.onClick();await settle();
+  assert.equal(f.switches()[0].props['aria-checked'],true);
+  assert.deepEqual(f.toasts,[['Scheduler enabled','success']]);
+});
+
+test('a failed Rust status check preserves cancellation and offers an explicit status retry',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=await goFixture(t,{scheduler_available:true,scheduler_configured:true,scheduler_enabled:false,scheduler_state:'pending_loader'},true);
+  const original=f.api.getSiteFeatures;f.api.getSiteFeatures=async()=>{throw Error('Connection lost');};
+  t.mock.timers.tick(5000);await settle();
+  assert.equal(f.switches()[0].props['aria-checked'],false);
+  assert.ok(f.h.button('Cancel setup'));assert.ok(f.h.button('Check status'));
+  assert.equal(f.toasts.some(([,kind])=>kind==='success'),false);
+  f.api.getSiteFeatures=original;
+  f.state({scheduler_available:true,scheduler_configured:true,scheduler_enabled:true,scheduler_state:'ready'});
+  f.h.button('Check status').props.onClick();await settle();
+  assert.equal(f.switches()[0].props['aria-checked'],true);
+  assert.equal(f.toasts.at(-1)[0],'Scheduler enabled');
+});
+
+test('Rust pending checks ignore a previous site response and stop after unmount',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const pending={scheduler_available:true,scheduler_configured:true,scheduler_enabled:false,scheduler_state:'pending_loader'};
+  const f=await goFixture(t,pending,true);
+  const old=deferred();f.api.getSiteFeatures=()=>old.promise;
+  t.mock.timers.tick(5000);await settle();
+  f.api.getSiteFeatures=async()=>({scheduler_available:true,scheduler_enabled:false,scheduler_state:'disabled'});
+  f.props.siteId='8';await settle();
+  old.resolve({scheduler_available:true,scheduler_enabled:true,scheduler_state:'ready'});await settle();
+  assert.equal(f.switches()[0].props['aria-checked'],false);
+  assert.deepEqual(f.toasts,[]);
+  f.api.getSiteFeatures=async()=>pending;f.props.siteId='9';await settle();
+  let reads=0;f.api.getSiteFeatures=async()=>{reads++;return pending};
+  f.visible.value=false;await settle();t.mock.timers.tick(60_000);await settle();
+  assert.equal(reads,0);assert.deepEqual(f.toasts,[]);
+});
+
+test('Go and Rust keep unavailable queue workers hidden and supported workers visible',async t=>{
+  for(const rust of [false,true]) await t.test(rust?'Rust':'Go',async t=>{
+    const f=await goFixture(t,{queue_worker_available:false,queue_worker_enabled:false,queue_connection:'sync'},rust);
+    assert.equal(f.switches().length,0);
+    assert.doesNotMatch(f.h.text(),/Queue Worker|QUEUE_CONNECTION/);
+    f.state({queue_worker_available:true,queue_worker_enabled:false});
+    f.props.deploymentStatus='running';await settle();
+    assert.equal(f.switches()[0].props['aria-label'],'Queue Worker');
+    assert.equal(f.switches()[0].props.disabled,false);
+    f.switches()[0].props.onClick();await settle();
+    assert.deepEqual(f.calls.find(([kind])=>kind==='QueueWorker'),['QueueWorker','7',true,{}]);
+  });
+});
+
+test('compiled features use an overview snapshot without a second initial request',async t=>{
+  const f=await goFixture(t,{},true,{props:{initialFeatures:{scheduler_available:true,scheduler_enabled:true,scheduler_state:'ready',queue_worker_available:true,queue_worker_enabled:false}}});
+  assert.match(f.h.text(),/Laravel \(Rust\) Features/);
+  assert.equal(f.switches()[0].props['aria-checked'],true);
+  assert.equal(f.switches()[1].props['aria-label'],'Queue Worker');
+  assert.deepEqual(f.calls,[]);
+});
+
+test('Go and Rust overview fetch features during initial loading and render them with the page',async t=>{
+  for(const rust of [false,true])await t.test(rust?'Rust':'Go',async t=>{
+    const f=await fixture(t),api=f.api,features=deferred(),metrics=deferred();
+    let featureReads=0;
+    api.getSiteFeatures=async()=>{featureReads++;return features.promise;};
+    api.getSite=async id=>({id:Number(id),domain:'loading.test',app_type:rust?'laravel-rust':'laravel-go'});
+    api.getSiteDeployments=async()=>({data:[]});api.getSiteDaemons=async()=>[];api.getSiteCrons=async()=>[];
+    api.getSiteActivity=async()=>({items:[]});api.getMetrics=()=>metrics.promise;
+    const Toggle=(await import(await loadVue(new URL('../src/components/ToggleSwitch.vue',import.meta.url)))).default;
+    const Card=await component('components/LaravelFeaturesCard.vue',{'./ToggleSwitch.vue':Toggle,'./AppButton.vue':appButton});
+    const Go=await component('components/LaravelGoFeatures.vue',{
+      '../api/client':{apiClient:api},'./LaravelFeaturesCard.vue':Card,'./SkeletonLoader.vue':box,
+      '../composables/useConfirm':{useConfirm:()=>({confirm:async()=>true})},
+      '../composables/useToast':{useToast:()=>({addToast(){}})},
+    });
+    const Overview=await component('views/site/SiteOverview.vue',{
+      '../../api/client':{apiClient:api},'../../composables/useLaravelPHPFeatures':f.mod,
+      '../../composables/useToast':{useToast:()=>({addToast(){}})},
+      '../../composables/useWebSocket':{useWebSocket:()=>({logs:vue.ref([]),connect(){},disconnect(){}})},
+      '../../components/StickySection.vue':box,'../../components/WordPressCronCard.vue':box,
+      '../../components/LaravelGoFeatures.vue':Go,'../../components/LaravelPHPFeatures.vue':box,
+      '../../components/SkeletonLoader.vue':box,'../../components/StatusBadge.vue':box,
+      '../AddDaemonModal.vue':box,'../AddCronModal.vue':box,
+    });
+    const router=createRouter({history:createMemoryHistory(),routes:[{path:'/sites/:id/overview',component:Overview}]});
+    await router.push('/sites/7/overview');
+    const h=host(),app=h.renderer.createApp({setup:()=>()=>vue.h(RouterView)});app.use(router);app.mount(h.root);t.after(()=>app.unmount());
+    await settle();assert.equal(featureReads,1,'features start while metrics are still pending');
+    assert.doesNotMatch(h.text(),/Laravel \((Go|Rust)\) Features/);
+    features.resolve({scheduler_available:true,scheduler_enabled:true,scheduler_state:'ready',queue_worker_available:true});
+    await settle();metrics.resolve({});await settle();await settle();
+    assert.match(h.text(),rust?/Laravel \(Rust\) Features/:/Laravel \(Go\) Features/);
+    assert.match(h.text(),/Queue Worker/);
+    assert.equal(featureReads,1,'mounting the feature card consumes its fetched snapshot');
+  });
 });
 
 async function compilerCreationFixture(t, info=goCreationInfo(), rustCompiler) {

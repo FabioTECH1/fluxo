@@ -173,7 +173,7 @@
       </div>
  
       <LaravelGoFeatures v-if="['laravel-go', 'laravel-rust'].includes(site.app_type)" :key="id" :site-id="id" :rust="site.app_type === 'laravel-rust'"
-        :deployment-status="deployments[0]?.status" @changed="refreshGoProcesses" />
+        :deployment-status="deployments[0]?.status" :initial-features="compiledFeatures" @changed="refreshGoProcesses" />
       <LaravelPHPFeatures v-else :controller="laravelFeatures" />
 
       <WordPressCronCard v-if="site.app_type === 'wordpress'" :key="id" :site-id="id" @changed="fetchCrons" />
@@ -236,6 +236,10 @@ watch(logs, () => {
 });
 
 const loading = ref(true);
+const compiledFeatures = ref<Awaited<ReturnType<typeof apiClient.getSiteFeatures>>>();
+let compiledFeatureRead = 0;
+let overviewLoad = 0;
+let siteRead = 0;
 
 const showAddDaemon = ref(false);
 const showAddCron = ref(false);
@@ -259,8 +263,11 @@ const overviewDaemonStatusClass = (daemon: any) => daemon.status === 'degraded'
 const overviewDaemonStatusDotClass = (daemon: any) => daemon.status === 'degraded' ? 'bg-yellow-500' : (overviewDaemonRunning(daemon) ? 'bg-green-500' : 'bg-gray-400');
 
 const fetchSite = async () => {
+  const siteId = id;
+  const read = ++siteRead;
   try {
-    site.value = await apiClient.getSite(id);
+    const result = await apiClient.getSite(siteId);
+    if (siteId === id && read === siteRead) site.value = result;
   } catch (e) {}
 };
 
@@ -348,16 +355,24 @@ const frequencyLabel = (expr: string) => {
 const refreshGoProcesses = () => {
   void Promise.allSettled([fetchDaemons(), fetchCrons(), fetchActivity()]);
 };
-const fetchSiteAndFeatures = async () => {
+const fetchSiteAndFeatures = async (prefetchCompiled = false) => {
+  const siteId = id;
+  const read = prefetchCompiled ? ++compiledFeatureRead : compiledFeatureRead;
   await fetchSite();
+  if (siteId !== id || read !== compiledFeatureRead) return;
   if (!['laravel-go', 'laravel-rust'].includes(site.value?.app_type)) await fetchFeatures();
+  else if (prefetchCompiled) {
+    const features = await apiClient.getSiteFeatures(siteId, true);
+    if (siteId === id && read === compiledFeatureRead) compiledFeatures.value = features;
+  }
 };
 
 const fetchAllData = async () => {
+  const load = ++overviewLoad;
   loading.value = true;
   try {
     await Promise.allSettled([
-      fetchSiteAndFeatures(),
+      fetchSiteAndFeatures(true),
       fetchDeployments(),
       fetchDaemons(),
       fetchCrons(),
@@ -365,7 +380,7 @@ const fetchAllData = async () => {
       fetchMetrics()
     ]);
   } finally {
-    loading.value = false;
+    if (load === overviewLoad) loading.value = false;
   }
 };
 
@@ -403,6 +418,8 @@ watch(() => route.params.id, (newId) => {
   if (typeof newId !== 'string' || !/^[1-9]\d*$/.test(newId)) return;
   id = newId;
   site.value = null;
+  compiledFeatures.value = undefined;
+  compiledFeatureRead++;
   laravelFeatures.reset();
   fetchAllData();
   wsConnect(id);
