@@ -12,8 +12,27 @@ function delay(ms = 200) {
   return new Promise(r => setTimeout(r, ms))
 }
 
+const demoGoDeploymentAt = new Date(Date.now() - 18 * 60_000).toISOString()
+const demoRustDeploymentAt = new Date(Date.now() - 8 * 60_000).toISOString()
+
 export const mockSites = [
   { id: 1, domain: 'myapp.com', path: '/home/fluxo/myapp', php_version: '8.4', repository: 'user/myapp', branch: 'main', last_deployed_at: '2026-06-28T14:22:00Z', app_type: 'laravel', app_port: 0, deployment_strategy: 'zero-downtime', deploy_script_mode: 'managed', ssl_provider: 'letsencrypt', ssl_active: true, web_root: '/public', push_to_deploy: true, deploy_script: '$FLUXO_COMPOSER install --no-dev --no-interaction --prefer-dist --optimize-autoloader\n$FLUXO_PHP artisan migrate --force\nnpm ci\nnpm run build', expose_env: true, db_engine: 'mysql', github_account_id: 1, created_at: '2026-03-15T10:00:00Z', updated_at: '2026-06-28T14:22:00Z' },
+  {
+    id: 7, domain: 'go.example.test', path: '/home/fluxo/go.example.test', app_type: 'laravel-go',
+    go_version: 'go1.27.4', php_version: '', app_port: 8081, repository: 'example/laravel-go',
+    branch: 'main', deployment_strategy: 'standard', deploy_script_mode: 'managed', deploy_script: '',
+    last_deployed_at: demoGoDeploymentAt, ssl_provider: '', ssl_active: false, web_root: '/public',
+    push_to_deploy: true, expose_env: true, db_engine: 'postgres', github_account_id: 1,
+    created_at: '2026-12-06T10:00:00Z', updated_at: demoGoDeploymentAt,
+  },
+  {
+    id: 8, domain: 'rust.example.test', path: '/home/fluxo/rust.example.test', app_type: 'laravel-rust',
+    rust_version: '1.100.1', php_version: '', app_port: 8082, repository: 'example/laravel-rust',
+    branch: 'main', deployment_strategy: 'standard', deploy_script_mode: 'managed', deploy_script: '',
+    last_deployed_at: demoRustDeploymentAt, ssl_provider: '', ssl_active: false, web_root: '/public',
+    push_to_deploy: true, expose_env: true, db_engine: 'postgres', github_account_id: 1,
+    created_at: '2026-12-06T10:00:00Z', updated_at: demoRustDeploymentAt,
+  },
   { id: 2, domain: 'blog.com', path: '/home/fluxo/blog', php_version: '8.3', repository: 'user/blog', branch: 'main', last_deployed_at: '2026-06-27T16:10:00Z', app_type: 'php', app_port: 0, deployment_strategy: 'standard', ssl_provider: 'letsencrypt', ssl_active: true, web_root: '/', push_to_deploy: false, deploy_script: '', expose_env: false, db_engine: 'postgres', github_account_id: 1, created_at: '2026-04-02T08:30:00Z', updated_at: '2026-06-27T16:10:00Z' },
   { id: 3, domain: 'landing.page', path: '/home/fluxo/landing', php_version: '', repository: '', branch: 'main', last_deployed_at: null, app_type: 'html', app_port: 0, deployment_strategy: 'standard', ssl_provider: '', ssl_active: false, web_root: '/', push_to_deploy: false, deploy_script: '', expose_env: false, db_engine: '', github_account_id: 0, created_at: '2026-05-10T12:00:00Z', updated_at: '2026-06-20T09:45:00Z' },
   { id: 4, domain: 'next-shop.com', path: '/home/fluxo/next-shop', php_version: '', repository: 'user/next-shop', branch: 'main', last_deployed_at: '2026-06-29T11:32:00Z', app_type: 'node', app_port: 3000, deployment_strategy: 'zero-downtime', ssl_provider: 'letsencrypt', ssl_active: true, web_root: '/', push_to_deploy: true, deploy_script: '', expose_env: true, db_engine: '', github_account_id: 1, node_preset: 'next', node_mode: 'server', package_manager: 'npm', build_command: 'npm run build', start_command: 'npm run start -- -p $FLUXO_APP_PORT -H 127.0.0.1', static_output_dir: 'out', created_at: '2026-06-12T09:00:00Z', updated_at: '2026-06-29T11:32:00Z' },
@@ -23,7 +42,8 @@ export const mockSites = [
 
 const renderMockVhost = (site: any) => {
   const root = `${site.path}${site.deployment_strategy === 'zero-downtime' ? '/current' : ''}${site.web_root === '/' ? '' : site.web_root}`
-  const application = (site.app_type === 'node' && site.node_mode === 'server') || site.app_type === 'python'
+  const reverseProxy = ['python', 'laravel-go', 'laravel-rust'].includes(site.app_type) || (site.app_type === 'node' && site.node_mode === 'server')
+  const application = reverseProxy
     ? `    location / {
         proxy_pass http://127.0.0.1:${site.app_port};
         proxy_http_version 1.1;
@@ -79,6 +99,18 @@ const mockVhostStates: Record<number, any> = Object.fromEntries(mockSites.map(si
 let mockVhostRevision = 1
 
 export const mockDeployments: Record<number, any[]> = {
+  7: [{
+    id: 19, site_id: 7, status: 'success', commit_hash: '82ac1b7',
+    commit_message: 'Add project dashboard', branch: 'main', trigger_source: 'manual',
+    output: 'Compiling Go application...\nStaging release files...\nDeployment complete.\n',
+    created_at: demoGoDeploymentAt, updated_at: demoGoDeploymentAt,
+  }],
+  8: [{
+    id: 20, site_id: 8, status: 'success', commit_hash: '6ed293a',
+    commit_message: 'Add search endpoint', branch: 'main', trigger_source: 'manual',
+    output: 'Compiling Rust application...\nStaging release files...\nDeployment complete.\n',
+    created_at: demoRustDeploymentAt, updated_at: demoRustDeploymentAt,
+  }],
   1: [
     { id: 12, site_id: 1, status: 'success', commit_hash: 'a1b2c3d', commit_message: 'Fix navbar responsiveness', commit_author: 'Alex Morgan', branch: 'main', trigger_source: 'manual', output: 'Deployment complete.\n', created_at: '2026-06-28T14:20:00Z', started_at: '2026-06-28T14:20:18Z', finished_at: '2026-06-28T14:21:42Z', updated_at: '2026-06-28T14:22:00Z' },
     { id: 11, site_id: 1, status: 'success', commit_hash: 'e4f5g6h', commit_message: 'Add dark mode toggle', commit_author: 'Priya Shah', branch: 'main', trigger_source: 'github_webhook', output: 'Deployment complete.\n', created_at: '2026-06-27T10:00:00Z', updated_at: '2026-06-27T10:03:00Z' },
@@ -925,19 +957,20 @@ export class MockApiClient {
       if (pathname.endsWith('/features')) {
         const id = parseInt(pathname.match(/\/api\/v1\/sites\/(\d+)/)?.[1] || '0')
         const site = mockSites.find(s => s.id === id)
-        const laravelDetected = site?.app_type === 'laravel'
+        const laravelPHP = site?.app_type === 'laravel'
+        const laravelDetected = laravelPHP || site?.app_type === 'laravel-go' || site?.app_type === 'laravel-rust'
         return {
-          composer_lock_found: laravelDetected,
+          composer_lock_found: laravelPHP,
           laravel_detected: laravelDetected,
-          laravel_version: laravelDetected ? 'v12.0.0' : '',
+          laravel_version: laravelPHP ? 'v12.0.0' : '',
           scheduler_enabled: id === 1,
           scheduler_available: laravelDetected,
           nightwatch_enabled: false,
-          nightwatch_installed: laravelDetected,
-          nightwatch_available: laravelDetected,
+          nightwatch_installed: laravelPHP,
+          nightwatch_available: laravelPHP,
           horizon_enabled: false,
-          horizon_installed: laravelDetected,
-          horizon_available: laravelDetected,
+          horizon_installed: laravelPHP,
+          horizon_available: laravelPHP,
           queue_worker_enabled: false,
           queue_worker_available: laravelDetected,
           queue_worker_config: {
@@ -955,9 +988,9 @@ export class MockApiClient {
           queue_connection: 'database',
           custom_queue_workers: 0,
           octane_enabled: false,
-          octane_installed: laravelDetected,
-          octane_available: laravelDetected && site?.deployment_strategy !== 'zero-downtime',
-          maintenance_available: laravelDetected,
+          octane_installed: laravelPHP,
+          octane_available: laravelPHP && site?.deployment_strategy !== 'zero-downtime',
+          maintenance_available: laravelPHP || site?.app_type === 'laravel-go',
           in_maintenance: false,
           deployment_strategy: site?.deployment_strategy || 'standard',
         }

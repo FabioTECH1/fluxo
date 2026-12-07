@@ -2,7 +2,7 @@ import { blogPosts, getBlogPost } from './data/blog'
 import { version as appVersion } from '../package.json'
 
 export const siteUrl = 'https://fluxo.fabiotech.dev'
-const controlPanelPreviewUrl = `${siteUrl}/og-image.png?v=${encodeURIComponent(appVersion)}`
+const controlPanelPreviewUrl = `${siteUrl}/og-image.png?v=${encodeURIComponent(appVersion)}-sites`
 
 export interface PublicPageMeta {
   title: string

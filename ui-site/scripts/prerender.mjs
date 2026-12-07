@@ -8,7 +8,7 @@ const serverDir = resolve(siteRoot, '.ssr')
 const serverEntry = resolve(serverDir, 'entry-server.js')
 const template = await readFile(resolve(distDir, 'index.html'), 'utf8')
 const sitePackage = JSON.parse(await readFile(resolve(siteRoot, 'package.json'), 'utf8'))
-const controlPanelPreviewUrl = `https://fluxo.fabiotech.dev/og-image.png?v=${encodeURIComponent(sitePackage.version)}`
+const controlPanelPreviewUrl = `https://fluxo.fabiotech.dev/og-image.png?v=${encodeURIComponent(sitePackage.version)}-sites`
 const { render, routesToPrerender } = await import(serverEntry)
 
 function escapeHtml(value) {

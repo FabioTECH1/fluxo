@@ -27,7 +27,7 @@ export default defineConfig({
     ['meta', { name: 'theme-color', content: '#2563eb' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:site_name', content: 'Fluxo Documentation' }],
-    ['meta', { property: 'og:image', content: 'https://fluxo.fabiotech.dev/og-image.png' }],
+    ['meta', { property: 'og:image', content: `https://fluxo.fabiotech.dev/og-image.png?v=${encodeURIComponent(appVersion)}-sites` }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
   ],
   transformHead({ pageData }) {

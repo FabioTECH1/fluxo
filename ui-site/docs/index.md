@@ -9,7 +9,7 @@ Fluxo is an open-source, self-hosted web server control panel licensed under [AG
 
 Start with [Installation](./getting-started/installation.md), then choose a site type. If Fluxo is already installed, follow [Upgrade Fluxo](./getting-started/upgrade.md). If your installation predates the base release, follow the [legacy upgrade steps](./operations/baseline-bridge).
 
-![Fluxo sites dashboard showing managed applications and deployment status](/images/dashboard-sites.png)
+![Fluxo Sites page showing Laravel PHP, Go, and Rust sites in the desktop dashboard](../public/og-image.png)
 
 <div class="quick-links">
   <a href="./getting-started/installation">Install Fluxo<small>Prepare a server and run the verified installer.</small></a>

@@ -43,7 +43,7 @@ const loginUrl = 'https://SERVER_IP:9595'
 const pinnedUpgradeCommand = 'curl -fsSL https://fluxo.fabiotech.dev/releases/RELEASE_TAG/install.sh | sudo env FLUXO_VERSION=RELEASE_TAG bash'
 const showAdminUsernameCommand = 'sudo fluxo --show-admin-username'
 const resetTokenCommand = 'sudo fluxo --reset-token'
-const controlPanelPreviewUrl = `/og-image.png?v=${encodeURIComponent(appVersion)}`
+const controlPanelPreviewUrl = `/og-image.png?v=${encodeURIComponent(appVersion)}-sites`
 
 onMounted(() => {
   themeControlsReady.value = true
@@ -190,8 +190,8 @@ function scrollTo(id: string) {
           class="block overflow-hidden rounded-lg border border-gray-200 bg-gray-950 shadow-xl dark:border-gray-800"
           aria-label="Open the Fluxo live demo">
           <img :src="controlPanelPreviewUrl"
-            alt="Fluxo sites dashboard showing Laravel, PHP, WordPress, Python, Next.js, and static sites"
-            class="block h-auto w-full" />
+            alt="Fluxo Sites page showing Laravel PHP, Go, and Rust sites in the desktop dashboard"
+            width="1440" height="930" class="block h-auto w-full" />
         </a>
       </div>
     </section>
