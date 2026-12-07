@@ -11,7 +11,7 @@
           :aria-current="active(item) ? 'page' : undefined"
           :title="collapsed ? item.label : undefined"
         >
-          <span class="flex items-center gap-2" :class="alignmentClass">
+          <span class="flex items-center" :class="alignmentClass">
             <span v-if="item.icon" v-html="item.icon" class="[&>svg]:w-4 [&>svg]:h-4 shrink-0" aria-hidden="true" />
             <span :class="{ 'sr-only': collapsed }">{{ item.label }}</span>
           </span>
@@ -60,7 +60,7 @@ const styles = {
   },
   panel: {
     container: 'w-full min-h-0 overflow-y-auto',
-    scroller: 'flex flex-col gap-1',
+    scroller: 'flex flex-col gap-1.5',
     link: 'flex items-center min-h-11 mx-1 px-2 rounded-lg',
     alignment: 'w-full',
   },
@@ -71,7 +71,7 @@ const navScroller = ref<HTMLElement | null>(null);
 const containerClass = computed(() => styles[props.layout].container);
 const scrollerClass = computed(() => styles[props.layout].scroller);
 const linkClass = computed(() => styles[props.layout].link);
-const alignmentClass = computed(() => props.collapsed ? 'w-full justify-center' : styles[props.layout].alignment);
+const alignmentClass = computed(() => props.collapsed ? 'w-full justify-center' : [styles[props.layout].alignment, props.layout === 'panel' ? 'gap-3' : 'gap-2']);
 const stickyProps = computed(() => props.layout === 'section' ? { scrollable: true } : {});
 const activeClass = computed(() => [
   'border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',

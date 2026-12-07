@@ -1,5 +1,5 @@
 <template>
-  <div class="max-w-6xl mx-auto px-6 py-6">
+  <div class="max-w-6xl mx-auto px-6 py-6 xl:max-w-none xl:px-0">
     <div class="flex flex-col md:flex-row gap-6">
       <SidebarNav :items="sidebarItems" />
 

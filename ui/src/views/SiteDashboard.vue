@@ -1,5 +1,5 @@
 <template>
-  <div class="max-w-6xl mx-auto px-4 py-4 sm:px-6 sm:py-6">
+  <div class="max-w-6xl mx-auto px-4 py-4 sm:px-6 sm:py-6 xl:max-w-7xl">
     <Teleport v-if="toolbarActive" defer :to="desktopSiteToolbar" :disabled="!desktopSiteToolbar">
       <div :class="desktopSiteToolbar
           ? 'flex min-w-0 items-center justify-between gap-2'
