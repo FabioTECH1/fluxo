@@ -1,7 +1,10 @@
 <template>
   <div class="space-y-6">
     <div class="flex flex-wrap items-start justify-between gap-3">
-      <PageHeader title="Traffic Analytics" subtitle="Requests reaching your server." />
+      <div>
+        <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Traffic Analytics</h2>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">Requests reaching your server.</p>
+      </div>
       <AppButton variant="secondary" class="h-10" :loading="loading" :disabled="saving !== null" @click="manualRefresh">Refresh</AppButton>
     </div>
     <ErrorAlert :message="error" />
@@ -59,7 +62,6 @@ import Card from '../components/Card.vue';
 import DataTable from '../components/DataTable.vue';
 import ErrorAlert from '../components/ErrorAlert.vue';
 import FormGroup from '../components/FormGroup.vue';
-import PageHeader from '../components/PageHeader.vue';
 import SkeletonLoader from '../components/SkeletonLoader.vue';
 import StatusBadge from '../components/StatusBadge.vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';

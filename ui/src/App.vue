@@ -442,3 +442,18 @@ const handleLogout = async () => {
   apiClient.logout();
 };
 </script>
+
+<style>
+@media (min-width: 48rem) and (min-height: 26rem) {
+  html:has([data-page-tabs]) {
+    --app-header-bottom: calc(4rem + 1px);
+    scroll-padding-top: calc(var(--app-header-bottom) + 3.5rem);
+  }
+
+  [data-page-tabs] {
+    position: sticky;
+    top: var(--app-header-bottom);
+    z-index: 25;
+  }
+}
+</style>

@@ -1,5 +1,5 @@
 <template>
-  <component :is="layout === 'section' ? StickySection : 'div'" :class="containerClass" v-bind="stickyProps">
+  <component :is="layout === 'section' ? StickySection : 'div'" :class="containerClass" :data-page-tabs="layout === 'tabs' ? '' : undefined" v-bind="stickyProps">
     <nav :aria-label="label">
       <div ref="navScroller" :class="scrollerClass">
         <router-link
@@ -53,7 +53,7 @@ const styles = {
     alignment: 'justify-center md:justify-start',
   },
   tabs: {
-    container: 'w-full min-w-0',
+    container: 'w-full min-w-0 bg-gray-50 dark:bg-gray-950',
     scroller: 'bg-white dark:bg-gray-900 rounded-lg shadow-sm border border-gray-100 dark:border-gray-800 flex overflow-x-auto scrollbar-none md:rounded-none md:border-x-0 md:border-t-0 md:shadow-none md:bg-transparent md:dark:bg-transparent',
     link: 'px-4 py-3 border-b-2 flex-1 text-center md:flex-none md:px-3',
     alignment: 'justify-center',
