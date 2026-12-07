@@ -147,7 +147,7 @@ Sites created before a hostname-routing fix may still contain old generated conf
 
 Open the persistent failure alert, then read the complete deployment output. Check repository access, branch, runtime versions, lockfiles, environment values, database connectivity, filesystem permissions, and the first command that exited non-zero.
 
-Most deployments, including Go, have a ten-minute deadline. Rust has separate checkout, build, and activation limits; see [deployment deadlines](../deployments/index.md#managed-deployment-phases). Build processes killed without a normal application error may indicate memory exhaustion; inspect `journalctl` and kernel logs.
+Check the [deployment deadlines](../deployments/index.md#managed-deployment-phases) for your site's runtime. If a build process stops without an application error, check `journalctl` and the kernel logs for signs of memory exhaustion.
 
 ## Node.js site creation is disabled
 

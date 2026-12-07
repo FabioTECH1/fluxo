@@ -498,7 +498,10 @@ func processDeploymentWithRunners(parent context.Context, deployID int64, siteID
 
 	// 4. Run deployment script and managed hooks within the documented limit.
 	deadline := 10 * time.Minute
-	if appType == laravelrust.AppType {
+	switch appType {
+	case laravelgo.AppType:
+		deadline = goBuildDeadline
+	case laravelrust.AppType:
 		deadline = 10*time.Minute + rustBuildDeadline + 3*time.Minute
 	}
 	deployCtx, cancelDeployment := context.WithTimeout(parent, deadline)

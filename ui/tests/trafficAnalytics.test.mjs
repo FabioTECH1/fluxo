@@ -14,14 +14,15 @@ test('disabled, unavailable and missing hours split the series without inventing
   const result = trafficSeries([bucket(0, 10), bucket(1, 20), bucket(2, 900, 'disabled'), bucket(3, null, 'unknown'), bucket(4, 0)], 'requests', start, end);
   assert.equal(result.max, 20);
   assert.deepEqual(result.points.map(point => point.value), [10, 20, 0]);
-  assert.equal(result.runs.length, 2);
+  assert.equal(result.runs.length, 1);
+  assert.equal(result.runs[0].points.split(' ').length, 2);
   assert.equal(result.points.at(-1).y, 172);
-  assert.equal(trafficSeries([bucket(0, 1), bucket(2, 3)], 'requests', start, end).runs.length, 2);
+  assert.deepEqual(trafficSeries([bucket(0, 1), bucket(2, 3)], 'requests', start, end).runs, []);
 });
 
-test('partial hours are standalone points so a line cannot cross an uncollected span', () => {
-  const result = trafficSeries([bucket(0, 10), bucket(1, 15, 'partial'), bucket(2, 20)], 'requests', start, end);
-  assert.equal(result.runs.length, 3);
+test('adjacent partial hours use dashed segments and complete hours use solid segments', () => {
+  const result = trafficSeries([bucket(0, 10), bucket(1, 15, 'partial'), bucket(2, 20), bucket(3, 21)], 'requests', start, end);
+  assert.deepEqual(result.runs.map(run => [run.partial, run.points.split(' ').length]), [[true, 3], [false, 2]]);
   assert.equal(result.points[1].partial, true);
   assert.deepEqual(trafficSeries([bucket(0, null, 'unknown')], 'requests', start, end).points, []);
 });
@@ -182,7 +183,8 @@ test('API chart errors combine only HTTP 4xx and 5xx on the requests scale and r
   assert.equal(errors.max, 100);
   assert.equal(errors.points[0].y, 172 - 0.1 * 152);
   assert.equal(errors.points[0].x, requests.points[0].x);
-  assert.equal(errors.runs.length, 3);
+  assert.equal(errors.runs.length, 1);
+  assert.equal(errors.runs[0].partial, true);
   assert.equal(trafficCollected(buckets[1]), false);
   assert.equal(trafficCollected(buckets[3]), true);
   const pages = trafficSeries([bucket(0, 100)], 'page_views', start, end);
@@ -214,13 +216,15 @@ test('chart presentation keeps API status errors distinct and Pages uses only st
   const compiled = compileScript(descriptor, { id: 'traffic-chart-test', inlineTemplate: true });
   const moduleSource = stripTypeScriptTypes(compiled.content.replace(/from ['"]vue['"]/g, `from '${import.meta.resolve('vue')}'`).replace("from '../utils/trafficAnalytics'", `from '${new URL('../src/utils/trafficAnalytics.ts', import.meta.url).href}'`).replace(/^import type .*;\r?\n/gm, ''));
   const { default: chart } = await import('data:text/javascript;base64,' + Buffer.from(moduleSource).toString('base64'));
-  const props = { from: start, to: end, gaps: [], buckets: [{ ...bucket(0, 100), metrics: { requests: 100, status_1xx: 1, status_2xx: 80, status_3xx: 9, status_4xx: 6, status_5xx: 4 } }] };
+  const metrics = { requests: 100, status_1xx: 1, status_2xx: 80, status_3xx: 9, status_4xx: 6, status_5xx: 4 };
+  const props = { from: start, to: end, gaps: [], buckets: [0, 1].map(hour => ({ ...bucket(hour, 100), metrics })) };
   const api = await renderToString(createSSRApp(chart, { ...props, mode: 'api' }));
   assert.match(api, /Hourly API requests and HTTP 4xx \+ 5xx responses, UTC/);
   assert.match(api, /stroke="var\(--color-red-500\)"/);
   assert.doesNotMatch(api, /Estimated page views|successful requests/);
-  const pages = await renderToString(createSSRApp(chart, { ...props, buckets: [bucket(0, 100)], mode: 'pages' }));
+  const pages = await renderToString(createSSRApp(chart, { ...props, buckets: [0, 1].map(hour => ({ ...bucket(hour, 100), incomplete: true })), mode: 'pages' }));
   assert.match(pages, /Hourly estimated page views, UTC/);
+  assert.match(pages, /<polyline[^>]*stroke="var\(--color-emerald-500\)"[^>]*stroke-dasharray="6 3"/);
   assert.match(pages, /50 Estimated page views/);
   assert.doesNotMatch(pages, /100 Requests|API requests|HTTP 4xx/);
 });

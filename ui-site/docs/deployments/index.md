@@ -38,9 +38,10 @@ For current managed scripts, Fluxo owns the surrounding lifecycle:
 7. Record commit metadata, status, output, and activity.
 8. Clean older successful releases.
 
-Most deployments, including Go, have a ten-minute deadline. Rust has separate
-limits of ten minutes for checkout, 50 minutes for the build, and three minutes
-for activation, within its outer deployment deadline. Recovery has a separate
+Most deployments have a ten-minute deadline. Go deployments have a 15-minute
+deadline that includes checkout, application commands, and activation. Rust has
+separate limits of ten minutes for checkout, 50 minutes for the build, and three
+minutes for activation, within its outer deployment deadline. Recovery has a separate
 bounded allowance. These limits don't guarantee that a particular project fits
 in the server's memory or completes in time.
 

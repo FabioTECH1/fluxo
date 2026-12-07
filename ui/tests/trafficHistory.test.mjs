@@ -26,7 +26,8 @@ test('daily/weekly series use the reported width, split gaps, preserve quiet zer
   const at=n=>new Date(Date.parse(from)+n*seconds*1000).toISOString();
   const b=(n,value,collection='enabled')=>({hour:at(n),metrics:value===null?null:{requests:value,page_views:value/2},collection,incomplete:false});
   const result=utils.trafficSeries([b(0,10),b(1,0),b(2,null,'unknown'),b(3,20,'partial'),b(4,30)],'requests',from,to,undefined,seconds);
-  assert.equal(result.runs.length,3);assert.deepEqual(result.points.map(p=>p.value),[10,0,20,30]);
+  assert.deepEqual(result.runs.map(run=>run.partial),[false,true]);
+  assert.deepEqual(result.points.map(p=>p.value),[10,0,20,30]);
   assert.ok(Math.abs((result.points[1].x-result.points[0].x)-660*seconds*1000/(Date.parse(to)-Date.parse(from)))<1e-10);
   assert.equal(result.points[2].partial,true);
  }

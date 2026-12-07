@@ -2,7 +2,7 @@
   <div>
     <svg viewBox="0 0 720 212" class="w-full text-gray-400 dark:text-gray-500" role="img" :aria-labelledby="`${chartId}-title ${chartId}-description`">
       <title :id="`${chartId}-title`">{{ periodLabel }} {{ api ? 'API requests and HTTP 4xx + 5xx responses, UTC' : pagesOnly ? 'estimated page views, UTC' : 'requests and estimated page views, UTC' }}</title>
-      <desc :id="`${chartId}-description`">{{ api ? 'Blue shows API requests; red shows HTTP 4xx + 5xx responses. Both lines use the same scale.' : pagesOnly ? 'Green shows estimated page views.' : 'Blue shows requests; green shows estimated page views. Both lines use the same scale.' }} Blank spans mean collection was disabled or unavailable. Dots with an outline mark partial periods. Values are available below.</desc>
+      <desc :id="`${chartId}-description`">{{ api ? 'Blue shows API requests; red shows HTTP 4xx + 5xx responses. Both lines use the same scale.' : pagesOnly ? 'Green shows estimated page views.' : 'Blue shows requests; green shows estimated page views. Both lines use the same scale.' }} Breaks mark periods without data. Dashed lines and outlined dots mark partial data. Values are available below.</desc>
       <line x1="44" y1="20" x2="704" y2="20" stroke="currentColor" stroke-opacity="0.15" />
       <line x1="44" y1="96" x2="704" y2="96" stroke="currentColor" stroke-opacity="0.15" />
       <line x1="44" y1="172" x2="704" y2="172" stroke="currentColor" stroke-opacity="0.3" />
@@ -11,8 +11,8 @@
       <g v-for="(gap, index) in bands" :key="index">
         <rect :x="gap.x" y="20" :width="gap.width" height="152" fill="currentColor" fill-opacity="0.08"><title>{{ trafficDate(gap.from, true) }} – {{ trafficDate(gap.to, true) }}: {{ gap.reason }}</title></rect>
       </g>
-      <polyline v-for="(run, index) in requests.runs" :key="`r-${index}`" :points="run" fill="none" :stroke="primaryColor" stroke-width="2" vector-effect="non-scaling-stroke" />
-      <polyline v-for="(run, index) in visibleSecondary.runs" :key="`s-${index}`" :points="run" fill="none" :stroke="secondaryColor" stroke-width="2" vector-effect="non-scaling-stroke" />
+      <polyline v-for="(run, index) in requests.runs" :key="`r-${index}`" :points="run.points" fill="none" :stroke="primaryColor" :stroke-dasharray="run.partial ? '6 3' : undefined" stroke-width="2" vector-effect="non-scaling-stroke" />
+      <polyline v-for="(run, index) in visibleSecondary.runs" :key="`s-${index}`" :points="run.points" fill="none" :stroke="secondaryColor" :stroke-dasharray="run.partial ? '6 3' : undefined" stroke-width="2" vector-effect="non-scaling-stroke" />
       <circle v-for="point in requests.points" :key="point.hour" :cx="point.x" :cy="point.y" :r="point.partial ? 3.5 : 2" :fill="primaryColor" :stroke="point.partial ? 'currentColor' : 'none'" stroke-width="1.5"><title>{{ trafficDate(point.hour, true) }}: {{ trafficCount(point.value) }} {{ primaryLabel }}{{ point.partial ? ' (partial period)' : '' }}</title></circle>
       <circle v-for="point in visibleSecondary.points" :key="`s-${point.hour}`" :cx="point.x" :cy="point.y" :r="point.partial ? 3.5 : 2" :fill="secondaryColor" :stroke="point.partial ? 'currentColor' : 'none'" stroke-width="1.5"><title>{{ trafficDate(point.hour, true) }}: {{ trafficCount(point.value) }} {{ secondaryLabel }}{{ point.partial ? ' (partial period)' : '' }}</title></circle>
       <text x="44" y="200" font-size="10" fill="currentColor">{{ trafficDate(from, true) }}</text>
@@ -21,7 +21,7 @@
     <div class="flex flex-wrap gap-x-5 gap-y-2 text-xs text-gray-500 dark:text-gray-400">
       <span><span class="mr-1.5 inline-block h-2 w-2 rounded-full" :class="pagesOnly ? 'bg-emerald-500' : 'bg-blue-500'" />{{ primaryLabel }}</span>
       <span v-if="!pagesOnly"><span class="mr-1.5 inline-block h-2 w-2 rounded-full" :class="api ? 'bg-red-500' : 'bg-emerald-500'" />{{ secondaryLabel }}</span>
-      <span>Shaded spans: collection gap · Outlined dots: partial period</span>
+      <span>Shaded areas show collection gaps or limits. Dashed lines and outlined dots mark partial data.</span>
     </div>
   </div>
 </template>

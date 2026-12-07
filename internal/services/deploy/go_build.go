@@ -21,6 +21,7 @@ const (
 	goBuildMinimum      = 640 * mib
 	goBuildMaximum      = 1536 * mib
 	goBuildPressure     = 256 * mib
+	goBuildDeadline     = 15 * time.Minute
 	goBuildScope        = packages.GoBuildScope
 	goBuildControlGroup = packages.GoBuildControlGroup
 	goBuildCgroup       = "/sys/fs/cgroup" + goBuildControlGroup
@@ -152,13 +153,13 @@ fi
 
 func (budget goBuildBudget) command(script string, credential *syscall.Credential) *exec.Cmd {
 	maxBytes := strconv.FormatInt(budget.maxBytes, 10)
-	deadline, label := "10min", "fluxo-go-build"
+	deadline, label := goBuildDeadline, "fluxo-go-build"
 	if budget.rust {
-		deadline, label = "50min", "Rust build"
+		deadline, label = rustBuildDeadline, "Rust build"
 	}
 	args := []string{"--scope", "--quiet", "--expand-environment=no", "--unit=" + goBuildScope, "--slice=system.slice",
 		"--property=BindsTo=fluxo.service", "--property=After=fluxo.service",
-		"--property=RuntimeMaxSec=" + deadline, "--property=TimeoutStopSec=5s",
+		fmt.Sprintf("--property=RuntimeMaxSec=%dmin", deadline/time.Minute), "--property=TimeoutStopSec=5s",
 		"--property=MemoryAccounting=yes", "--property=MemoryMax=" + maxBytes,
 		"--property=MemorySwapMax=0", "--property=OOMPolicy=kill"}
 	verification := verifyGoBuildScope

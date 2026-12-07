@@ -91,28 +91,36 @@ export function trafficSeries(buckets: (TrafficBucket | TrafficAPIBucket)[], key
   };
   const max = Math.max(1, scaleMax ?? Math.max(0, ...buckets.filter(trafficCollected).map(metricValue)));
   const points: { x: number; y: number; value: number; hour: string; partial: boolean }[] = [];
-  const runs: string[] = [];
-  let run: string[] = [];
-  let previous = Number.NaN;
-  const flush = () => { if (run.length) runs.push(run.join(' ')); run = []; };
+  const runs: { points: string; partial: boolean }[] = [];
+  let run: (typeof runs)[number] | undefined;
+  let previous: { hour: number; coordinates: string; partial: boolean } | undefined;
   for (const bucket of buckets) {
     const hour = Date.parse(bucket.hour);
     if (!bucket.metrics || bucket.collection === 'disabled' || bucket.collection === 'unknown' || !Number.isFinite(hour) || end <= start) {
-      flush(); previous = Number.NaN; continue;
+      previous = undefined;
+      run = undefined;
+      continue;
     }
     if (hour >= end || hour + interval <= start) continue;
     const partial = bucket.incomplete || bucket.collection === 'partial';
-    if (partial || hour - previous !== interval) flush();
     const center = (Math.max(start, hour) + Math.min(end, hour + interval)) / 2;
     const x = 44 + Math.max(0, Math.min(1, (center - start) / (end - start))) * width;
     const value = Math.max(0, metricValue(bucket));
     const y = 172 - value / max * height;
     points.push({ x, y, value, hour: bucket.hour, partial });
-    run.push(`${x.toFixed(2)},${y.toFixed(2)}`);
-    previous = partial ? Number.NaN : hour;
-    if (partial) flush();
+    const coordinates = `${x.toFixed(2)},${y.toFixed(2)}`;
+    if (previous && hour - previous.hour === interval) {
+      const partialSegment = previous.partial || partial;
+      if (!run || run.partial !== partialSegment) {
+        run = { points: previous.coordinates, partial: partialSegment };
+        runs.push(run);
+      }
+      run.points += ` ${coordinates}`;
+    } else {
+      run = undefined;
+    }
+    previous = { hour, coordinates, partial };
   }
-  flush();
   return { max, points, runs };
 }
 

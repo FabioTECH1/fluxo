@@ -154,7 +154,7 @@ const deploymentStrategyDescription = computed(() => {
 });
 const scriptDescription = computed(() => {
   if (isLaravelRust.value) return 'Edit the commands that build the binary, prepare frontend assets, and run migrations. Rust builds can run for up to 50 minutes.';
-  if (isLaravelGo.value) return 'Edit the commands that install dependencies, build frontend assets, compile the binary, and run migrations. Deployments are limited to 10 minutes.';
+  if (isLaravelGo.value) return 'Edit the commands that install dependencies, build frontend assets, compile the binary, and run migrations. Deployments are limited to 15 minutes.';
   return isManaged.value
     ? 'Commands run inside $FLUXO_DEPLOY_PATH after Fluxo prepares the repository or release. Deployments are limited to 10 minutes.'
     : 'The complete legacy Bash lifecycle. Deployments are limited to 10 minutes.';

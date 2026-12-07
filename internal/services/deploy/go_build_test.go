@@ -28,7 +28,7 @@ func TestGoBuildBudgetReservesMemoryForHostedProcesses(t *testing.T) {
 func TestGoBuildScopeRequiresLimitsBeforeUnprivilegedScript(t *testing.T) {
 	cmd := (goBuildBudget{maxBytes: 900 * mib}).command("/tmp/fluxo-stage", &syscall.Credential{Uid: 1002, Gid: 1003})
 	for _, want := range []string{"--scope", "--unit=fluxo-go-build.scope", "--property=MemoryMax=943718400",
-		"--property=MemorySwapMax=0", "--property=OOMPolicy=kill", "--property=BindsTo=fluxo.service"} {
+		"--property=RuntimeMaxSec=15min", "--property=MemorySwapMax=0", "--property=OOMPolicy=kill", "--property=BindsTo=fluxo.service"} {
 		if !slices.Contains(cmd.Args, want) {
 			t.Errorf("scope lacks %s", want)
 		}
