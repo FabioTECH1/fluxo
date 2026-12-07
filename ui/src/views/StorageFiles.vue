@@ -69,7 +69,7 @@
           <template #permissions="{ item }"><span class="font-mono text-xs text-gray-500 dark:text-gray-400">{{ item.permissions }}</span></template>
           <template #actions="{ item }"><TableActionMenu :items="menuItems(item)" :aria-label="`Actions for ${item.name}`" @select="handleAction($event, item)" /></template>
         </DataTable>
-        <TablePagination v-model:page="page" :total-items="total" :page-size="pageSize" @update:page="loadDirectory" />
+        <TablePagination v-model:page="page" :total-items="total" :page-size="pageSize" @update:page="loadDirectory()" />
       </template>
     </Card>
 
@@ -194,6 +194,7 @@ const moveSource = ref('');
 const moveDestination = ref('');
 const moving = ref(false);
 let directoryRequest = 0;
+let directoryLoaded = false;
 
 const selectedSite = computed(() => sites.value.find(site => String(site.id) === selectedSiteId.value));
 const displayPath = computed(() => currentPath.value === '.' ? '/' : `/${currentPath.value}`);
@@ -212,22 +213,29 @@ const breadcrumbs = computed(() => {
 const joinPath = (directory: string, name: string) => directory === '.' ? name : `${directory}/${name}`;
 const errorMessage = (reason: unknown) => apiErrorMessage(reason, 'File operation failed');
 
-const loadDirectory = async () => {
+const loadDirectory = async (background = false) => {
   if (!selectedSiteId.value) return;
   const request = ++directoryRequest;
   const siteId = selectedSiteId.value;
   const requestedPath = currentPath.value;
-  loading.value = true;
+  const keepVisible = background && directoryLoaded;
+  loading.value = !keepVisible;
   error.value = '';
   try {
     const result = await apiClient.getSiteFiles(siteId, requestedPath, showHidden.value, (page.value - 1) * pageSize, pageSize);
-    if (request !== directoryRequest) return;
+    if (request !== directoryRequest || siteId !== selectedSiteId.value) return;
     currentPath.value = result.path;
     parentPath.value = result.parent;
     entries.value = result.entries || [];
     total.value = result.total || 0;
+    directoryLoaded = true;
   } catch (reason) {
-    if (request !== directoryRequest) return;
+    if (request !== directoryRequest || siteId !== selectedSiteId.value) return;
+    if (keepVisible) {
+      addToast(apiErrorMessage(reason, 'Could not refresh files'), 'error');
+      return;
+    }
+    directoryLoaded = false;
     error.value = errorMessage(reason);
     entries.value = [];
     total.value = 0;
@@ -401,5 +409,5 @@ onBeforeRouteLeave(async () => {
 onMounted(initialize);
 onMounted(() => window.addEventListener('beforeunload', handleBeforeUnload));
 onBeforeUnmount(() => window.removeEventListener('beforeunload', handleBeforeUnload));
-onActivated(() => { if (selectedSiteId.value) loadDirectory(); });
+onActivated(() => { if (selectedSiteId.value && !loading.value) void loadDirectory(true); });
 </script>

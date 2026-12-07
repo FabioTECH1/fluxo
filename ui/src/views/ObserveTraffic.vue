@@ -18,7 +18,7 @@
         </div>
         <form class="mt-5 border-t border-gray-200 pt-5 dark:border-gray-700" @submit.prevent="saveRetention">
           <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-            <FormGroup label="Traffic history retention" for-attr="traffic-retention"><p class="text-sm leading-6 text-gray-500 dark:text-gray-400">One policy for all sites, even when collection is off.</p></FormGroup>
+            <FormGroup label="Traffic history retention" for-attr="traffic-retention"><p id="traffic-retention-help" class="text-sm leading-6 text-gray-500 dark:text-gray-400">One policy for all sites, even when collection is off.</p></FormGroup>
             <div class="flex shrink-0 items-stretch gap-3">
               <select id="traffic-retention" v-model.number="retentionDays" :disabled="saving !== null || state.pending" aria-describedby="traffic-retention-help" class="h-10 min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 sm:w-56 sm:flex-none">
                 <option v-for="option in trafficRetentionOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
@@ -26,7 +26,6 @@
               <AppButton type="submit" class="h-10 shrink-0 justify-center" :loading="saving === 'retention'" :disabled="saving !== null || state.pending || retentionDays === state.retention_days">Save retention</AppButton>
             </div>
           </div>
-          <p id="traffic-retention-help" class="mt-2 max-w-3xl text-sm leading-6 text-gray-500 dark:text-gray-400">Shorter retention deletes older history. Deleted data and periods when collection was off cannot be recovered. Collection pauses at the storage limit.</p>
         </form>
         <ErrorAlert v-if="state.error" :message="state.error" class="mt-4" />
       </Card>

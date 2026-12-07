@@ -143,6 +143,8 @@ const showRotatePasswordModal = ref(false);
 const editingUser = ref<{ name: string; databases: string[]; engine: string } | null>(null);
 const rotatingUser = ref<{ name: string; engine: string } | null>(null);
 const loading = ref(true);
+let dataRequest = 0;
+let phpMyAdminRequest = 0;
 const phpMyAdminAction = ref('');
 const phpMyAdmin = ref({
   installed: false,
@@ -182,15 +184,17 @@ const rotatingUserDatabases = computed(() => {
   return databasesForUser(rotatingUser.value.name, rotatingUser.value.engine);
 });
 
-const fetchData = async () => {
+const fetchData = async (bypassCache = false) => {
+  const request = ++dataRequest;
   try {
-    const [dbRes, sizeRes, userRes, phpMyAdminRes] = await Promise.allSettled([
-      apiClient.get('/api/v1/databases'),
-      apiClient.get('/api/v1/databases/sizes'),
-      apiClient.get('/api/v1/databases/users'),
-      apiClient.get('/api/v1/tools/phpmyadmin', { bypassCache: true, useCache: false })
+    const [dbRes, sizeRes, userRes] = await Promise.allSettled([
+      apiClient.get('/api/v1/databases', { bypassCache }),
+      apiClient.get('/api/v1/databases/sizes', { bypassCache }),
+      apiClient.get('/api/v1/databases/users', { bypassCache }),
+      refreshPhpMyAdmin(),
     ]);
 
+    if (request !== dataRequest) return;
     if (dbRes.status === 'fulfilled') databases.value = dbRes.value;
     
     if (sizeRes.status === 'fulfilled') {
@@ -201,23 +205,23 @@ const fetchData = async () => {
     }
     
     if (userRes.status === 'fulfilled') {
+      const grants = await fetchAllGrants(userRes.value, bypassCache);
+      if (request !== dataRequest) return;
       users.value = userRes.value;
-      await fetchAllGrants(users.value);
+      userGrants.value = grants;
     }
-
-    if (phpMyAdminRes.status === 'fulfilled') phpMyAdmin.value = phpMyAdminRes.value;
   } catch (e) { console.error(e); }
 };
 
-const fetchAllGrants = async (userList: any[]) => {
+const fetchAllGrants = async (userList: any[], bypassCache: boolean) => {
   const map: Record<string, string[]> = {};
   for (const u of userList) {
     try {
       const engine = u.engine || 'mysql';
-      map[userGrantKey(u.user, engine)] = await apiClient.get(`/api/v1/databases/users/grants?user=${encodeURIComponent(u.user)}&engine=${engine}`);
+      map[userGrantKey(u.user, engine)] = await apiClient.get(`/api/v1/databases/users/grants?user=${encodeURIComponent(u.user)}&engine=${engine}`, { bypassCache });
     } catch (e) { /* skip */ }
   }
-  userGrants.value = map;
+  return map;
 };
 
 const databaseExports = ref<Record<number, boolean>>({});
@@ -348,7 +352,9 @@ const deleteUser = async (user: string, engine: string) => {
 };
 
 const refreshPhpMyAdmin = async () => {
-  phpMyAdmin.value = await apiClient.get('/api/v1/tools/phpmyadmin', { bypassCache: true, useCache: false });
+  const request = ++phpMyAdminRequest;
+  const result = await apiClient.get('/api/v1/tools/phpmyadmin', { bypassCache: true, useCache: false });
+  if (request === phpMyAdminRequest) phpMyAdmin.value = result;
 };
 
 const installPhpMyAdmin = async () => {
@@ -450,14 +456,11 @@ const openPhpMyAdmin = async () => {
 };
 
 onMounted(async () => {
-  loading.value = true;
   await fetchData();
   loading.value = false;
 });
 
-onActivated(async () => {
-  loading.value = true;
-  await fetchData();
-  loading.value = false;
+onActivated(() => {
+  if (!loading.value) void fetchData(true);
 });
 </script>

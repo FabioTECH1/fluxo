@@ -276,7 +276,7 @@ test('demo API settings work while off and apply forward without reclassifying r
   assert.equal(noMatch.site.effective_enabled, true);
 });
 
-test('retention controls expose finite and manual policies and retain storage/gap explanations', async () => {
+test('retention controls expose finite and manual policies with the shared policy description', async () => {
   assert.deepEqual(trafficRetentionOptions.map(option => option.value), [30, 60, 90, 180, 365, 0]);
   assert.equal(trafficRetentionLabel(0), 'Keep until manually deleted');
   assert.equal(trafficRetentionLabel(90), '90-day retention');
@@ -303,8 +303,9 @@ test('retention controls expose finite and manual policies and retain storage/ga
   const rendered = await renderToString(app);
   assert.match(rendered, /id="traffic-retention"/);
   assert.match(rendered, /value="0">Keep until manually deleted/);
-  assert.match(rendered, /Deleted data and periods when collection was off cannot be recovered/);
-  assert.match(rendered, /Collection pauses at the storage limit/);
+  assert.match(rendered, /aria-describedby="traffic-retention-help"/);
+  assert.match(rendered, /id="traffic-retention-help"[^>]*>One policy for all sites/);
+  assert.doesNotMatch(rendered, /Shorter retention deletes older history/);
   assert.doesNotMatch(rendered, /30-day retention/);
 });
 

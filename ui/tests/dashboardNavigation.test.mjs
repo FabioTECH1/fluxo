@@ -58,3 +58,127 @@ test('actual dashboard keeps section caches distinct and remounts only when chan
  await router.push('/sites/1/overview');await settle();assert.match(h.text(),/overview:1:1/);assert.equal(mounted,2,'ordinary tab visits reuse their own cached view');
  await router.push('/sites/2/overview');await settle();assert.match(h.text(),/overview:2:3/,'another site gets a fresh child view');
 });
+
+test('Storage shows loaded tables on tab return and still loads new file pages', async t => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  let app;
+  t.after(() => {
+    app?.unmount();
+    globalThis.window = previousWindow;
+  });
+
+  const initialFiles = Promise.withResolvers();
+  const initialDatabases = Promise.withResolvers();
+  let filesResponse = initialFiles.promise;
+  let databasesResponse = initialDatabases.promise;
+  const fileOffsets = [];
+  const databaseRefreshes = [];
+  const toasts = [];
+  const listing = name => ({ path: '.', parent: '.', entries: [{ name }], total: 251 });
+  const apiClient = {
+    getSites: async () => sites.map(site => ({ ...site, deployment_strategy: 'standard' })),
+    getSiteFiles: async (_site, _path, _hidden, offset) => {
+      fileOffsets.push(offset);
+      return filesResponse;
+    },
+    get: async (path, options) => {
+      if (path === '/api/v1/databases') {
+        databaseRefreshes.push(options.bypassCache);
+        return databasesResponse;
+      }
+      if (path === '/api/v1/tools/phpmyadmin') return { mysql_available: true };
+      return [];
+    },
+  };
+  const components = Object.fromEntries(
+    ['AppButton', 'BaseModal', 'Card', 'ScriptEditor', 'ErrorAlert', 'TableActionMenu', 'ToggleSwitch']
+      .map(name => [`../components/${name}.vue`, box]),
+  );
+  const bindings = {
+    ...components,
+    '../components/DataTable.vue': {
+      props: ['items'],
+      setup: props => () => vue.h('div', props.items.map(item => item.name)),
+    },
+    '../components/SkeletonLoader.vue': { render: () => vue.h('div', { 'data-storage-loading': '' }) },
+    '../components/TablePagination.vue': {
+      props: ['page'],
+      emits: ['update:page'],
+      setup: (_, { emit }) => () => vue.h('button', { onClick: () => emit('update:page', 2) }, 'Next file page'),
+    },
+    './AddDatabaseModal.vue': box,
+    './AddUserModal.vue': box,
+    './RotateDatabaseUserPasswordModal.vue': box,
+    '../api/client': { apiClient },
+    '../composables/useConfirm': { useConfirm: () => ({ confirm: async () => true }) },
+    '../composables/useToast': { useToast: () => ({ addToast: message => toasts.push(message) }) },
+  };
+  const Storage = await component('views/Storage.vue', { '../components/SidebarNav.vue': box });
+  const Files = await component('views/StorageFiles.vue', bindings);
+  const Databases = await component('views/StorageDatabases.vue', bindings);
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/storage', component: Storage, children: [
+      { path: 'files', component: Files },
+      { path: 'databases', component: Databases },
+    ] }],
+  });
+  const h = host();
+  const loading = () => !!h.find(node => 'data-storage-loading' in node.props);
+  await router.push('/storage/files');
+  app = h.renderer.createApp({ render: () => vue.h(RouterView) });
+  app.use(router).mount(h.root);
+  await settle();
+  assert.ok(loading());
+  initialFiles.resolve(listing('old.txt'));
+  await settle();
+
+  await router.push('/storage/databases');
+  await settle();
+  assert.ok(loading());
+  assert.deepEqual(databaseRefreshes, [false]);
+  initialDatabases.resolve([{ name: 'old_db' }]);
+  await settle();
+
+  const refreshedFiles = Promise.withResolvers();
+  filesResponse = refreshedFiles.promise;
+  await router.push('/storage/files');
+  await settle();
+  assert.equal(loading(), false);
+  assert.match(h.text(), /old\.txt/);
+  assert.deepEqual(fileOffsets, [0, 0]);
+  refreshedFiles.resolve(listing('new.txt'));
+  await settle();
+  assert.match(h.text(), /new\.txt/);
+
+  const refreshedDatabases = Promise.withResolvers();
+  databasesResponse = refreshedDatabases.promise;
+  await router.push('/storage/databases');
+  await settle();
+  assert.equal(loading(), false);
+  assert.match(h.text(), /old_db/);
+  assert.deepEqual(databaseRefreshes, [false, true]);
+  refreshedDatabases.resolve([{ name: 'new_db' }]);
+  await settle();
+  assert.match(h.text(), /new_db/);
+
+  const failedFilesRefresh = Promise.withResolvers();
+  filesResponse = failedFilesRefresh.promise;
+  await router.push('/storage/files');
+  await settle();
+  failedFilesRefresh.reject(new Error('Files could not be refreshed'));
+  await settle();
+  assert.match(h.text(), /new\.txt/);
+  assert.deepEqual(toasts, ['Files could not be refreshed']);
+
+  const nextPage = Promise.withResolvers();
+  filesResponse = nextPage.promise;
+  h.button('Next file page').props.onClick();
+  await settle();
+  assert.ok(loading());
+  assert.equal(fileOffsets.at(-1), 250);
+  nextPage.resolve(listing('page-two.txt'));
+  await settle();
+  assert.match(h.text(), /page-two\.txt/);
+});
