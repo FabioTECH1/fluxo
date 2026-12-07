@@ -447,13 +447,17 @@ const handleLogout = async () => {
 @media (min-width: 48rem) and (min-height: 26rem) {
   html:has([data-page-tabs]) {
     --app-header-bottom: calc(4rem + 1px);
-    scroll-padding-top: calc(var(--app-header-bottom) + 3.5rem);
+    --page-tabs-padding: 0.75rem;
+    scroll-padding-top: calc(var(--app-header-bottom) + 3.5rem + var(--page-tabs-padding));
   }
 
   [data-page-tabs] {
     position: sticky;
     top: var(--app-header-bottom);
     z-index: 25;
+    /* Give scrolling content a clear edge using part of the existing gap. */
+    padding-bottom: var(--page-tabs-padding);
+    margin-bottom: calc(var(--page-tabs-margin, 0px) - var(--page-tabs-padding));
   }
 }
 </style>

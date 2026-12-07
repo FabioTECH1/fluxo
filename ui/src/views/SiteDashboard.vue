@@ -28,14 +28,16 @@
       </div>
     </Teleport>
 
-    <nav data-page-tabs aria-label="Site navigation" class="mb-6 grid grid-cols-4 border-b border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-950 sm:flex md:overflow-x-auto md:scrollbar-none">
-      <router-link v-for="tab in tabs" :key="tab.key" :to="`/sites/${id}/${tab.key}`"
-        class="min-w-0 px-1 py-2.5 text-center text-[11px] font-medium whitespace-nowrap border-b-2 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-500 sm:px-4 sm:text-sm md:shrink-0 md:px-2 lg:px-4"
-        :aria-current="isTabActive(tab.key) ? 'page' : undefined"
-        :class="isTabActive(tab.key) ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-semibold' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600'">
-        {{ tab.label }}
-      </router-link>
-    </nav>
+    <div data-page-tabs class="mb-(--page-tabs-margin) bg-gray-50 [--page-tabs-margin:1.5rem] dark:bg-gray-950">
+      <nav aria-label="Site navigation" class="grid grid-cols-4 border-b border-gray-200 dark:border-gray-700 sm:flex md:overflow-x-auto md:scrollbar-none">
+        <router-link v-for="tab in tabs" :key="tab.key" :to="`/sites/${id}/${tab.key}`"
+          class="min-w-0 px-1 py-2.5 text-center text-[11px] font-medium whitespace-nowrap border-b-2 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-500 sm:px-4 sm:text-sm md:shrink-0 md:px-2 lg:px-4"
+          :aria-current="isTabActive(tab.key) ? 'page' : undefined"
+          :class="isTabActive(tab.key) ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-semibold' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600'">
+          {{ tab.label }}
+        </router-link>
+      </nav>
+    </div>
 
     <PersistentFailureBanner
       v-if="unresolvedFailure"
