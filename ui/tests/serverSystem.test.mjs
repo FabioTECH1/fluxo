@@ -172,6 +172,77 @@ test('failed service reads preserve dismissal, but a newly observed service fail
  f.api.getServerSystem=async()=>{throw new TypeError('Failed to fetch')};await f.flow.refresh();await settle();
  assert.equal(f.flow.resultDismissed.value,false);assert.equal(h.toast.toasts.value.length,1);
 });
+
+test('closing a restart warning keeps it closed through later service changes and reloads',async t=>{
+ const f=await confirmedReturn();
+ const originalNow=Date.now;Date.now=()=>originalNow()+100_000;t.after(()=>{Date.now=originalNow});
+ const postgres=state=>({unit:'postgresql.service',state,detail:`systemd: ${state}`});
+ f.api.getServerRebootServices=async()=>[postgres('unknown')];
+ await f.flow.refresh();
+ const h=await mountedNotice(f,t);
+ assert.match(h.text(),/Some services need attention/);
+ h.button('Close').props.onClick();await settle();
+ for(const state of ['running','starting','stopped','failed','unknown']) {
+  f.api.getServerRebootServices=async()=>[postgres(state)];
+  await f.flow.refresh();await settle();
+  assert.equal(f.flow.resultDismissed.value,true,state);
+  assert.equal(h.toast.toasts.value.length,0,state);
+  assert.equal(h.find(n=>n.props.role==='dialog'),undefined,state);
+ }
+ h.unmount();
+ const storage=Object.fromEntries(f.store);
+ // Upgrade from the previously saved service snapshot as well.
+ storage.fluxo_server_restart_dismissed=JSON.stringify({id:'operation',boot:newBoot,
+  result:JSON.stringify(['Server is back · Some services need attention',[['postgresql.service','unknown']]])});
+ const restored=await fixture({storage});
+ restored.data.boot_id=newBoot;restored.data.reboot={...f.data.reboot};
+ let inspections=0;restored.api.getServerRebootServices=async()=>{inspections++;return [postgres('failed')];};
+ const h2=await mountedNotice(restored,t);
+ await restored.flow.refresh();await settle();
+ assert.equal(restored.flow.resultDismissed.value,true);
+ assert.equal(h2.toast.toasts.value.length,0);
+ restored.data.boot_id='00000000-0000-4000-8000-000000000003';
+ await restored.flow.refresh();await settle();
+ assert.equal(restored.flow.resultDismissed.value,true);
+ assert.equal(inspections,1,'an unrelated boot must not recheck the completed request');
+ assert.equal(h2.toast.toasts.value.length,0);
+});
+
+test('a previously healthy result stays dismissed on an inconclusive read',async t=>{
+ const f=await confirmedReturn();
+ const h=await mountedNotice(f,t);
+ h.button('Close').props.onClick();await settle();
+ const originalNow=Date.now;Date.now=()=>originalNow()+100_000;t.after(()=>{Date.now=originalNow});
+ f.api.getServerRebootServices=async()=>[{unit:'nginx.service',state:'unknown',detail:'Service state could not be read.'}];
+ await f.flow.refresh();await settle();
+ assert.equal(f.flow.resultDismissed.value,true);
+ assert.equal(h.toast.toasts.value.length,0);
+});
+
+test('a fresh session ignores completed history and still tracks a current restart request',async t=>{
+ const f=await fixture();
+ f.data.boot_id=newBoot;
+ f.data.reboot={id:'old-request',boot_id:oldBoot,phase:'accepted',requested_at:new Date().toISOString()};
+ let inspections=0;f.api.getServerRebootServices=async()=>{inspections++;return [];};
+ const h=await mountedNotice(f,t);
+ await f.flow.refresh();await settle();
+ assert.equal(inspections,0);assert.equal(f.flow.restartPending.value,false);
+ assert.equal(h.toast.toasts.value.length,0);assert.equal(h.find(n=>n.props.role==='dialog'),undefined);
+ f.data.reboot={id:'current-request',boot_id:newBoot,phase:'accepted',requested_at:new Date().toISOString()};
+ await f.flow.refresh();await settle();
+ assert.equal(f.flow.restartPending.value,true);assert.equal(h.toast.toasts.value.length,1);
+ assert.equal(f.posts(),0);
+});
+
+test('a restart dialog does not reopen when the authenticated notice remounts',async t=>{
+ const f=await confirmedReturn();const h=await mountedNotice(f,t);
+ assert.ok(h.find(n=>n.props.role==='dialog'));
+ h.unmount();
+ const restored=await mountedNotice(f,t);
+ assert.equal(restored.find(n=>n.props.role==='dialog'),undefined);
+ assert.equal(restored.toast.toasts.value.length,1,'an unread result remains available in the toast');
+});
+
 test('dismissal of an older result never hides a different server-recorded restart',async()=>{
  const f=await confirmedReturn();f.flow.dismissResult();
  f.data.reboot={id:'another-client',boot_id:newBoot,phase:'accepted',requested_at:new Date().toISOString()};

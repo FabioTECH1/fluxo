@@ -94,5 +94,5 @@ function syncStatusToast() {
 }
 watch([modalOpen,stage,error,pollError,refreshing,canDismissResult,resultDismissed,restartFailed],syncStatusToast,{flush:'sync'});
 onMounted(() => {mounted=true;start();syncStatusToast();});
-onUnmounted(() => {mounted=false;stop();removeStatusToast();});
+onUnmounted(() => {mounted=false;modalOpen.value=false;stop();removeStatusToast();});
 </script>

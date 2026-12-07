@@ -13,9 +13,10 @@ export interface SystemStatus {
 }
 export interface SystemService { unit: string; state: string; detail: string }
 interface Flow { id: string; boot: string; requested: number; attempt?: string; outcome?: 'not_scheduled' | 'failed' | 'not_recorded'; accepted?: boolean; returned?: number; returnedBoot?: string; checkedBoot?: string }
-interface DismissedResult { id: string; boot: string; result: string }
+interface DismissedResult { id: string; boot: string; acknowledgedAttention: boolean }
 const key = 'fluxo_server_restart';
 const dismissalKey = 'fluxo_server_restart_dismissed';
+const servicesNeedAttention = 'Server is back · Some services need attention';
 function restore(): Flow | null {
  try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v && typeof v.id === 'string' && typeof v.boot === 'string' && Number.isFinite(v.requested) ? v : null; } catch { return null; }
 }
@@ -29,7 +30,10 @@ const flow = ref<Flow | null>(restore());
 function restoreDismissal(): DismissedResult | null {
  try {
   const value = JSON.parse(localStorage.getItem(dismissalKey) || 'null');
-  return value && typeof value.id === 'string' && typeof value.boot === 'string' && typeof value.result === 'string' ? value : null;
+  if (!value || typeof value.id !== 'string' || typeof value.boot !== 'string') return null;
+  if (typeof value.acknowledgedAttention === 'boolean') return value;
+  if (typeof value.result !== 'string') return null;
+  return { id: value.id, boot: value.boot, acknowledgedAttention: value.result.startsWith(`[${JSON.stringify(servicesNeedAttention)},`) };
  } catch { return null; }
 }
 const dismissedResult = ref(restoreDismissal());
@@ -67,22 +71,19 @@ export function returnedStage(currentBoot: string, f: Flow, s: SystemService[], 
  if (currentBoot === f.boot) return Date.now() - f.requested < 20_000 ? 'Restarting server…' : Date.now()-f.requested>120_000 ? 'Still waiting for the server' : 'Waiting for server';
  if (!s.length) return 'Server is back · No managed services were expected to start';
  if (s.every(v => v.state === 'running')) return 'Services running';
- return elapsed < 90_000 ? 'Server is back · Checking services' : 'Server is back · Some services need attention';
+ return elapsed < 90_000 ? 'Server is back · Checking services' : servicesNeedAttention;
 }
 const canDismissResult = computed(() => restartFailed.value || !!flow.value?.id && !!status.value
  && status.value.reboot?.id === flow.value.id && ['accepted','unconfirmed'].includes(status.value.reboot.phase)
  && status.value.boot_id !== flow.value.boot && flow.value.returnedBoot === status.value.boot_id
- && !pollError.value && ['Services running', 'Server is back · No managed services were expected to start', 'Server is back · Some services need attention'].includes(stage.value));
+ && !pollError.value && ['Services running', 'Server is back · No managed services were expected to start', servicesNeedAttention].includes(stage.value));
 const recordedSchedulingFailure = computed(()=>!!flow.value?.id && status.value?.reboot?.id===flow.value.id && status.value.reboot.phase==='failed' && status.value.boot_id===flow.value.boot);
 const failedScheduling = computed(()=>!pollError.value && recordedSchedulingFailure.value);
 const restartFailed = computed(() => !!flow.value?.outcome || recordedSchedulingFailure.value);
 const completedRestart = computed(() => !!flow.value?.accepted && !!flow.value.returnedBoot
  && flow.value.returnedBoot !== flow.value.boot && flow.value.checkedBoot === flow.value.returnedBoot);
 const resultID = computed(() => flow.value?.id || flow.value?.attempt || `legacy:${flow.value?.boot}:${flow.value?.requested}`);
-const resultBoot = computed(() => restartFailed.value ? flow.value?.boot : status.value?.boot_id || flow.value?.returnedBoot || flow.value?.boot);
-const resultIdentity = computed(() => JSON.stringify([stage.value, services.value.map(service => [service.unit, service.state]).sort((a,b) => a[0]!.localeCompare(b[0]!))]));
-// Failed reads do not turn a dismissed, confirmed result back into pending work.
-// Only a fresh result below can invalidate its saved dismissal.
+const resultBoot = computed(() => restartFailed.value ? flow.value?.boot : flow.value?.returnedBoot || status.value?.boot_id || flow.value?.boot);
 const resultDismissed = computed(() => (restartFailed.value || completedRestart.value)
  && dismissedResult.value?.id === resultID.value && dismissedResult.value?.boot === resultBoot.value);
 const restartSteps = computed(() => {
@@ -110,12 +111,13 @@ const restartDescription = computed(() => {
 });
 function dismissResult() {
  if (!canDismissResult.value || !flow.value || !resultBoot.value) return;
- dismissedResult.value = { id: resultID.value, boot: resultBoot.value, result: resultIdentity.value };
+ dismissedResult.value = { id: resultID.value, boot: resultBoot.value, acknowledgedAttention: stage.value === servicesNeedAttention };
  try { localStorage.setItem(dismissalKey, JSON.stringify(dismissedResult.value)); } catch { /* Keep dismissal for this session when storage is unavailable. */ }
 }
-function reconcileResultDismissal() {
- const dismissed = dismissedResult.value;
- if (!dismissed || dismissed.id !== resultID.value || dismissed.boot === resultBoot.value && dismissed.result === resultIdentity.value) return;
+function showNewServiceFailure() {
+ // A definite failure can supersede a healthy result. An acknowledged warning stays closed.
+ if (!resultDismissed.value || dismissedResult.value?.acknowledgedAttention || stage.value !== servicesNeedAttention
+  || !services.value.some(service => service.state === 'failed' || service.state === 'stopped')) return;
  dismissedResult.value = null;
  try { localStorage.removeItem(dismissalKey); } catch { /* Keep the fresh result visible in this session. */ }
 }
@@ -136,12 +138,15 @@ async function readStatus() {
    restartRequired.value = next.restart_required.state === 'required' ? next.restart_required : null;
    try { if (restartRequired.value) localStorage.setItem(requiredKey, JSON.stringify(restartRequired.value)); else localStorage.removeItem(requiredKey); } catch { /* no storage permission required */ }
   }
-  if (next.reboot && ['accepted', 'unconfirmed','preparing'].includes(next.reboot.phase)
-   && (!flow.value || flow.value.outcome && next.reboot.boot_id === next.boot_id || completedRestart.value && next.reboot.id !== flow.value.id)) {
+  // Resume a newly discovered request only while it belongs to the current boot.
+  if (next.reboot?.boot_id === next.boot_id && ['accepted', 'unconfirmed','preparing'].includes(next.reboot.phase)
+   && (!flow.value || flow.value.outcome || completedRestart.value && next.reboot.id !== flow.value.id)) {
    flow.value = { id: next.reboot.id, boot: next.reboot.boot_id, requested: Date.parse(next.reboot.requested_at) }; save();
   }
   const f = flow.value;
   if (f) {
+   // A later boot cannot change the result of an acknowledged restart.
+   if (resultDismissed.value && completedRestart.value && f.returnedBoot !== next.boot_id) return;
    // Older clients saved an empty optimistic request even when admission
    // refused it. An older, completed server record cannot confirm that attempt.
    // Retire only this legacy tracking state, never a recorded/in-flight request,
@@ -150,7 +155,7 @@ async function readStatus() {
     && next.reboot && next.reboot.boot_id !== next.boot_id
     && ['accepted', 'unconfirmed'].includes(next.reboot.phase)
     && Date.parse(next.reboot.requested_at) < f.requested) { f.outcome = 'not_recorded'; save(); }
-   if (f.outcome) { stage.value = f.outcome === 'not_recorded' ? 'No matching restart request' : 'Restart not started'; reconcileResultDismissal(); return; }
+   if (f.outcome) { stage.value = f.outcome === 'not_recorded' ? 'No matching restart request' : 'Restart not started'; return; }
    if (!f.id && next.reboot?.boot_id === f.boot) { f.id = next.reboot.id; save(); }
    if (f.id && next.reboot?.id === f.id && next.reboot.boot_id === f.boot && ['accepted','unconfirmed'].includes(next.reboot.phase)) {
     f.accepted = true; save();
@@ -169,7 +174,7 @@ async function readStatus() {
     const context = `${f.id}:${next.boot_id}`;
     const wasDismissed = dismissedResult.value?.id === f.id && dismissedResult.value?.boot === next.boot_id;
     // Retain a completed result during polling instead of flashing the notice.
-    // A changed outcome or failed inspection below still becomes visible.
+    // A confirmed failure can still supersede a dismissed healthy result.
     if (observedResult !== context && !wasDismissed) stage.value = 'Server is back · Checking services';
     readingServices = true;
     const inspected = await apiClient.getServerRebootServices(f.id);
@@ -177,13 +182,12 @@ async function readStatus() {
     services.value = inspected;
     observedResult = context;
     stage.value = returnedStage(next.boot_id, f, services.value, Date.now() - f.returned);
-    reconcileResultDismissal();
-    if (['Services running', 'Server is back · No managed services were expected to start', 'Server is back · Some services need attention'].includes(stage.value)) { f.checkedBoot = next.boot_id; save(); }
+    showNewServiceFailure();
+    if (['Services running', 'Server is back · No managed services were expected to start', servicesNeedAttention].includes(stage.value)) { f.checkedBoot = next.boot_id; save(); }
     if (services.value.every(s => s.state === 'running')) error.value = ''; 
    } else if (next.reboot?.id === f.id && next.reboot.phase === 'unconfirmed') { stage.value = 'Restart not confirmed'; error.value = restartMessage(next.reboot.detail); }
    else if (f.accepted && next.boot_id === f.boot) stage.value = returnedStage(next.boot_id, f, [], 0);
    else stage.value = 'Restart scheduling is unconfirmed';
-   if (canDismissResult.value) reconcileResultDismissal();
   }
  } catch (e) {
   failures++;
