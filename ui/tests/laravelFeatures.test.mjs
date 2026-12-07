@@ -97,7 +97,7 @@ test('Go edits application commands and shows its managed lifecycle alongside PH
   assert.match(textarea().props.placeholder, /fluxo_build_frontend[\s\S]*fluxo_compile Go[\s\S]*fluxo_stage_release/);
   assert.match(h.text(), /Show helper commands[\s\S]*npm ci --omit=dev/);
   assert.doesNotMatch(textarea().props.placeholder, /composer|artisan/i);
-  assert.match(h.text(), /Deployments are limited to 10 minutes/);
+  assert.match(h.text(), /Deployments are limited to 15 minutes/);
   assert.match(h.text(), /Check and activate artifact/);
   assert.match(h.text(), /Laravel Go queue worker/);
   assert.match(h.text(), /Restore the previous artifact/);
