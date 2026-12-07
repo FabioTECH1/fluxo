@@ -8,7 +8,8 @@
       <div class="mt-auto flex shrink-0 flex-col gap-1">
         <button
           type="button"
-          :class="[actionClass, 'hover:text-red-600 dark:hover:text-red-400']"
+          class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+          :class="actionClass"
           aria-label="Logout"
           title="Logout"
           @click="emit('logout')"
@@ -18,6 +19,7 @@
         </button>
         <button
           type="button"
+          class="text-gray-600 dark:text-gray-400 dark:hover:text-gray-100"
           :class="actionClass"
           aria-controls="panel-navigation"
           :aria-expanded="!collapsed"
@@ -56,7 +58,7 @@ const storedPreference = () => {
 const collapsed = ref(storedPreference());
 const sidebarWidth = computed(() => collapsed.value ? 'w-14' : 'w-36');
 const actionClass = computed(() => [
-  'flex min-h-10 items-center gap-3 rounded-md text-xs font-medium text-gray-600 hover:bg-gray-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-500 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100',
+  'flex min-h-10 items-center gap-3 rounded-md text-xs font-medium hover:bg-gray-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-500 dark:hover:bg-gray-800',
   collapsed.value ? 'justify-center' : 'mx-1 px-2',
 ]);
 const toggleLabel = computed(() => collapsed.value ? 'Expand sidebar' : 'Collapse sidebar');
