@@ -2056,6 +2056,12 @@ func (s *Server) handleDeleteSite() http.HandlerFunc {
 		}
 		LogActivity(id, "site_deletion", "Removing daemons")
 		for _, process := range daemons {
+			if process.kind == laravelgo.SSRKind {
+				if err := checkGoSSRDaemonRole(ctx, id, process.id, process.kind); err != nil {
+					http.Error(w, err.Error(), http.StatusConflict)
+					return
+				}
+			}
 			if laravelrust.IsRole(process.kind) {
 				if err := laravelgoruntime.CheckRustRoleUnit(ctx, id, process.id, process.kind, process.status); err != nil {
 					if errors.Is(err, laravelgoruntime.ErrRustWorkerUnitAbsent) {
@@ -2209,6 +2215,11 @@ func siteTeardownProcesses(ctx context.Context, siteID, schedulerID int) ([]tear
 		return nil, nil, err
 	}
 	for _, d := range daemons {
+		if d.kind == laravelgo.SSRKind {
+			if err := checkGoSSRDaemonRole(ctx, siteID, d.id, d.kind); err != nil {
+				return nil, nil, err
+			}
+		}
 		if laravelrust.IsRole(d.kind) {
 			if err := laravelgoruntime.CheckRustRoleUnit(ctx, siteID, d.id, d.kind, d.status); err != nil && !errors.Is(err, laravelgoruntime.ErrRustWorkerUnitAbsent) {
 				return nil, nil, err

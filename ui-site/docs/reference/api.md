@@ -773,7 +773,7 @@ Octane enablement cleanup remains pending; routing was not changed: Octane servi
 
 After saving the file and preference, the endpoint automatically rebuilds Laravel's configuration cache when enabled, using the site's PHP version and active application directory with a two-minute timeout. It returns HTTP `200` with `status: "saved"` and `cache_status: "success"`, `"failed"`, or `"skipped"`. Failure also includes `cache_error` and does not roll back the environment save. No separate command request is needed, and automatic rebuilding does not create command-history entries. Explicit commands submitted through `/commands` retain their normal history behavior.
 
-For Laravel Go, saving returns `200` with `{"status":"saved","cache_status":"skipped","apply_status":"pending_restart"}`. The file is saved without restarting processes or running PHP commands. Restart the app and its queue worker through the existing Processes controls, or deploy, to apply the new environment.
+For Laravel Go and Rust, saving returns `200` with `{"status":"saved","cache_status":"skipped","apply_status":"pending_restart"}`. The file is saved without restarting processes or running PHP commands. Use **Restart application** to apply the saved environment to the app and managed worker together, or deploy. The shared action calls `/sites/{id}/runtime/restart`.
 
 ## Managed Laravel Queue Worker
 
@@ -798,6 +798,8 @@ Content-Type: application/json
 ```
 
 Connections and queue names must be shell-safe Laravel configuration keys; `sync` and `null` are rejected. Process count is `1–16`, sleep is `0–60`, tries is `0–100`, timeout is `1–86400`, backoff and maximum runtime are `0–86400`, and memory is `32–4096` MB. A successful enable returns `201 Created`; reconfiguration replaces the existing managed worker only after preserving its prior settings. Horizon conflicts return `409 Conflict`.
+
+For PHP Laravel, saving also sets `QUEUE_CONNECTION` in the site's `.env`, clears the configuration cache and starts the managed worker. The modal states the exact selected value before saving. Go and Rust use the narrower connection-only requests documented in their sections below.
 
 `POST /api/v1/sites/{id}/features/queue-worker/disable` stops and removes the managed processes and deploy hook while preserving the saved settings, returning `204 No Content`. It does not remove custom daemons that happen to run `artisan queue:work`.
 
@@ -1073,7 +1075,10 @@ Missing or incompatible build tools return `409`. Provisioning failures return `
 returns `401`. Existing maintenance and deletion guards may return `409`.
 
 `GET /sites/{id}/features` returns `200` with separate
-`laravel_go_available` and `laravel_go_version` fields. It inspects the command
+`laravel_go_available` and `laravel_go_version` fields. `queue_worker_supported`
+reports whether the active app exposes `queue:work`, independently of its current
+queue connection; `queue_worker_available` also requires `database`, `redis`, or
+`sqs` in the app's environment. It inspects the command
 inventory saved with the active binary and reports the compiled-in version of
 its unreplaced `go.laravel.com` dependency. New artifacts must come from the
 site-selected compiler and produce a recognized Laravel Go command inventory.
@@ -1085,18 +1090,32 @@ uses. Horizon, Nightwatch, Octane, and Tinker are unavailable on Go sites.
 PHP-only feature mutations refuse a Go site. For example:
 
 ```json
-{"app_type":"laravel-go","laravel_go_available":true,"laravel_go_version":"0.2.0","scheduler_available":true,"scheduler_enabled":false,"queue_worker_available":true,"queue_worker_enabled":false,"queue_connection":"database","queue_worker_config":{"connection":"database","processes":1,"concurrency":1},"horizon_available":false,"nightwatch_available":false,"octane_available":false,"maintenance_available":true,"in_maintenance":false}
+{"app_type":"laravel-go","laravel_go_available":true,"laravel_go_version":"0.2.0","scheduler_available":true,"scheduler_enabled":false,"queue_worker_supported":true,"queue_worker_available":true,"queue_worker_enabled":false,"queue_connection":"database","queue_worker_config":{"connection":"database","processes":1,"concurrency":1},"horizon_available":false,"nightwatch_available":false,"octane_available":false,"maintenance_available":true,"in_maintenance":false}
 ```
 
 The following paths use a positive site `id`, the same Bearer header, and no
 query parameters. `POST /sites/{id}/features/queue-worker/enable` requires exactly
-an empty JSON object `{}`; native database connection/concurrency 1 are fixed.
+an empty JSON object `{}` or settings such as `{"connection":"redis","queues":"high,default","concurrency":4}`. The optional `connection`
+is exactly `database`, `redis`, or `sqs`. An explicit choice sets
+`QUEUE_CONNECTION` in the latest `.env`, starts the worker and restarts the app
+to load the setting. An existing worker is restarted too. The modal names this
+change before saving; its informational notice does not prevent activation
+when the current setting is `sync` or differs from the choice. The legacy `{}`
+request uses the existing connection without editing the file. Native worker
+options are listed below; PHP-only worker flags are not accepted.
 It returns `201`; a repeated enable retains one managed worker. Invalid settings
-return `400`, an incompatible `QUEUE_CONNECTION` returns `422`, and an absent
+return `400` (including `null`, blank, non-string, or unsupported connection
+values). A legacy `{}` request with a `sync`/unset connection returns `422`;
+configuration drift detected during admission returns `409`. An absent
 supported artifact or runtime failure returns `409`. Go environment reads require
 a regular, non-symlink `.env` no larger than 1 MiB. An unreadable or invalid
 environment returns `409` on worker enable, and disables queue availability in
-the informational feature response. The corresponding
+the informational feature response. Explicit changes preserve unrelated file
+contents and permissions. A failed start attempts to restore the previous
+setting; concurrent newer edits are preserved and reported as `409`. A queue
+alias that would also change the app key or database settings is refused.
+Redis/SQS still require the application's driver and service configuration.
+The corresponding
 `/disable` accepts no body and returns `204`, including when already disabled.
 Scheduler `/features/scheduler/enable` accepts no body and returns `201`; a
 repeat returns `409` without another job. It publishes exclusively through the
@@ -1109,6 +1128,68 @@ and `/disable` accept no body. They run the deployed app's `down` and `up`
 commands and return `204`. Missing command support or a failed operation
 returns `409`, for example `Deploy a Laravel Go app that supports maintenance
 mode first`. The maintenance marker lives in shared storage.
+
+New Go Scheduler jobs follow the health-accepted release independently of the
+web activation pointer. An older guarded job that follows `current` is not
+rewritten automatically: disable Scheduler, deploy the app once, then enable
+Scheduler again. A deployment with the old contract still enabled fails before
+activation and records this recovery instruction. Enabling a new job before
+the first accepted release returns `409`.
+
+Go rollback requests retain the exact selected successful deployment and its
+saved compiler identity. Two builds of the same commit remain distinguishable.
+Missing exact identity in older history, an unavailable compiler or inconsistent
+binding returns `409` before checkout. Deploy that commit with a verified
+compiler and select the resulting new deployment; historical rows are not
+backfilled. A pending or running rollback and the accepted Scheduler release
+retain their required managed compiler.
+
+### Native queue worker settings and environment restart
+
+Go and Rust share the native settings on
+`POST /sites/{id}/features/queue-worker/enable`. The request is a JSON object of
+at most 1,024 bytes. Unknown fields, trailing JSON, null fields, wrong types and
+values outside the following limits return `400`:
+
+| Field | Values and defaults |
+| --- | --- |
+| `connection` | Optional `database`, `redis` or `sqs`; an explicit value updates `.env`. Omission uses the current environment. |
+| `queues` | Comma-separated priority order; blank uses the connection default. Up to 16 distinct names, 512 bytes total; each name starts with an ASCII letter or digit and contains at most 64 ASCII letters, digits, dots, colons, underscores or hyphens. |
+| `concurrency` | Integer `1–64`; initial default `1` concurrent job. |
+| `sleep_seconds` | Integer `0–60`; initial default `3`. |
+| `max_jobs` | Integer `0–1000000`; initial default `0` (no recycling limit). |
+| `max_time_seconds` | Integer `0–86400`; initial default `0` (no recycling limit). |
+
+Omitted worker options preserve the site's saved values. The native command
+does not accept PHP `processes`, `tries`, job `timeout_seconds`, `backoff_seconds`,
+`memory_mb` or `force` flags. `GET /sites/{id}/features` returns
+`queue_worker_config` with these saved native options, the effective connection
+and `processes: 1`. The shared modal offers Configure for an existing worker.
+For example:
+
+```http
+POST /api/v1/sites/18/features/queue-worker/enable
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"connection":"redis","queues":"high,default","concurrency":4,"sleep_seconds":3,"max_jobs":1000,"max_time_seconds":3600}
+```
+
+A successful save/start returns an empty `201 Created`. A startup, ownership or
+concurrent-edit conflict returns `409`, for example
+`the queue connection changed; review the app environment before starting the worker`.
+PHP retains its existing worker options and endpoint behavior.
+
+`POST /sites/{id}/runtime/restart` restarts a managed Go or Rust app and its
+managed worker using the saved environment and worker settings. It requires the
+same Bearer header, a positive site `id`, no query parameters and no settings;
+the UI sends `{}` as JSON. Success returns an empty `204`. Invalid IDs return
+`400`; missing/wrong-type
+sites return `404`; an undeployed artifact, changed unit ownership or failed
+restart returns `409`. The existing `/sites/{id}/rust/restart` remains a
+Rust-only compatibility alias. After manually changing a Go queue connection,
+use the shared application restart; a stale individual worker start/restart is
+refused until its command is refreshed. Stopping it remains available.
 
 ### Site network
 
@@ -1871,7 +1952,10 @@ Laravel Rust sites use the authenticated site and deployment endpoints with
 `app_type: "laravel-rust"`. Send JSON to `POST /sites`. The fields and source
 account rules are the same as for [Laravel Go](#creating-and-deploying-laravel-go-sites).
 Rust also accepts `rust_version` as an exact installed stable version. With no
-version supplied, the site pins the server default when it is created. Clients
+version supplied, the site pins the server default when it is created. The first
+ready Rust installation supplies that default; subsequent installs preserve it.
+An older single-compiler installation without a saved default uses its ready
+compiler, while multiple versions without a default require an explicit choice. Clients
 send `rust_version` only for Laravel Rust and `go_version` only for Laravel Go. A valid,
 unused application port, a Git repository, managed standard deployment, and
 `/public` as the web root are required. The supplied version must be ready;
@@ -1924,7 +2008,7 @@ An installation that already has the required linker packages does not use
 this package admission check.
 
 Feature responses use `laravel_rust_available`, `laravel_rust_version`,
-`queue_worker_available`, `queue_worker_enabled`, `queue_worker_setup`, `queue_connection`,
+`queue_worker_supported`, `queue_worker_available`, `queue_worker_enabled`, `queue_worker_setup`, `queue_connection`,
 `scheduler_available`, `scheduler_configured`, `scheduler_enabled`, `scheduler_pending`,
 and `scheduler_state`. Queue worker setup is an empty string, `pending`, or
 `needs_recovery`. A saved Scheduler request has `scheduler_configured: true`.
@@ -1933,8 +2017,34 @@ Scheduler state is `disabled`, `pending_publication`, `pending_loader`, `ready`,
 loader has acknowledged the guarded command, the response includes
 `{"scheduler_configured":true,"scheduler_enabled":false,"scheduler_pending":true,"scheduler_state":"pending_loader"}`.
 The disable route can cancel an exact pending job. Enable the compiled queue
-worker with an empty JSON object on the existing queue worker route and a
-configured asynchronous connection. Enabling it returns `201`. Disabling
+worker with `{}` or the shared [native worker settings](#native-queue-worker-settings-and-environment-restart), including an optional `connection` (`database`, `redis`, or `sqs`), on
+the existing queue worker route. An explicit choice sets `QUEUE_CONNECTION`
+in the latest `.env`, starts the worker and restarts the app to load the change.
+An existing worker is restarted too. The legacy `{}` request keeps the current
+setting and does not edit the file. Invalid JSON/fields or a
+null/non-string/unsupported choice returns `400`, and app,
+admission, or startup failures return `409`. Missing/invalid authentication
+returns `401`. The route uses the positive site `id`, the existing Bearer header
+and `Content-Type: application/json`, with no query parameters. For example:
+
+```http
+POST /api/v1/sites/18/features/queue-worker/enable
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"connection":"redis"}
+```
+
+`queue_worker_supported` reflects the active app's command inventory, while
+`queue_worker_available` additionally requires an asynchronous connection.
+Go and Rust expose the choice and any environment warning in their enable
+modal. The notice states the exact `.env` change and does not block saving a
+different connection. File edits preserve unrelated contents and permissions;
+a failed start attempts to restore the previous value. Newer concurrent edits
+are preserved and reported as `409`; aliases that would also change an app key
+or database setting are refused. Redis/SQS require the app's corresponding driver support and service
+configuration; a listed connection is not a successful connectivity check.
+Enabling returns `201` after the worker starts successfully. Disabling
 it returns `204`. The existing Scheduler routes publish and retire the
 guarded Rust command when it is available. Requests for unsupported PHP
 features or maintenance mode return `422`. Environment saves return

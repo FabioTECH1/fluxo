@@ -128,6 +128,7 @@ func TestMalformedFixedCommandsRefuseBeforeReaderOrDatabaseInitialization(t *tes
 		name      string
 		arguments int
 	}{
+		{"laravel-go-ssr-mode", 1}, {"laravel-go-prepare-ssr", 1}, {"laravel-go-stage-ssr", 2}, {"laravel-go-capture-ssr", 2},
 		{"installer-runtime-state", 0}, {"system-task-diagnostics", 0}, {"system-task-reconcile", 0}, {"system-task-apt-refuse", 0},
 		{"system-task-application", 1}, {"system-task-execute", 1}, {"system-task-dispatch", 2}, {"system-task-receipt", 2},
 		{"scheduler-installer-verify", 0}, {"scheduler-diagnostics", 0}, {"scheduler-verify-panel", 0}, {"scheduler-installer-policy", 1},

@@ -9,6 +9,24 @@ import (
 	"testing"
 )
 
+func TestManagedWorkerConnectionKeepsDatabaseAndSupportsRedisAndSQS(t *testing.T) {
+	const site = "/home/fluxo/queue.test"
+	for _, connection := range []string{"database", "redis", "sqs"} {
+		command, err := WorkerCommand(site, 8080, connection)
+		if err != nil || !strings.HasSuffix(command, " queue:work --concurrency=1 "+connection) {
+			t.Fatalf("%s worker: %q, %v", connection, command, err)
+		}
+		if connection == "database" && command != Command(site, 8080, true) {
+			t.Fatal("existing database worker command changed")
+		}
+	}
+	for _, connection := range []string{"", "sync", "discard", "custom", "redis ", "redis; id", "$(id)"} {
+		if command, err := WorkerCommand(site, 8080, connection); err == nil || command != "" {
+			t.Fatalf("accepted unsupported connection %q", connection)
+		}
+	}
+}
+
 func TestDefaultBuildShowsStagesWithoutVerbosePackages(t *testing.T) {
 	for _, scenario := range []string{"package-lock.json", "npm-shrinkwrap.json", "no lockfile", "compiler failure", "backend only", "frontend failure"} {
 		t.Run(scenario, func(t *testing.T) {

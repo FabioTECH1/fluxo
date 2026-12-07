@@ -125,7 +125,7 @@ func TestGoToolchainUpgradeFromPublishedV0461(t *testing.T) {
 			t.Fatal("migrated schema is not canonical", err)
 		}
 		var n int
-		if err := DB.QueryRow("SELECT count(*) FROM sqlite_master WHERE name LIKE 'go_%'").Scan(&n); err != nil || n != 7 {
+		if err := DB.QueryRow("SELECT count(*) FROM sqlite_master WHERE name LIKE 'go_%'").Scan(&n); err != nil || n != 9 {
 			t.Fatal("complete Go schema was not initialized", n, err)
 		}
 		if pass == 0 {

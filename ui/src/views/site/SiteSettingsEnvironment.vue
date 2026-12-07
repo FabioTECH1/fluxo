@@ -48,9 +48,8 @@
 
         <NoticeBanner v-if="['laravel-go', 'laravel-rust'].includes(site?.app_type)" message="After saving, restart the app and its queue worker, or deploy, to apply the changes.">
           <template #actions>
-            <AppButton v-if="site?.app_type === 'laravel-rust'" variant="secondary" size="sm" :disabled="!site.rust_deployed || saving || isDirty"
-              :loading="restarting" @click="restartRust">Restart application</AppButton>
-            <AppButton v-else variant="secondary" size="sm" :to="`/sites/${siteId}/processes/daemons`">Open processes</AppButton>
+            <AppButton variant="secondary" size="sm" :disabled="(site?.app_type==='laravel-rust'&&!site.rust_deployed) || saving || isDirty || !loaded"
+              :loading="restarting" @click="restartApplication">Restart application</AppButton>
           </template>
         </NoticeBanner>
 
@@ -143,21 +142,22 @@ const fetchSite = async () => {
   } catch (e) {}
 };
 
-const restarting = ref(false);
-async function restartRust() {
-  const id = siteId;
-  if (!await confirm({
-    title: 'Restart Laravel Rust',
-    message: 'The app and its managed queue worker will restart to use the saved environment.',
-    confirmText: 'Restart application',
-  }) || id !== siteId) return;
-  restarting.value = true;
+const restarting=ref(false);
+let restartVersion=0;
+async function restartApplication() {
+  if(restarting.value||saving.value||isDirty.value||!loaded.value) return;
+  const id=siteId,applicationType=site.value?.app_type,request=++restartVersion;
+  if(!['laravel-go','laravel-rust'].includes(applicationType)) return;
+  const label=applicationType==='laravel-rust'?'Laravel Rust':'Laravel Go';
+  const current=()=>environmentActive&&request===restartVersion&&id===siteId&&applicationType===site.value?.app_type;
+  restarting.value=true;
   try {
-    await apiClient.post(`/api/v1/sites/${id}/rust/restart`, {});
-    addToast('Laravel Rust restarted', 'success');
-  } catch (cause) {
-    addToast(apiErrorMessage(cause, 'Couldn’t restart Laravel Rust.'), 'error');
-  } finally { restarting.value = false; }
+    if(!await confirm({title:`Restart ${label}`,message:'The app and its managed queue worker will restart to use the saved environment.',confirmText:'Restart application'})||!current()) return;
+    await apiClient.restartCompiledSite(id);
+    if(current()) addToast(`${label} restarted`,'success');
+  } catch(cause) {
+    if(current()) addToast(apiErrorMessage(cause,`Couldn’t restart ${label}.`),'error');
+  } finally {if(current()) restarting.value=false;}
 }
 
 const saveEnv = async () => {
@@ -268,12 +268,14 @@ onMounted(() => {
 onActivated(activateEnvironment);
 onDeactivated(() => {
   environmentActive = false;
+  restartVersion++;restarting.value=false;
   envRequestVersion++;
   siteRequestVersion++;
   revealed.value = false;
 });
 onBeforeUnmount(() => {
   environmentActive = false;
+  restartVersion++;restarting.value=false;
   envRequestVersion++;
   siteRequestVersion++;
   window.removeEventListener('focus', refreshEnvironmentOnReturn);
@@ -284,6 +286,7 @@ watch(() => route.params.id, (newId) => {
   if (typeof newId !== 'string' || !/^[1-9]\d*$/.test(newId) || newId === siteId) return;
   envRequestVersion++;
   siteRequestVersion++;
+  restartVersion++;restarting.value=false;
   siteId = newId;
   site.value = null;
   envContent.value = '';

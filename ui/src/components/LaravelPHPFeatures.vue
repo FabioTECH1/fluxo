@@ -1,5 +1,5 @@
 <template>
-  <LaravelFeaturesCard v-if="showLaravelFeatures" title="Laravel (PHP) Features" :features="controls" @toggle="controller.toggleFeature" />
+  <LaravelFeaturesCard v-if="showLaravelFeatures" title="Laravel (PHP) Features" :features="configurableControls" @toggle="controller.toggleFeature" @configure="showQueueWorkerModal=true" />
     <QueueWorkerModal v-model="showQueueWorkerModal" :site-id="controller.siteId()" :enabled="queueWorkerEnabled"
       :config="savedQueueWorkerConfig" :custom-queue-workers="customQueueWorkers" @saved="onQueueWorkerSaved" />
 
@@ -29,6 +29,7 @@
 </template>
 
 <script setup lang="ts">
+import {computed} from 'vue';
 import LaravelFeaturesCard from './LaravelFeaturesCard.vue';
 import QueueWorkerModal from './QueueWorkerModal.vue';
 import type { LaravelPHPFeatureController } from '../composables/useLaravelPHPFeatures';
@@ -36,4 +37,5 @@ const props = defineProps<{ controller: LaravelPHPFeatureController }>();
 const { controls, showLaravelFeatures, showNightwatchModal, nightwatchToken, nightwatchToggling,
   enableNightwatch, showQueueWorkerModal, queueWorkerEnabled, savedQueueWorkerConfig,
   customQueueWorkers, onQueueWorkerSaved } = props.controller;
+const configurableControls=computed(()=>controls.value.map(row=>({...row,configurable:row.id==='queueWorker'&&props.controller.laravelDetected.value&&!row.disabled})));
 </script>

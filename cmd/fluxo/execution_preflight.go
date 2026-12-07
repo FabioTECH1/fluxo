@@ -295,6 +295,8 @@ func validateFixedCommandArguments(args []string) error {
 		return nil
 	}
 	counts := map[string]int{
+		"laravel-go-ssr-mode": 1, "laravel-go-prepare-ssr": 1,
+		"laravel-go-stage-ssr": 2, "laravel-go-capture-ssr": 2,
 		"--supports-rust-toolchain":   0,
 		"laravel-rust-prepare-assets": 2, "laravel-rust-copy-assets": 5, "laravel-rust-validate-features": 2,
 		"laravel-rust-verify-assets":                4,

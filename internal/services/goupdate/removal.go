@@ -52,6 +52,16 @@ func checkRemovalReferences(ctx context.Context, target, current string, sites [
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	if referenced, err := laravelgo.CompilerHasPendingRollback(ctx, database.DB, target); err != nil {
+		return err
+	} else if referenced {
+		return errors.New("this Go compiler is retained by a pending or running rollback")
+	}
+	if referenced, err := laravelgo.CompilerHasAcceptedScheduler(ctx, database.DB, target); err != nil {
+		return err
+	} else if referenced {
+		return errors.New("this Go compiler is retained by an accepted Scheduler release")
+	}
 	if err := checkBuilds(0); err != nil {
 		return err
 	}

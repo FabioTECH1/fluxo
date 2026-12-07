@@ -10,7 +10,7 @@ func absentGoToolchainSchema(ctx context.Context, q SchemaQueryer) (bool, error)
 	err := q.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE name COLLATE NOCASE IN (
 		'go_toolchain_default','go_site_compilers','go_deployment_compilers',
 		'go_toolchain_snapshots','go_toolchain_plans','go_toolchain_operations',
-		'go_toolchain_single_operation'
+		'go_toolchain_single_operation','go_deployment_selections','go_rollback_targets'
 	)`).Scan(&count)
 	return count == 0, err
 }

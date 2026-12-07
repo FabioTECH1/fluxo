@@ -27,8 +27,17 @@ func Command(sitePath string, port int, worker bool) string {
 	return command
 }
 
+func WorkerCommand(sitePath string, port int, connection string) (string, error) {
+	switch connection {
+	case "database", "redis", "sqs":
+		return Command(sitePath, port, false) + " queue:work --concurrency=1 " + connection, nil
+	default:
+		return "", fmt.Errorf("choose database, redis or sqs for the Go queue connection")
+	}
+}
+
 func SchedulerCommand(sitePath string) string {
-	path := RuntimePath(sitePath)
+	path := SchedulerPath(sitePath)
 	return fmt.Sprintf("/usr/bin/env APP_BASE_PATH=%s %s schedule:run", path, filepath.Join(path, "app"))
 }
 
@@ -73,7 +82,12 @@ if [ -f package.json ]; then
   else
     npm install --no-audit --no-fund
   fi
-  npm run --if-present build
+  if [ "${FLUXO_GO_SSR_MODE:-disabled}" = local ]; then
+    "$FLUXO_GO_HELPER" laravel-go-prepare-ssr "$FLUXO_SITE_PATH"
+    npm run build:ssr
+  else
+    npm run --if-present build
+  fi
 fi
 
 printf '\nCompiling Go application...\n'
@@ -88,7 +102,21 @@ if [ -d public ]; then
   cp -a public/. "$FLUXO_ARTIFACT_PATH/public/"
 fi
 
-cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"`
+cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"
+
+if [ -n "${FLUXO_GO_HELPER:-}" ]; then
+  "$FLUXO_GO_HELPER" laravel-go-stage-ssr "$FLUXO_SITE_PATH" "$FLUXO_ARTIFACT_PATH"
+  if [ "${FLUXO_GO_SSR_MODE:-disabled}" = local ]; then
+    (
+      cd "$FLUXO_ARTIFACT_PATH"
+      if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+        npm ci --omit=dev --no-audit --no-fund
+      else
+        npm install --omit=dev --no-audit --no-fund
+      fi
+    )
+  fi
+fi`
 
 // Sites without an attached database can configure SQLite or another connection
 // in Environment and add migrations to their editable deployment commands.
@@ -135,6 +163,8 @@ export FLUXO_ARTIFACT_PATH="$FLUXO_SITE_PATH/.fluxo-go/releases/$FLUXO_RELEASE_I
 export APP_BASE_PATH="$FLUXO_ARTIFACT_PATH"
 export GOTOOLCHAIN=local GOMAXPROCS=2
 export GOCACHE="$FLUXO_SITE_PATH/.fluxo-go/cache"
+export FLUXO_GO_SSR_MODE="$("$FLUXO_GO_HELPER" laravel-go-ssr-mode "$FLUXO_SITE_PATH")"
+readonly FLUXO_GO_HELPER FLUXO_GO_SSR_MODE
 test ! -e "$FLUXO_ARTIFACT_PATH"
 mkdir -p "$FLUXO_ARTIFACT_PATH" "$FLUXO_SITE_PATH/storage"
 ln -s "$FLUXO_SITE_PATH/.env" "$FLUXO_ARTIFACT_PATH/.env"

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -47,6 +46,11 @@ func (s *Server) writeLaravelGoFeatures(w http.ResponseWriter, id int, path, str
 		log.Printf("Could not inspect Laravel Go capabilities for site %d: %v", id, err)
 	}
 	connection, _ := laravelgo.QueueConnection(path)
+	queueConfig, settingsErr := compiledQueueConfiguration(id, connection)
+	if settingsErr != nil {
+		http.Error(w, "Could not read queue worker settings", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -54,10 +58,11 @@ func (s *Server) writeLaravelGoFeatures(w http.ResponseWriter, id int, path, str
 		"laravel_go_available": capabilities.Detected && laravelgo.Enabled(), "laravel_go_version": capabilities.Version,
 		"composer_lock_found": false, "laravel_detected": false,
 		"scheduler_available": capabilities.Scheduler.Available, "scheduler_enabled": schedulerCount > 0,
-		"queue_worker_available": capabilities.QueueWorker.Available && connection == "database",
+		"queue_worker_supported": capabilities.QueueWorker.Available,
+		"queue_worker_available": capabilities.QueueWorker.Available && laravelgoruntime.AsyncQueueConnection(connection),
 		"queue_worker_enabled":   laravelgoruntime.HasRole(id, laravelgo.QueueKind),
 		"queue_connection":       connection,
-		"queue_worker_config":    map[string]any{"connection": "database", "processes": 1, "concurrency": 1},
+		"queue_worker_config":    queueConfig,
 		"horizon_available":      false, "horizon_enabled": false, "horizon_installed": false,
 		"nightwatch_available": false, "nightwatch_enabled": false, "nightwatch_installed": false,
 		"octane_available": false, "octane_enabled": false, "octane_installed": false,
@@ -89,18 +94,15 @@ func (s *Server) setLaravelGoMaintenance(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) setLaravelGoWorker(w http.ResponseWriter, r *http.Request, id int, enabled bool) {
+	selection := compiledQueueSelection{}
 	if enabled {
 		if !laravelgo.Enabled() {
 			http.Error(w, "Laravel Go support is disabled", 409)
 			return
 		}
-		// The native worker deliberately has its own fixed configuration. Never
-		// accept PHP queue flags and silently translate their meaning.
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-		decoder.DisallowUnknownFields()
-		var request *struct{}
-		if err := decoder.Decode(&request); err != nil || request == nil || decoder.Decode(new(any)) != io.EOF {
-			http.Error(w, "Laravel Go worker requires an empty JSON object; database connection and concurrency 1 are fixed", 400)
+		var ok bool
+		selection, ok = compiledQueueSettingsRequest(w, r)
+		if !ok {
 			return
 		}
 		config, err := laravelgoruntime.Load(id)
@@ -108,19 +110,27 @@ func (s *Server) setLaravelGoWorker(w http.ResponseWriter, r *http.Request, id i
 			http.Error(w, "Invalid Laravel Go site", 409)
 			return
 		}
-		connection, err := laravelgo.QueueConnection(config.Path)
-		if err != nil {
-			http.Error(w, "Could not read Laravel Go environment", http.StatusConflict)
-			return
-		}
-		if connection != "database" {
-			http.Error(w, "Laravel Go worker requires QUEUE_CONNECTION=database", 422)
-			return
+		if selection.Connection == "" && len(selection.fields) == 0 {
+			connection, err := laravelgo.QueueConnection(config.Path)
+			if err != nil {
+				http.Error(w, "Could not read Laravel Go environment", http.StatusConflict)
+				return
+			}
+			if !laravelgoruntime.AsyncQueueConnection(connection) {
+				http.Error(w, "Choose database, redis or sqs for the queue connection", 422)
+				return
+			}
 		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	if err := laravelgoruntime.SetWorker(ctx, id, enabled); err != nil {
+	var err error
+	if enabled && (selection.Connection != "" || len(selection.fields) > 0) {
+		err = applyCompiledQueueSelection(ctx, id, selection)
+	} else {
+		err = laravelgoruntime.SetWorker(ctx, id, enabled)
+	}
+	if err != nil {
 		http.Error(w, err.Error(), 409)
 		return
 	}
@@ -144,6 +154,11 @@ func (s *Server) setLaravelGoScheduler(w http.ResponseWriter, r *http.Request, s
 		capabilities, err := laravelgo.DetectCapabilities(laravelgo.RuntimePath(config.Path))
 		if !laravelgo.Enabled() || err != nil || !capabilities.Scheduler {
 			http.Error(w, "Deploy a supported Laravel Go artifact first", 409)
+			return
+		}
+		accepted, err := laravelgo.AcceptedSchedulerRelease(config.Path)
+		if err != nil || accepted == "" {
+			http.Error(w, "Deploy the Laravel Go app once before enabling Scheduler", http.StatusConflict)
 			return
 		}
 		command := laravelgo.SchedulerCommand(config.Path)

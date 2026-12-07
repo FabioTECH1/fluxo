@@ -25,7 +25,7 @@ func localManager(t *testing.T) (*Manager, gotoolchain.Release) {
 	previous := database.DB
 	database.DB = db
 	t.Cleanup(func() { database.DB = previous; db.Close() })
-	if _, err := db.Exec(database.BaseSchema + database.GoToolchainSchema); err != nil {
+	if _, err := db.Exec(database.BaseSchema + database.GoToolchainSchema + database.GoDeploymentSchema); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("FLUXO_EXPERIMENTAL_LARAVEL_GO", "0")

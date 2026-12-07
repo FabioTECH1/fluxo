@@ -39,9 +39,16 @@ func runLaravelGoRuntimeHook(ctx context.Context, siteID int, deploymentID int64
 	if err := laravelgo.RecordVerifiedCompiler(database.DB, deploymentID, compiler); err != nil {
 		return "", err
 	}
-	var schedulers int
-	if err := database.DB.QueryRow("SELECT COUNT(*) FROM crons WHERE site_id=? AND name=?", siteID, laravelgo.SchedulerName).Scan(&schedulers); err != nil {
+	schedulers, err := goSchedulerContracts(ctx, siteID, config.Path)
+	if err != nil {
 		return "", err
+	}
+	previousScheduler, err := laravelgo.AcceptedSchedulerRelease(config.Path)
+	if err != nil {
+		return "", err
+	}
+	if schedulers > 0 && previousScheduler == "" {
+		return "", errors.New("disable the Go Scheduler, deploy once, then enable Scheduler again to finish upgrading its release selection")
 	}
 	if (schedulers > 0 && !capabilities.Scheduler) ||
 		(laravelgoruntime.HasRole(siteID, laravelgo.QueueKind) && !capabilities.QueueWorker) ||
@@ -65,7 +72,12 @@ func runLaravelGoRuntimeHook(ctx context.Context, siteID int, deploymentID int64
 		activateErr = laravelgoruntime.StartRoles(ctx, siteID)
 	}
 	if activateErr == nil {
-		return output + "[managed] Laravel Go HTTP health check passed.\n", nil
+		var schedulerOutput string
+		schedulerOutput, activateErr = RunScript(ctx, siteID, deploymentID, laravelgo.AcceptSchedulerRelease, "", key, env, Broadcaster)
+		output += schedulerOutput
+		if activateErr == nil {
+			return output + "[managed] Laravel Go HTTP health check passed.\n", nil
+		}
 	}
 
 	// Recovery gets its own bound even if the failed deploy consumed its deadline.
@@ -79,8 +91,14 @@ func runLaravelGoRuntimeHook(ctx context.Context, siteID int, deploymentID int64
 		recoveryEnv[k] = v
 	}
 	recoveryEnv["FLUXO_GO_PREVIOUS_RELEASE"] = previous
+	recoveryEnv["FLUXO_GO_SCHEDULER_PREVIOUS_RELEASE"] = previousScheduler
 	restoreOutput, restoreErr := RunScript(recovery, siteID, deploymentID, laravelgo.RestoreRelease, "", key, recoveryEnv, Broadcaster)
 	output += restoreOutput
+	if restoreErr == nil {
+		var schedulerOutput string
+		schedulerOutput, restoreErr = RunScript(recovery, siteID, deploymentID, laravelgo.RestoreSchedulerRelease, "", key, recoveryEnv, Broadcaster)
+		output += schedulerOutput
+	}
 	if restoreErr == nil {
 		if previous != "" {
 			restoreErr = laravelgoruntime.StartRoles(recovery, siteID)
@@ -95,4 +113,32 @@ func runLaravelGoRuntimeHook(ctx context.Context, siteID int, deploymentID int64
 		return output + "[managed] Disabled the failed first Laravel Go release. Database migrations were not reversed.\n", activateErr
 	}
 	return output + "[managed] Restored the previous Laravel Go runtime artifact; database migrations were not reversed.\n", activateErr
+}
+
+// A retained guarded job carries its exact command. Never silently republish a
+// predecessor pointing at provisional current or retire a same-named custom
+// job. Its owner can disable it, deploy once, and enable the new contract.
+func goSchedulerContracts(ctx context.Context, siteID int, path string) (int, error) {
+	current, previous := laravelgo.SchedulerCommand(path), laravelgo.LegacySchedulerCommand(path)
+	rows, err := database.DB.QueryContext(ctx, `SELECT command,expression,user FROM crons
+		WHERE site_id=? AND (name=? OR command IN (?,?))`, siteID, laravelgo.SchedulerName, current, previous)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		var command, expression, user string
+		if err := rows.Scan(&command, &expression, &user); err != nil {
+			return 0, err
+		}
+		if command == previous {
+			return 0, errors.New("disable the Go Scheduler, deploy once, then enable Scheduler again to finish upgrading its release selection")
+		}
+		if command != current || expression != "* * * * *" || user != "fluxo" {
+			return 0, errors.New("the Go Scheduler entry was changed; review its scheduled job before deploying")
+		}
+		count++
+	}
+	return count, rows.Err()
 }

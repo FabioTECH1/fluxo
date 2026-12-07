@@ -29,6 +29,7 @@ import (
 	"fluxo/internal/services/bootstrap"
 	"fluxo/internal/services/deploy"
 	"fluxo/internal/services/hostsystem"
+	"fluxo/internal/services/laravelgo"
 	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/nginx"
 	"fluxo/internal/services/nodetoolchain"
@@ -90,6 +91,30 @@ func main() {
 	if len(os.Args) > 1 {
 		var err error
 		switch os.Args[1] {
+		case "laravel-go-ssr-mode":
+			if os.Geteuid() == 0 {
+				os.Exit(2)
+			}
+			var config laravelgo.SSRConfig
+			config, err = laravelgo.ReadSSRConfig(os.Args[2])
+			if err == nil {
+				fmt.Println(config.Mode)
+			}
+		case "laravel-go-prepare-ssr":
+			if os.Geteuid() == 0 {
+				os.Exit(2)
+			}
+			err = laravelgo.PrepareSSRAssets(os.Args[2])
+		case "laravel-go-stage-ssr":
+			if os.Geteuid() == 0 {
+				os.Exit(2)
+			}
+			err = laravelgo.StageSSRAssets(os.Args[2], os.Args[3])
+		case "laravel-go-capture-ssr":
+			if os.Geteuid() == 0 {
+				os.Exit(2)
+			}
+			err = laravelgo.CaptureSSRAssets(context.Background(), os.Args[2], os.Args[3])
 		case "laravel-rust-selection":
 			var digest string
 			digest, err = laravelrust.OfflineSelection(os.Args[2], os.Args[3])

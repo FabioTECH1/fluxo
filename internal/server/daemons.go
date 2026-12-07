@@ -15,12 +15,16 @@ import (
 	"fluxo/internal/database"
 	"fluxo/internal/safeinput"
 	"fluxo/internal/services/daemon"
+	"fluxo/internal/services/laravelgo"
 	"fluxo/internal/services/laravelgoruntime"
 	"fluxo/internal/services/laravelrust"
 	sitepkg "fluxo/internal/services/site"
 	"fluxo/internal/services/siteexecution"
 	"fluxo/internal/syscmd"
 )
+
+var checkGoDaemonRole = laravelgoruntime.CheckGoRoleUnit
+var checkGoSSRDaemonRole = laravelgoruntime.CheckGoSSRRoleUnit
 
 type CreateDaemonRequest struct {
 	Name            string `json:"name"`
@@ -54,7 +58,7 @@ func (s *Server) handleListDaemons() http.HandlerFunc {
 			rows.Scan(&d.ID, &d.SiteID, &d.Name, &d.ManagedKind, &d.Command, &d.Directory, &d.User, &d.Instances, &d.Status, &d.StartSeconds, &d.StopSeconds, &d.StopSignal, &d.RestartOnDeploy)
 
 			// Refresh status from systemd
-			if d.Status != "enable_pending" && d.Status != "enable_publish_pending" && d.Status != "enable_fallback_pending" && d.Status != "enable_cleanup_pending" && d.Status != "rust_setup_reserved" && d.Status != "rust_setup_pending" && d.Status != "rust_setup_failed" {
+			if d.Status != "enable_pending" && d.Status != "enable_publish_pending" && d.Status != "enable_fallback_pending" && d.Status != "enable_cleanup_pending" && d.Status != "rust_setup_reserved" && d.Status != "rust_setup_pending" && d.Status != "rust_setup_failed" && !(d.ManagedKind == laravelgo.SSRKind && strings.HasPrefix(d.Status, "go_ssr_setup_")) {
 				d.Status = strings.TrimSpace(daemon.Status(r.Context(), d.ID))
 			}
 
@@ -367,7 +371,9 @@ func (s *Server) admitDaemonControl(w http.ResponseWriter, r *http.Request, id i
 			return nil, false
 		}
 	}
-	if !laravelrust.IsRole(kind) {
+	goWorkerStart := (kind == laravelgo.QueueKind || kind == laravelgo.AppKind) && (strings.HasSuffix(r.URL.Path, "/start") || strings.HasSuffix(r.URL.Path, "/restart"))
+	goSSR := kind == laravelgo.SSRKind
+	if !laravelrust.IsRole(kind) && !goWorkerStart && !goSSR {
 		return func() {}, true
 	}
 	releaseSite := func() {}
@@ -375,7 +381,7 @@ func (s *Server) admitDaemonControl(w http.ResponseWriter, r *http.Request, id i
 		var admitted bool
 		releaseSite, admitted = siteexecution.Write(siteID)
 		if !admitted {
-			http.Error(w, "The Rust site is busy", http.StatusConflict)
+			http.Error(w, "The application is busy", http.StatusConflict)
 			return nil, false
 		}
 	}
@@ -385,10 +391,18 @@ func (s *Server) admitDaemonControl(w http.ResponseWriter, r *http.Request, id i
 		writeGitHubSiteLockError(w, err)
 		return nil, false
 	}
-	if err := laravelgoruntime.CheckRustRoleUnit(r.Context(), siteID, id, kind, status); err != nil {
+	var roleErr error
+	if goSSR {
+		roleErr = checkGoSSRDaemonRole(r.Context(), siteID, id, kind)
+	} else if goWorkerStart {
+		roleErr = checkGoDaemonRole(r.Context(), siteID, id, kind)
+	} else {
+		roleErr = laravelgoruntime.CheckRustRoleUnit(r.Context(), siteID, id, kind, status)
+	}
+	if roleErr != nil {
 		unlock()
 		releaseSite()
-		http.Error(w, err.Error(), http.StatusConflict)
+		http.Error(w, roleErr.Error(), http.StatusConflict)
 		return nil, false
 	}
 	return func() { unlock(); releaseSite() }, true
@@ -501,7 +515,7 @@ func (s *Server) handleListAllDaemons() http.HandlerFunc {
 		for rows.Next() {
 			var d DaemonWithSite
 			rows.Scan(&d.ID, &d.SiteID, &d.Name, &d.ManagedKind, &d.Command, &d.Directory, &d.User, &d.Instances, &d.Status, &d.StartSeconds, &d.StopSeconds, &d.StopSignal, &d.RestartOnDeploy, &d.SiteDomain)
-			if d.Status != "enable_pending" && d.Status != "enable_publish_pending" && d.Status != "enable_fallback_pending" && d.Status != "enable_cleanup_pending" && d.Status != "rust_setup_reserved" && d.Status != "rust_setup_pending" && d.Status != "rust_setup_failed" {
+			if d.Status != "enable_pending" && d.Status != "enable_publish_pending" && d.Status != "enable_fallback_pending" && d.Status != "enable_cleanup_pending" && d.Status != "rust_setup_reserved" && d.Status != "rust_setup_pending" && d.Status != "rust_setup_failed" && !(d.ManagedKind == laravelgo.SSRKind && strings.HasPrefix(d.Status, "go_ssr_setup_")) {
 				d.Status = daemon.Status(r.Context(), d.ID)
 			}
 			daemons = append(daemons, d)

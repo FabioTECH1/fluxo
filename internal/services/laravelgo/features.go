@@ -112,4 +112,7 @@ const CaptureCommands = `
   ulimit -f 64
   APP_BASE_PATH="$FLUXO_ARTIFACT_PATH" NO_COLOR=1 timeout 15s ./app list > .fluxo-commands
 )
+if [ -n "${FLUXO_GO_HELPER:-}" ]; then
+  "$FLUXO_GO_HELPER" laravel-go-capture-ssr "$FLUXO_SITE_PATH" "$FLUXO_ARTIFACT_PATH"
+fi
 `

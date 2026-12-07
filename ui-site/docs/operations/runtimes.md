@@ -357,6 +357,39 @@ The database runtime page reports MariaDB/MySQL, PostgreSQL, and Redis status an
 
 Stopping an engine immediately affects every application using it. Database engine removal is intentionally different from deleting an individual application database.
 
+## Laravel Go
+
+Go sites can run the Scheduler and a managed queue worker. The shared worker
+modal selects Database, Redis or SQS and explains the exact `QUEUE_CONNECTION`
+change before saving. Native worker settings include queue priority,
+concurrent jobs, polling delay and recycling limits. PHP-only worker flags are
+not passed to Go or Rust commands. **Configure** changes an existing worker.
+After a manual environment edit, **Restart application** reloads the app and
+its managed worker together.
+
+Go rollbacks retain the compiler identity belonging to the selected deployment.
+Older history containing only a version cannot establish that identity: deploy
+the commit once with a verified compiler, then select the new deployment.
+An older Scheduler job that follows the provisional web release must be
+disabled before deployment and enabled again afterwards. New jobs follow only
+the health-accepted release.
+
+### Inertia server-side rendering
+
+Set `INERTIA_SSR=true` to enable SSR. The managed default builds `build:ssr`,
+keeps its production Node dependencies with that release, and runs a managed
+SSR process on the loopback address in `INERTIA_SSR_URL`. The default is
+`http://127.0.0.1:13714`. Use a distinct explicit loopback port for each local
+SSR site; Fluxo does not silently rewrite the environment or share that port.
+The SSR process appears in Processes and has its own log.
+
+An external HTTP or HTTPS SSR URL uses that external server and does not start
+a local process. Saved custom deployment commands remain editable and must
+produce the SSR files and production dependencies required by final capture.
+Disabling SSR takes effect on application restart or deployment, which retires
+the owned local SSR service. A changed or unrecognized service is preserved for
+review rather than adopted or removed.
+
 ## Rust
 
 For a fresh Fluxo installation, pass `--rust` to install the pinned Rust toolchain
@@ -367,9 +400,12 @@ standard library.
 
 Fluxo verifies the Rust project’s detached OpenPGP signatures and component
 SHA-256 checksums against manifests from `static.rust-lang.org`. Its managed
-versions live under `/opt/fluxo/rust`. Installation can be reviewed separately
-from making a version the default for new sites or selecting it for an existing
-site. Compiler changes take effect at the next deployment. The default,
+versions live under `/opt/fluxo/rust`. The first ready compiler becomes the
+default for new sites and is preselected during creation. Later installations
+preserve that default; use **Set as default** to change it. An older installation
+with one ready compiler and no saved default uses that compiler automatically.
+With multiple installed versions and no default, select one explicitly.
+Existing site selections stay unchanged. Compiler changes take effect at the next deployment. The default,
 site-pinned and deployment-recovery versions are retained.
 
 The optional fresh installer flag is `--rust`. On an installed server, Runtime >

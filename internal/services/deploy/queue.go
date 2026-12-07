@@ -331,6 +331,7 @@ func processDeploymentWithRunners(parent context.Context, deployID int64, siteID
 
 	var targetCommitHash string
 	var rustInputs rustDeploymentInputs
+	var goInputs laravelgo.DeploymentTarget
 	if appType == laravelrust.AppType {
 		if parent.Err() != nil {
 			failDeployment(deployID, "The panel stopped before the Rust deployment could start.", "")
@@ -349,6 +350,13 @@ func processDeploymentWithRunners(parent context.Context, deployID int64, siteID
 			failDeployment(deployID, "Could not recover Laravel Rust queue worker: "+err.Error(), "")
 			return
 		}
+	} else if appType == laravelgo.AppType {
+		goInputs, err = laravelgo.ReadDeploymentTarget(parent, database.DB, siteID, deployID)
+		if err != nil {
+			failDeployment(deployID, "Could not verify Laravel Go deployment and rollback inputs: "+err.Error(), "")
+			return
+		}
+		targetCommitHash = goInputs.Commit
 	} else {
 		database.DB.QueryRow("SELECT target_commit_hash FROM deployments WHERE id = ?", deployID).Scan(&targetCommitHash)
 	}
@@ -368,7 +376,11 @@ func processDeploymentWithRunners(parent context.Context, deployID int64, siteID
 	var goBuildPath string
 	if appType == laravelgo.AppType {
 		ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
-		goSelection, err = laravelgo.PinSite(ctx, database.DB, siteID, sitePath)
+		if goInputs.Rollback {
+			goSelection = goInputs.Compiler
+		} else {
+			goSelection, err = laravelgo.PinSite(ctx, database.DB, siteID, sitePath)
+		}
 		if err == nil {
 			goBuildPath, err = goSelection.BuildPath(ctx)
 		}
@@ -429,6 +441,12 @@ func processDeploymentWithRunners(parent context.Context, deployID int64, siteID
 		envMap["FLUXO_MANAGED_LIFECYCLE"] = "1"
 	}
 	if appType == laravelgo.AppType {
+		helper, helperErr := os.Executable()
+		if helperErr != nil {
+			failDeployment(deployID, "Could not locate the Go deployment helper.", "")
+			return
+		}
+		envMap["FLUXO_GO_HELPER"] = helper
 		envMap["FLUXO_GO_COMPILER"] = goSelection.Compiler
 		envMap["FLUXO_GO_VERSION"] = goSelection.Version
 		envMap["PATH"] = goBuildPath
@@ -522,7 +540,7 @@ func processDeploymentWithRunners(parent context.Context, deployID int64, siteID
 			}
 			if err == nil {
 				envMap["GOENV"], envMap["GOTOOLCHAIN"], envMap["GOROOT"], envMap["GOFLAGS"] = "off", "local", "", ""
-				err = laravelgo.RecordCompiler(database.DB, deployID, goSelection.Version)
+				err = laravelgo.RecordCompilerSelection(deployCtx, database.DB, deployID, goSelection)
 			}
 		}
 		if err == nil {

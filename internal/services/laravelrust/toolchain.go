@@ -25,12 +25,80 @@ import (
 )
 
 func DefaultVersion(db *sql.DB) (string, error) {
+	return defaultVersion(db, bootstrapVersion, soleReadyVersion)
+}
+
+func defaultVersion(db *sql.DB, bootstrap, soleReady func() (string, error)) (string, error) {
 	var version string
 	err := db.QueryRow("SELECT version FROM rust_toolchain_default WHERE singleton=1").Scan(&version)
 	if errors.Is(err, sql.ErrNoRows) {
-		return bootstrapVersion()
+		version, err = bootstrap()
+		if err != nil || version != "" {
+			return version, err
+		}
+		// Older Runtime installs did not record a default. Resolve the sole
+		// ready installation without guessing between multiple versions.
+		return soleReady()
 	}
 	return version, err
+}
+
+func soleReadyVersion() (string, error) {
+	if err := SafeDirectory(CompilerRoot); err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	return soleReadyVersionAt(CompilerRoot, func(version string) bool {
+		receipt, err := Installation(version)
+		return err == nil && QuickReady(version, receipt)
+	})
+}
+
+func soleReadyVersionAt(directory string, ready func(string) bool) (string, error) {
+	root, err := os.Open(directory)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	entries, err := root.ReadDir(513)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	if len(entries) > 512 {
+		return "", errors.New("managed Rust directory contains too many entries")
+	}
+	var version string
+	for _, entry := range entries {
+		if !ValidVersion(entry.Name()) {
+			continue
+		}
+		if version != "" {
+			return "", nil
+		}
+		version = entry.Name()
+	}
+	if version != "" && ready(version) {
+		return version, nil
+	}
+	return "", nil
+}
+
+// PreserveDefault records an implicit first-install default without replacing
+// an explicit choice. Call under the shared compiler mutation lock before
+// adding another version, after publication, and when recovering publication.
+func PreserveDefault(db *sql.DB) error {
+	version, err := DefaultVersion(db)
+	if err != nil || version == "" {
+		return err
+	}
+	return preserveDefault(db, version)
+}
+
+func preserveDefault(db *sql.DB, version string) error {
+	_, err := db.Exec("INSERT INTO rust_toolchain_default(singleton,version) VALUES(1,?) ON CONFLICT(singleton) DO NOTHING", version)
+	return err
 }
 
 func VerifyBootstrap(ctx context.Context, version string) error {
@@ -48,6 +116,10 @@ func Referenced(db *sql.DB, version string) (bool, error) {
 	}
 	if bootstrap == version {
 		return true, nil
+	}
+	selected, err := DefaultVersion(db)
+	if err != nil || selected == version {
+		return selected == version, err
 	}
 	var used bool
 	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM rust_toolchain_default WHERE singleton=1 AND version=?)
@@ -68,7 +140,15 @@ func StatusReferences(ctx context.Context, db *sql.DB) (map[string]bool, error) 
 	if err != nil {
 		return nil, err
 	}
-	return statusReferences(ctx, db, bootstrap)
+	refs, err := statusReferences(ctx, db, bootstrap)
+	if err != nil {
+		return nil, err
+	}
+	selected, err := DefaultVersion(db)
+	if selected != "" {
+		refs[selected] = true
+	}
+	return refs, err
 }
 
 func statusReferences(ctx context.Context, db *sql.DB, bootstrap string) (map[string]bool, error) {

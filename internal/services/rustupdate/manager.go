@@ -579,6 +579,14 @@ func applyPlan(ctx context.Context, plan Plan, operation string) error {
 		if err := laravelrust.NativeLinkerReady(ctx); err != nil {
 			return err
 		}
+		// Retain a sole compiler installed by an older panel before a second
+		// version makes implicit selection ambiguous.
+		if err := requireInstalledPanel(ctx); err != nil {
+			return err
+		}
+		if err := laravelrust.PreserveDefault(db); err != nil {
+			return err
+		}
 		_, err := laravelrust.StageDistribution(ctx, plan.distribution, operation, func(stage laravelrust.Identity) error {
 			raw, err := json.Marshal(stage)
 			if err != nil {
@@ -587,7 +595,13 @@ func applyPlan(ctx context.Context, plan Plan, operation string) error {
 			_, err = db.Exec("UPDATE rust_toolchain_operations SET phase='staged',stage_identity=? WHERE id=?", string(raw), operation)
 			return err
 		}, func() error { return requireInstalledPanel(ctx) })
-		return err
+		if err != nil {
+			return err
+		}
+		if err := requireInstalledPanel(ctx); err != nil {
+			return err
+		}
+		return laravelrust.PreserveDefault(db)
 	case "remove":
 		from := filepath.Join(laravelrust.CompilerRoot, plan.Version)
 		retired := filepath.Join(laravelrust.CompilerRoot, ".removed-"+operation)
@@ -840,6 +854,12 @@ func recoverOperation(ctx context.Context, id string, failure error) error {
 			return err
 		}
 		if published {
+			if err := requireInstalledPanel(ctx); err != nil {
+				return err
+			}
+			if err := laravelrust.PreserveDefault(database.DB); err != nil {
+				return err
+			}
 			failure = nil
 		}
 	case "set_default":

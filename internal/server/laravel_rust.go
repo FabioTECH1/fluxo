@@ -3,9 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -28,6 +26,11 @@ func writeLaravelRustFeatures(ctx context.Context, w http.ResponseWriter, id int
 		capabilities, _ = laravelrust.InspectRelease(release)
 	}
 	connection, _ := laravelrust.EnvValue(path, "QUEUE_CONNECTION")
+	queueConfig, settingsErr := compiledQueueConfiguration(id, connection)
+	if settingsErr != nil {
+		http.Error(w, "Could not read queue worker settings", http.StatusInternalServerError)
+		return
+	}
 	schedulerConfigured, schedulerState := rustSchedulerStatus(ctx, id, path)
 	phpJSON(w, http.StatusOK, map[string]any{
 		"app_type": laravelrust.AppType, "deployment_strategy": strategy,
@@ -35,10 +38,12 @@ func writeLaravelRustFeatures(ctx context.Context, w http.ResponseWriter, id int
 		"scheduler_available": capabilities.Scheduler, "scheduler_enabled": schedulerState == "ready",
 		"scheduler_configured": schedulerConfigured, "scheduler_state": schedulerState,
 		"scheduler_pending":      schedulerState == "pending_publication" || schedulerState == "pending_loader",
-		"queue_worker_available": capabilities.QueueWorker && (connection == "database" || connection == "redis" || connection == "sqs"),
+		"queue_worker_supported": capabilities.QueueWorker,
+		"queue_worker_available": capabilities.QueueWorker && laravelgoruntime.AsyncQueueConnection(connection),
 		"queue_worker_enabled":   laravelgoruntime.HasRole(id, laravelrust.QueueKind),
 		"queue_worker_setup":     laravelgoruntime.WorkerSetupState(id),
 		"queue_connection":       connection,
+		"queue_worker_config":    queueConfig,
 	})
 }
 
@@ -66,18 +71,23 @@ func (s *Server) withRustFeature(next http.HandlerFunc, feature string, enabled 
 			s.setRustScheduler(w, r, id, enabled)
 			return
 		}
+		selection := compiledQueueSelection{}
 		if enabled {
-			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-			decoder.DisallowUnknownFields()
-			var request *struct{}
-			if err := decoder.Decode(&request); err != nil || request == nil || decoder.Decode(new(any)) != io.EOF {
-				http.Error(w, "Send an empty JSON object to enable the Rust queue worker", http.StatusBadRequest)
+			var ok bool
+			selection, ok = compiledQueueSettingsRequest(w, r)
+			if !ok {
 				return
 			}
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 		defer cancel()
-		if err := laravelgoruntime.SetWorker(ctx, id, enabled); err != nil {
+		var err error
+		if enabled && (selection.Connection != "" || len(selection.fields) > 0) {
+			err = applyCompiledQueueSelection(ctx, id, selection)
+		} else {
+			err = laravelgoruntime.SetWorker(ctx, id, enabled)
+		}
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
@@ -91,24 +101,36 @@ func (s *Server) withRustFeature(next http.HandlerFunc, feature string, enabled 
 }
 
 func (s *Server) restartRustSite(w http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.Atoi(r.PathValue("id"))
+	s.restartCompiledSite(w, r, true)
+}
+func (s *Server) restartCompiledApplicationSite(w http.ResponseWriter, r *http.Request) {
+	s.restartCompiledSite(w, r, false)
+}
+func (s *Server) restartCompiledSite(w http.ResponseWriter, r *http.Request, rustOnly bool) {
+	id, parseErr := strconv.Atoi(r.PathValue("id"))
+	if parseErr != nil || id <= 0 {
+		http.Error(w, "Choose a valid site", http.StatusBadRequest)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
 	config, err := laravelgoruntime.Load(id)
-	if err != nil || config.AppType != laravelrust.AppType {
-		http.Error(w, "Laravel Rust site not found", http.StatusNotFound)
+	if err != nil || rustOnly && config.AppType != laravelrust.AppType {
+		http.Error(w, "Compiled Laravel site not found", http.StatusNotFound)
 		return
 	}
-	if _, err := laravelrust.ActiveRelease(config.Path); err != nil {
-		http.Error(w, "Deploy the Laravel Rust application before restarting it", http.StatusConflict)
+	if config.AppType == laravelrust.AppType {
+		if _, err := laravelrust.ActiveRelease(config.Path); err != nil {
+			http.Error(w, "Deploy the application before restarting it", http.StatusConflict)
+			return
+		}
+	}
+	if err := restartCompiledRoles(ctx, id); err != nil {
+		log.Printf("Compiled Laravel restart for site %d: %v", id, err)
+		http.Error(w, "The application did not restart successfully. Check the application and worker logs.", http.StatusConflict)
 		return
 	}
-	if err := laravelgoruntime.StartRoles(ctx, id); err != nil {
-		log.Printf("Laravel Rust restart for site %d: %v", id, err)
-		http.Error(w, "Laravel Rust did not restart successfully. Check the application and worker logs.", http.StatusConflict)
-		return
-	}
-	LogActivity(id, "runtime", "Restarted Laravel Rust application and managed worker")
+	LogActivity(id, "runtime", "Restarted "+config.Label()+" application and managed worker")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -197,6 +219,7 @@ func (s *Server) rustUpdateRoutes() {
 		phpJSON(w, http.StatusOK, result)
 	})
 	s.mux.HandleFunc("POST /api/v1/sites/{id}/rust/restart", s.restartRustSite)
+	s.mux.HandleFunc("POST /api/v1/sites/{id}/runtime/restart", s.restartCompiledApplicationSite)
 }
 
 func recoverRustToolchains(ctx context.Context) {

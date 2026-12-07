@@ -176,6 +176,13 @@ func archiveSite(ctx context.Context, site database.Site, destination string) er
 		return errors.New("open site directory")
 	}
 	defer root.Close()
+	compiled, err := planCompiledBackup(root, site.AppType)
+	if err != nil {
+		return err
+	}
+	if compiled != nil {
+		defer compiled.Close()
+	}
 
 	file, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -222,8 +229,13 @@ func archiveSite(ctx context.Context, site database.Site, destination string) er
 		if err := archiveDirectory(ctx, current, tarWriter, "site/current", "", false); err != nil {
 			return err
 		}
-	} else if err := archiveDirectory(ctx, root, tarWriter, "site", "", false); err != nil {
+	} else if err := archiveDirectory(ctx, root, tarWriter, "site", "", false, compiled); err != nil {
 		return err
+	}
+	if compiled != nil {
+		if err := compiled.Verify(root); err != nil {
+			return err
+		}
 	}
 
 	if err := tarWriter.Close(); err != nil {
@@ -242,7 +254,11 @@ func archiveSite(ctx context.Context, site database.Site, destination string) er
 	return nil
 }
 
-func archiveDirectory(ctx context.Context, directory *os.File, writer *tar.Writer, archiveRoot, relativeRoot string, skipReleases bool) error {
+func archiveDirectory(ctx context.Context, directory *os.File, writer *tar.Writer, archiveRoot, relativeRoot string, skipReleases bool, compiledPlans ...*compiledBackupPlan) error {
+	var compiled *compiledBackupPlan
+	if len(compiledPlans) > 0 {
+		compiled = compiledPlans[0]
+	}
 	entries, err := directory.ReadDir(-1)
 	if err != nil {
 		return err
@@ -259,7 +275,8 @@ func archiveDirectory(ctx context.Context, directory *os.File, writer *tar.Write
 		if err != nil {
 			return err
 		}
-		if shouldSkipBackupPath(relative, info.IsDir(), skipReleases) {
+		runtimeDependencies := compiled != nil && compiled.KeepRuntimeDependency(relative)
+		if shouldSkipBackupPath(relative, info.IsDir(), skipReleases, runtimeDependencies) || compiled != nil && compiled.Skip(relative) {
 			continue
 		}
 		archiveName := filepath.ToSlash(filepath.Join(archiveRoot, relative))
@@ -315,7 +332,7 @@ func archiveDirectory(ctx context.Context, directory *os.File, writer *tar.Write
 			return err
 		}
 		if openedInfo.IsDir() {
-			err = archiveDirectory(ctx, opened, writer, archiveRoot, relative, skipReleases)
+			err = archiveDirectory(ctx, opened, writer, archiveRoot, relative, skipReleases, compiled)
 		} else if openedInfo.Mode().IsRegular() {
 			_, err = io.Copy(writer, &contextReader{ctx: ctx, reader: opened})
 		}
@@ -415,13 +432,17 @@ func ensureBackupFreeSpace(directory string) error {
 	return nil
 }
 
-func shouldSkipBackupPath(relative string, isDir, skipReleases bool) bool {
+func shouldSkipBackupPath(relative string, isDir, skipReleases bool, runtimeDependencies ...bool) bool {
 	path := filepath.ToSlash(relative)
+	keepRuntimeDependencies := len(runtimeDependencies) > 0 && runtimeDependencies[0]
 	parts := strings.Split(path, "/")
 	for _, part := range parts {
-		if part == ".git" || part == "node_modules" || part == ".venv" {
+		if part == ".git" || part == "node_modules" && !keepRuntimeDependencies || part == ".venv" {
 			return true
 		}
+	}
+	if keepRuntimeDependencies {
+		return false
 	}
 	if skipReleases && (path == "releases" || strings.HasPrefix(path, "releases/") || path == "current") {
 		return true

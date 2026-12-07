@@ -15,6 +15,7 @@ import (
 
 	"fluxo/internal/database"
 	"fluxo/internal/safeinput"
+	"fluxo/internal/services/laravelgo"
 	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/processlog"
 	"fluxo/internal/syscmd"
@@ -320,7 +321,7 @@ func ReconcileServiceFiles(ctx context.Context) (int, error) {
 	for _, item := range records {
 		// Rust's exact role reconciliation owns both unit identities. Group
 		// expansion must not adopt a reserved ID or remove unexpected units.
-		if laravelrust.IsRole(item.managedKind) {
+		if laravelrust.IsRole(item.managedKind) || item.managedKind == laravelgo.SSRKind {
 			continue
 		}
 		installed, err := installedDaemonServiceNames(item.id)

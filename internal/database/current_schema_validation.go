@@ -78,6 +78,14 @@ func ValidateCurrentSchemaMode(ctx context.Context, q SchemaQueryer, collectAll 
 	if e != nil {
 		return e
 	}
+	missingGoDeployments, e := absentGoDeploymentSchema(ctx, q)
+	if e != nil {
+		return e
+	}
+	missingNativeQueue, e := absentNativeQueueSchema(ctx, q)
+	if e != nil {
+		return e
+	}
 	var rustIndex int
 	if err := q.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name COLLATE NOCASE='idx_rust_retained_deployments'").Scan(&rustIndex); err != nil {
 		return err
@@ -87,7 +95,7 @@ func ValidateCurrentSchemaMode(ctx context.Context, q SchemaQueryer, collectAll 
 			// Purely derived index, safe to create after base validation.
 			continue
 		}
-		if missingNetwork && siteNetworkObject(x.name) || wordpressCronTables == 0 && x.name == "wordpress_cron_settings" || missingGo && goToolchainObject(x.name) || missingRust && rustToolchainObject(x.name) {
+		if missingNetwork && siteNetworkObject(x.name) || wordpressCronTables == 0 && x.name == "wordpress_cron_settings" || missingGo && goToolchainObject(x.name) || missingGoDeployments && goDeploymentObject(x.name) || missingNativeQueue && nativeQueueObject(x.name) || missingRust && rustToolchainObject(x.name) {
 			continue
 		}
 		if err = compareSchemaObject(ctx, q, ref, x); err != nil {
@@ -130,7 +138,7 @@ func ValidateCurrentSchemaMode(ctx context.Context, q SchemaQueryer, collectAll 
 	// Inline uniqueness constraints are not named indexes; compare their
 	// ordered key columns separately, including expression and partial indexes.
 	for _, x := range objects {
-		if x.kind != "table" || missingNetwork && siteNetworkObject(x.name) || wordpressCronTables == 0 && x.name == "wordpress_cron_settings" || missingGo && goToolchainObject(x.name) || missingRust && rustToolchainObject(x.name) {
+		if x.kind != "table" || missingNetwork && siteNetworkObject(x.name) || wordpressCronTables == 0 && x.name == "wordpress_cron_settings" || missingGo && goToolchainObject(x.name) || missingGoDeployments && goDeploymentObject(x.name) || missingNativeQueue && nativeQueueObject(x.name) || missingRust && rustToolchainObject(x.name) {
 			continue
 		}
 		want, e := uniqueKeys(ctx, ref, x.name)

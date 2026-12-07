@@ -1,6 +1,8 @@
 <template>
   <SkeletonLoader v-if="loading" type="card" aria-label="Loading Laravel features" />
-  <LaravelFeaturesCard v-else-if="controls.length" :title="rust ? 'Laravel (Rust) Features' : 'Laravel (Go) Features'" :features="controls" @toggle="toggle" @check="checkScheduler" />
+  <LaravelFeaturesCard v-else-if="controls.length" :title="rust ? 'Laravel (Rust) Features' : 'Laravel (Go) Features'" :features="controls" @toggle="toggle" @check="checkScheduler" @configure="showQueueModal=true" />
+  <QueueWorkerModal v-model="showQueueModal" :site-id="siteId" :app-type="rust ? 'rust' : 'go'"
+    :enabled="state.queue_worker_enabled" :config="state.queue_worker_config" :environment-connection="state.queue_connection" @settled="workerSaved" />
 </template>
 
 <script setup lang="ts">
@@ -12,6 +14,7 @@ import { useToast } from '../composables/useToast';
 import type { CompiledLaravelFeatures, LaravelFeatureControl, LaravelFeatureId } from '../utils/laravelFeatures';
 import LaravelFeaturesCard from './LaravelFeaturesCard.vue';
 import SkeletonLoader from './SkeletonLoader.vue';
+import QueueWorkerModal from './QueueWorkerModal.vue';
 
 const props = defineProps<{ siteId: string; deploymentStatus?: string; rust?: boolean; initialFeatures?: CompiledLaravelFeatures }>();
 const emit = defineEmits<{ changed: [] }>();
@@ -22,6 +25,7 @@ const busy = ref(false);
 const loading = ref(true);
 const startingScheduler = ref(false);
 const checksStopped = ref(false);
+const showQueueModal = ref(false);
 let request = 0;
 let active = true;
 let generation = 0;
@@ -79,9 +83,10 @@ const controls = computed<LaravelFeatureControl[]>(() => {
     }
     if (features.scheduler_state === 'needs_review') scheduler.description = 'The scheduled job needs review before it can run.';
   }
-  add('queueWorker', 'Queue Worker', features.queue_worker_available || !!features.queue_worker_setup,
+  add('queueWorker', 'Queue Worker', (features.queue_worker_supported ?? features.queue_worker_available) || !!features.queue_worker_setup,
     features.queue_worker_enabled || !!features.queue_worker_setup);
   const worker = list.find(item => item.id === 'queueWorker');
+  if(worker) worker.configurable=!!(features.queue_worker_supported??features.queue_worker_available)&&!features.queue_worker_setup;
   if (worker && features.queue_worker_setup) {
     worker.description = features.queue_worker_setup === 'pending'
       ? 'Queue worker setup is still being checked.'
@@ -114,6 +119,10 @@ async function refresh() {
 async function toggle(feature: LaravelFeatureId, enabled: boolean) {
   const control = controls.value.find(control => control.id === feature && !control.disabled);
   if (!active || !control || (control.enabled === enabled && !control.pending)) return;
+  if (feature === 'queueWorker' && enabled) {
+    showQueueModal.value = true;
+    return;
+  }
   const siteId = props.siteId;
   const siteGeneration = generation;
   const current = () => active && siteId === props.siteId && siteGeneration === generation;
@@ -127,7 +136,7 @@ async function toggle(feature: LaravelFeatureId, enabled: boolean) {
         : feature === 'scheduler'
           ? enabled ? 'Enable the Laravel Scheduler? Cron jobs will run on the defined schedule.' : 'Disable the Laravel Scheduler? Cron jobs will stop running.'
           : props.rust ? enabled ? 'Enable the Laravel Rust queue worker?' : 'Disable the Laravel Rust queue worker? Queued jobs will wait until a worker starts.'
-          : enabled ? 'Enable the database queue worker?' : 'Disable the database queue worker? Queued jobs will wait until a worker starts.',
+          : enabled ? 'Enable the Laravel Go queue worker?' : 'Disable the Laravel Go queue worker? Queued jobs will wait until a worker starts.',
       confirmText: enabled ? 'Enable' : 'Disable',
       variant: feature === 'maintenance' ? enabled ? 'danger' : 'info' : enabled ? 'info' : 'danger',
     });
@@ -161,10 +170,17 @@ async function toggle(feature: LaravelFeatureId, enabled: boolean) {
   }
 }
 
+async function workerSaved() {
+  if (!active) return;
+  emit('changed');
+  await refresh();
+}
+
 watch(() => props.siteId, (_, previous) => {
   generation++;
   request++;
   busy.value = false;
+  showQueueModal.value = false;
   stopCheck();
   startingScheduler.value = false;
   checksStopped.value = false;
@@ -187,5 +203,5 @@ onActivated(() => {
   if (activated) void refresh();
   activated = true;
 });
-onDeactivated(() => { active = false; request++; generation++; busy.value = false; startingScheduler.value = false; stopCheck(); });
+onDeactivated(() => { active = false; request++; generation++; busy.value = false; showQueueModal.value = false; startingScheduler.value = false; stopCheck(); });
 </script>

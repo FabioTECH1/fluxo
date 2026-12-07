@@ -12,6 +12,7 @@ import (
 
 	"fluxo/internal/database"
 	"fluxo/internal/services/deploy"
+	"fluxo/internal/services/laravelgo"
 	"fluxo/internal/services/laravelrust"
 )
 
@@ -127,6 +128,18 @@ func (s *Server) handleRollbackDeployment() http.HandlerFunc {
 			domainMutationMu.Unlock()
 			if err != nil {
 				http.Error(w, "The selected Rust deployment could not be retained for rollback", http.StatusConflict)
+				return
+			}
+			enqueueRollback(siteID)
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if appType == laravelgo.AppType {
+			domainMutationMu.Lock()
+			err := laravelgo.EnqueueRollback(r.Context(), database.DB, siteID, depID)
+			domainMutationMu.Unlock()
+			if err != nil {
+				http.Error(w, "Could not prepare this Go rollback: "+err.Error(), http.StatusConflict)
 				return
 			}
 			enqueueRollback(siteID)

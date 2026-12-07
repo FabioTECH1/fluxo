@@ -625,6 +625,13 @@ export const apiClient = {
         invalidateCachePattern(`/api/v1/sites/${siteId}`);
         return result;
     },
+    async restartCompiledSite(siteId: string | number) {
+        const result = await cachedFetch(`/api/v1/sites/${siteId}/runtime/restart`, {method:'POST',body:JSON.stringify({})});
+        invalidateCachePattern(`/api/v1/sites/${siteId}/features`);
+        invalidateCachePattern(`/api/v1/sites/${siteId}/daemons`);
+        invalidateCachePattern('/api/v1/daemons');
+        return result;
+    },
     async toggleSiteQueueWorker(siteId: string | number, enable: boolean, settings?: any) {
         const action = enable ? 'enable' : 'disable';
         const result = await cachedFetch(`/api/v1/sites/${siteId}/features/queue-worker/${action}`, {
@@ -632,6 +639,7 @@ export const apiClient = {
             body: enable ? JSON.stringify(settings || {}) : undefined,
         });
         invalidateCachePattern(`/api/v1/sites/${siteId}/features`);
+        invalidateCachePattern(`/api/v1/sites/${siteId}/env`);
         invalidateCachePattern(`/api/v1/sites/${siteId}/daemons`);
         invalidateCachePattern('/api/v1/daemons');
         return result;

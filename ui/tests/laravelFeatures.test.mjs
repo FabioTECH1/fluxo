@@ -17,8 +17,16 @@ const core = () => ({ laravel_detected: true, laravel_version: 'v12.2.0', schedu
   queue_worker_available: true, maintenance_available: true, scheduler_enabled: false,
   queue_worker_enabled: false, in_maintenance: false, nightwatch_enabled: false,
   horizon_enabled: false, octane_enabled: false });
+const nativeSettings=(connection,extra={})=>({connection,queues:'',concurrency:1,sleep_seconds:3,max_jobs:0,max_time_seconds:0,...extra});
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
-const appButton = { props:['disabled'], emits:['click'], setup:(props,{slots,emit})=>()=>vue.h('button',{disabled:props.disabled,onClick:()=>emit('click')},slots.default?.()) };
+const appButton = { props:['disabled','loading','to'], emits:['click'], setup:(props,{slots,emit})=>()=>vue.h(props.to?'a':'button',{href:props.to,disabled:props.disabled||props.loading,onClick:()=>emit('click')},slots.default?.()) };
+const queueModalShell={props:['modelValue','confirmDisabled','loading','title','confirmText'],emits:['submit'],setup:(p,{slots,emit})=>()=>p.modelValue?vue.h('section',{'data-queue-modal':true},[p.title,slots.default?.(),vue.h('button',{'data-start-worker':true,disabled:p.confirmDisabled||p.loading,onClick:()=>emit('submit')},p.confirmText)]):null};
+async function queueModal(api,toasts=[]) {
+  return component('components/QueueWorkerModal.vue',{
+    '../api/client':{apiClient:api},'../composables/useToast':{useToast:()=>({addToast:(...args)=>toasts.push(args)})},
+    './BaseModal.vue':queueModalShell,'./FormGroup.vue':box,'./ToggleSwitch.vue':box,'./AppButton.vue':appButton,
+  });
+}
 
 async function fixture(t, initial = core()) {
   let id = '4', state = { ...initial }, approval = true;
@@ -236,7 +244,7 @@ test('actual overview uses the extracted PHP controller and resets it when switc
 });
 
 async function goFixture(t, initial = core(), rust = false, options = {}) {
-  let features = {...initial}, approval = true;
+  let features = {queue_connection:'database',...initial}, approval = true;
   const calls = [], confirmations = [], toasts = [], changed = [];
   const props = vue.reactive({siteId:'7',deploymentStatus:'success',...options.props});
   const visible = vue.ref(true);
@@ -246,8 +254,9 @@ async function goFixture(t, initial = core(), rust = false, options = {}) {
   }
   const Toggle = (await import(await loadVue(new URL('../src/components/ToggleSwitch.vue', import.meta.url)))).default;
   const Card = await component('components/LaravelFeaturesCard.vue', { './ToggleSwitch.vue': Toggle, './AppButton.vue': appButton });
+  const Queue=await queueModal(api,toasts);
   const Go = await component('components/LaravelGoFeatures.vue', {
-    '../api/client':{apiClient:api},'./LaravelFeaturesCard.vue':Card,'./SkeletonLoader.vue':box,
+    '../api/client':{apiClient:api},'./LaravelFeaturesCard.vue':Card,'./SkeletonLoader.vue':box,'./QueueWorkerModal.vue':Queue,
     '../composables/useConfirm':{useConfirm:()=>({confirm:async options=>{confirmations.push(options);return approval;}})},
     '../composables/useToast':{useToast:()=>({addToast:(...args)=>toasts.push(args)})},
   });
@@ -255,6 +264,7 @@ async function goFixture(t, initial = core(), rust = false, options = {}) {
   app.mount(h.root);t.after(()=>app.unmount());await settle();
   const switches=()=>h.all().filter(n=>n.props.role==='switch');
   return {h,api,props,visible,Card,switches,calls,confirmations,toasts,changed,
+    saveQueue:async()=>{h.find(n=>n.props['data-start-worker']).props.onClick();await settle();},
     approve:value=>{approval=value;},state:value=>{features=value;}};
 }
 
@@ -269,13 +279,14 @@ test('Go uses the shared switches and sends native feature requests after confir
   assert.doesNotMatch(f.h.text(), /Scheduler|Horizon|Nightwatch|Octane/);
   f.switches()[0].props.onClick();
   await settle();
+  await f.saveQueue();
   f.switches()[1].props.onClick();
   await settle();
-  assert.deepEqual(f.calls.filter(([kind])=>kind!=='read'), [['QueueWorker', '7', true, {}], ['Maintenance', '7', true]]);
+  assert.deepEqual(f.calls.filter(([kind])=>kind!=='read'), [['QueueWorker', '7', true, nativeSettings('database')], ['Maintenance', '7', true]]);
   assert.equal(f.switches()[0].props['aria-checked'], true);
   assert.equal(f.switches()[1].props['aria-checked'], true);
-  assert.equal(f.confirmations.length,2);
-  assert.equal(f.confirmations[1].variant,'danger');
+  assert.equal(f.confirmations.length,1);
+  assert.equal(f.confirmations[0].variant,'danger');
   assert.ok(f.toasts.every(([,type])=>type==='success'));
 });
 
@@ -773,7 +784,9 @@ test('Go and Rust keep unavailable queue workers hidden and supported workers vi
     assert.equal(f.switches()[0].props['aria-label'],'Queue Worker');
     assert.equal(f.switches()[0].props.disabled,false);
     f.switches()[0].props.onClick();await settle();
-    assert.deepEqual(f.calls.find(([kind])=>kind==='QueueWorker'),['QueueWorker','7',true,{}]);
+    f.state({queue_worker_available:true,queue_worker_enabled:false,queue_connection:'database'});
+    f.h.button('Check again').props.onClick();await settle();await f.saveQueue();
+    assert.deepEqual(f.calls.find(([kind])=>kind==='QueueWorker'),['QueueWorker','7',true,nativeSettings('database')]);
   });
 });
 
@@ -796,7 +809,7 @@ test('Go and Rust overview fetch features during initial loading and render them
     const Toggle=(await import(await loadVue(new URL('../src/components/ToggleSwitch.vue',import.meta.url)))).default;
     const Card=await component('components/LaravelFeaturesCard.vue',{'./ToggleSwitch.vue':Toggle,'./AppButton.vue':appButton});
     const Go=await component('components/LaravelGoFeatures.vue',{
-      '../api/client':{apiClient:api},'./LaravelFeaturesCard.vue':Card,'./SkeletonLoader.vue':box,
+      '../api/client':{apiClient:api},'./LaravelFeaturesCard.vue':Card,'./SkeletonLoader.vue':box,'./QueueWorkerModal.vue':box,
       '../composables/useConfirm':{useConfirm:()=>({confirm:async()=>true})},
       '../composables/useToast':{useToast:()=>({addToast(){}})},
     });
@@ -866,6 +879,15 @@ test('untouched Rust creation follows fresh defaults, explicit choices survive a
   assert.equal(f.radio('laravel-rust').props.disabled,true,'failed refresh must not revive cached readiness');
 });
 
+test('the first ready Rust compiler is preselected for new sites and later installs keep its default',async t=>{
+  const f=await compilerCreationFixture(t);
+  f.status.value={ready:true,cpus:2,default_version:'1.100.1',installed:[{version:'1.100.1',ready:true,default:true}]};await settle();
+  await f.choose('laravel-rust');assert.equal(f.selected(),'1.100.1');
+  f.status.value={...f.status.value,installed:[{version:'1.101.0',ready:true,default:false},...f.status.value.installed]};await settle();
+  assert.equal(f.selected(),'1.100.1','installing another compiler must not change the default selection');
+  await f.submit();assert.equal(f.payloads[0].rust_version,'1.100.1');
+});
+
 test('Go external and managed same-patch choices stay distinct on the wire',async t=>{
   const info={...goCreationInfo(),compilers:[{version:'go1.27.3',source:'configured',default:true,ready:true},{version:'go1.27.3',source:'managed',default:false,ready:true},{version:'go1.27.2',source:'managed',default:false,ready:false}]};
   const f=await compilerCreationFixture(t,info);await f.choose('laravel-go');assert.equal(f.selected(),'configured:go1.27.3');
@@ -923,3 +945,120 @@ test('reopened Rust dialog keeps the current diagnostic when an older request re
  assert.equal(f.h.text().includes('Previous opening diagnostic'),false);
  assert.equal(f.radio('laravel-rust').props.disabled,true);
 });
+
+function selectQueue(h, value) {
+  const select=h.find(n=>n.props.id==='queue-worker-connection');
+  select[Object.getOwnPropertySymbols(select).find(key=>key.description==='_assign')](value);
+}
+
+for (const rust of [false,true]) {
+  for (const connection of ['database','redis','sqs']) {
+    test(`${rust?'Rust':'Go'} queue modal explains the env change and permits ${connection} from sync`,async t=>{
+      const f=await goFixture(t,{queue_worker_supported:true,queue_worker_available:false,queue_worker_enabled:false,queue_connection:'sync'},rust);
+      assert.equal(f.switches().length,1);
+      assert.doesNotMatch(f.h.text(),/QUEUE_CONNECTION|Current connection/,'no connection warning under the toggle');
+      f.switches()[0].props.onClick();await settle();
+      selectQueue(f.h,connection);await settle();
+      assert.match(f.h.text(),new RegExp(`QUEUE_CONNECTION=${connection}.*in your.*\\.env.*start the worker`));
+      assert.match(f.h.text(),new RegExp(`Current connection: sync\\. Saving will change it to ${connection}`));
+      assert.equal(f.h.find(n=>n.props['data-start-worker']).props.disabled,false,'the notice does not block enabling');
+      assert.equal(f.h.find(n=>n.props.id==='queue-worker-processes'),undefined,'PHP flags are not exposed for native commands');
+      assert.doesNotMatch(f.h.text(),/Custom connection|Beanstalkd/);
+      assert.ok(f.h.find(n=>n.props.id==='queue-worker-concurrency'));
+      await f.saveQueue();
+      assert.deepEqual(f.calls.find(([kind])=>kind==='QueueWorker'),['QueueWorker','7',true,nativeSettings(connection)]);
+      assert.equal(f.switches()[0].props['aria-checked'],true);
+      assert.deepEqual(f.toasts,[['Queue Worker enabled','success']]);
+    });
+  }
+}
+
+test('queue modal notices follow refreshed env values without replacing the chosen connection',async t=>{
+  const f=await goFixture(t,{queue_worker_supported:true,queue_worker_available:true,queue_connection:'database'});
+  f.switches()[0].props.onClick();await settle();selectQueue(f.h,'redis');await settle();
+  f.state({queue_worker_supported:true,queue_worker_available:true,queue_connection:'sqs'});
+  f.h.button('Check again').props.onClick();await settle();
+  assert.match(f.h.text(),/Current connection: sqs\. Saving will change it to redis/);
+  assert.match(f.h.text(),/QUEUE_CONNECTION=redis/);
+  assert.equal(f.h.find(n=>n.props['data-start-worker']).props.disabled,false);
+  await f.saveQueue();
+  assert.deepEqual(f.calls.find(([kind])=>kind==='QueueWorker'),['QueueWorker','7',true,nativeSettings('redis')]);
+});
+
+test('failed queue status reads are informational and server failures refresh actual feature state',async t=>{
+  const f=await goFixture(t,{queue_worker_supported:true,queue_worker_available:false,queue_connection:'sync'},true);
+  f.api.getSiteFeatures=async()=>{throw Error('Unavailable');};
+  f.switches()[0].props.onClick();await settle();
+  assert.equal(f.h.find(n=>n.props['data-start-worker']).props.disabled,false);
+  const attempted=[];
+  f.api.toggleSiteQueueWorker=async(...args)=>{attempted.push(args);throw Error('Worker startup failed; previous setting restored');};
+  f.api.getSiteFeatures=async()=>({queue_worker_supported:true,queue_worker_available:false,queue_connection:'sync',queue_worker_enabled:false});
+  await f.saveQueue();
+  assert.deepEqual(attempted,[['7',true,nativeSettings('database')]]);
+  assert.equal(f.switches()[0].props['aria-checked'],false);
+  assert.deepEqual(f.changed,['7']);
+  assert.equal(f.toasts.some(([,kind])=>kind==='success'),false);
+  assert.match(f.toasts.at(-1)[0],/previous setting restored/);
+});
+
+test('queue reads and saves from a previous site cannot alter the new modal or display success',async t=>{
+  const f=await goFixture(t,{queue_worker_supported:true,queue_worker_available:true,queue_connection:'database'});
+  const oldRead=deferred(),oldSave=deferred();
+  f.api.getSiteFeatures=()=>oldRead.promise;
+  f.api.toggleSiteQueueWorker=()=>oldSave.promise;
+  f.switches()[0].props.onClick();await settle();selectQueue(f.h,'redis');await settle();
+  await f.saveQueue();
+  const current={queue_worker_supported:true,queue_worker_available:false,queue_connection:'sync',queue_worker_enabled:false};
+  f.api.getSiteFeatures=async()=>current;
+  f.props.siteId='8';await settle();f.switches()[0].props.onClick();await settle();
+  oldRead.resolve({queue_worker_supported:true,queue_connection:'sqs'});oldSave.resolve();await settle();
+  assert.match(f.h.text(),/Current connection: sync/);
+  assert.match(f.h.text(),/QUEUE_CONNECTION=database/);
+  assert.equal(f.h.find(n=>n.props['data-start-worker']).props.disabled,false);
+  assert.deepEqual(f.toasts,[]);assert.deepEqual(f.changed,[]);
+});
+
+for (const connection of ['database','redis','sqs']) {
+  test(`PHP queue modal names the ${connection} env change and retains its worker settings`,async t=>{
+    const calls=[],toasts=[];
+    const Queue=await queueModal({toggleSiteQueueWorker:async(...args)=>calls.push(args)},toasts);
+    const h=host(),props=vue.reactive({modelValue:true,siteId:'4',enabled:true,config:{connection:'redis',processes:2,queues:'high,default',tries:5}});
+    const app=h.renderer.createApp({render:()=>vue.h(Queue,{...props,'onUpdate:modelValue':value=>props.modelValue=value})});
+    app.mount(h.root);t.after(()=>app.unmount());await settle();selectQueue(h,connection);await settle();
+    assert.match(h.text(),new RegExp(`QUEUE_CONNECTION=${connection}.*in your.*\\.env.*restart the worker`));
+    assert.doesNotMatch(h.text(),/Your app will restart/);
+    assert.ok(h.find(n=>n.props.id==='queue-worker-processes'));
+    assert.match(h.text(),/Advanced settings|Custom connection/);
+    assert.equal(h.find(n=>n.props['data-start-worker']).props.disabled,false);
+    h.find(n=>n.props['data-start-worker']).props.onClick();await settle();
+    assert.deepEqual(calls,[['4',true,{connection,queues:'high,default',processes:2,sleep_seconds:3,tries:5,timeout_seconds:60,backoff_seconds:0,memory_mb:128,max_time_seconds:3600,force:false}]]);
+    assert.deepEqual(toasts,[['Queue Worker updated','success']]);
+  });
+}
+
+for(const rust of [false,true]) {
+ test(`${rust?'Rust':'Go'} shares queue settings controls and reopens the saved configuration`,async t=>{
+  const saved=nativeSettings('redis',{queues:'high,default',concurrency:3,sleep_seconds:2,max_jobs:500,max_time_seconds:1200});
+  const f=await goFixture(t,{queue_worker_supported:true,queue_worker_available:true,queue_worker_enabled:true,queue_connection:'redis',queue_worker_config:saved},rust);
+  f.h.button('Configure worker').props.onClick();await settle();
+  assert.match(f.h.text(),/Configure Queue Worker/);
+  const input=id=>f.h.find(n=>n.props.id===id);
+  const assign=(id,value)=>{const node=input(id);node[Object.getOwnPropertySymbols(node).find(key=>key.description==='_assign')](value);};
+  assert.equal(input('queue-worker-queues').value,'high,default');
+  assert.equal(input('queue-worker-concurrency').value,3);
+  assert.equal(input('queue-worker-tries'),undefined);
+  assert.equal(input('queue-worker-timeout'),undefined);
+  f.h.button('Advanced settings').props.onClick();await settle();
+  assert.equal(input('queue-worker-max-jobs').value,500);
+  assert.equal(input('queue-worker-max-time').value,1200);
+  assert.equal(input('queue-worker-backoff'),undefined);
+  assert.equal(input('queue-worker-memory'),undefined);
+  assign('queue-worker-concurrency',0);await settle();
+  assert.equal(f.h.find(n=>n.props['data-start-worker']).props.disabled,true);
+  assign('queue-worker-concurrency',4);assign('queue-worker-max-jobs',1000);await settle();
+  assert.equal(f.h.find(n=>n.props['data-start-worker']).props.disabled,false);
+  await f.saveQueue();
+  assert.deepEqual(f.calls.find(([kind])=>kind==='QueueWorker'),['QueueWorker','7',true,{...saved,concurrency:4,max_jobs:1000}]);
+  assert.deepEqual(f.toasts,[['Queue Worker updated','success']]);
+ });
+}

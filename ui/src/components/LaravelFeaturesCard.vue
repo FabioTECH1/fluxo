@@ -6,6 +6,8 @@
         <ToggleSwitch :model-value="feature.enabled"
           :label="feature.label" label-position="left" :description="feature.description"
           :disabled="feature.disabled || feature.pending" @update:model-value="emit('toggle', feature.id, $event)" />
+        <AppButton v-if="feature.configurable && feature.enabled && !feature.pending" class="mt-2" variant="secondary" size="sm"
+          :disabled="feature.disabled" @click="emit('configure',feature.id)">Configure worker</AppButton>
         <div v-if="feature.pending" class="mt-2 flex flex-wrap gap-2">
           <AppButton v-if="feature.checkPending" variant="secondary" size="sm" :disabled="feature.disabled"
             @click="emit('check', feature.id)">Check status</AppButton>
@@ -22,5 +24,5 @@ import ToggleSwitch from './ToggleSwitch.vue';
 import AppButton from './AppButton.vue';
 import type { LaravelFeatureControl, LaravelFeatureId } from '../utils/laravelFeatures';
 withDefaults(defineProps<{ features: LaravelFeatureControl[]; title?: string }>(), { title: 'Laravel Features' });
-const emit = defineEmits<{ toggle: [feature: LaravelFeatureId, enabled: boolean]; check: [feature: LaravelFeatureId] }>();
+const emit = defineEmits<{ toggle: [feature: LaravelFeatureId, enabled: boolean]; check: [feature: LaravelFeatureId]; configure:[feature:LaravelFeatureId] }>();
 </script>

@@ -51,3 +51,21 @@ func TestQueueConnectionReadsOnlyBoundedRegularEnvironment(t *testing.T) {
 		})
 	}
 }
+
+func TestQueueConnectionUsesFrameworkDuplicateAndExpansionRules(t *testing.T) {
+	for _, tc := range []struct{ content, want string }{
+		{"QUEUE_CONNECTION=sync\nQUEUE_CONNECTION=redis\n", "redis"},
+		{"DRIVER=sqs\nQUEUE_CONNECTION=${DRIVER}\n", "sqs"},
+		{"CUSTOM=\"first\nQUEUE_CONNECTION=sqs\nlast\"\nQUEUE_CONNECTION=database\n", "database"},
+		{"QUEUE_CONNECTION=redis # comment\n", "redis"},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(tc.content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := QueueConnection(dir)
+		if err != nil || got != tc.want {
+			t.Fatalf("connection %q, error %v; want %q", got, err, tc.want)
+		}
+	}
+}

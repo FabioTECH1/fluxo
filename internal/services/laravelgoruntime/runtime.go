@@ -25,11 +25,30 @@ var runtimeMu sync.Mutex
 var generateRoleUnit = daemon.GenerateServiceFile
 var reloadRoleUnits = daemon.Reload
 var removeRoleUnit = daemon.Delete
+var stopRole = daemon.Stop
+var startStoppedRole = daemon.Start
 var observeRustWorker = daemon.ObserveRustWorker
 var isRoleActive = daemon.IsActive
 var enableAndStartRole = daemon.EnableAndStart
 var waitRoleHealthy = daemon.WaitHealthy
 var checkRustWorker = verifyRustWorker
+var checkGoWorker = verifyGoWorker
+var readQueueConnection = Site.QueueConnection
+var goWorkerCapabilities = laravelgo.DetectCapabilities
+var queuePreflight = RunCommand
+var checkGoSSR = CheckGoSSR
+var preflightGoSSR = PreflightGoSSRStart
+
+func AsyncQueueConnection(connection string) bool {
+	return connection == "database" || connection == "redis" || connection == "sqs"
+}
+
+func (s Site) QueueConnection() (string, error) {
+	if s.AppType == laravelrust.AppType {
+		return laravelrust.EnvValue(s.Path, "QUEUE_CONNECTION")
+	}
+	return laravelgo.QueueConnection(s.Path)
+}
 
 func lookupRole(siteID int, kind string) (id, count int, err error) {
 	err = database.DB.QueryRow("SELECT COUNT(*),COALESCE(MIN(id),0) FROM daemons WHERE site_id=? AND managed_kind=?", siteID, kind).Scan(&count, &id)
@@ -200,7 +219,14 @@ func checkRustRole(ctx context.Context, siteID int, config Site, id int, kind, s
 		siteID, kind, id, siteID, kind, status).Scan(&command, &directory, &user, &instances, &start, &stop, &signal, &restart, &count); err != nil {
 		return false, false, false, err
 	}
-	if count != 1 || command != laravelrust.Command(config.Path, config.Port, kind == laravelrust.QueueKind) ||
+	expected := laravelrust.Command(config.Path, config.Port, false)
+	if kind == laravelrust.QueueKind {
+		if _, _, err := ParseWorkerCommand(config, command); err != nil {
+			return false, false, false, err
+		}
+		expected = command
+	}
+	if count != 1 || command != expected ||
 		directory != config.ArtifactPath() || user != "fluxo" || instances != 1 || start != 1 || stop != 60 || signal != "SIGTERM" || restart != 1 {
 		return false, false, false, errors.New("Rust service no longer matches its owned configuration")
 	}
@@ -341,12 +367,28 @@ func ensureRole(ctx context.Context, siteID int, config Site, worker bool) (int,
 	if count > 1 {
 		return 0, false, fmt.Errorf("duplicate managed %s processes require reconciliation", config.Label())
 	}
-	command := laravelgo.Command(config.Path, config.Port, worker)
+	command := laravelgo.Command(config.Path, config.Port, false)
 	directory := config.Path
 	if config.AppType == laravelrust.AppType {
-		command = laravelrust.Command(config.Path, config.Port, worker)
-		// The pointer is created before the service is started.
+		command = laravelrust.Command(config.Path, config.Port, false)
 		directory = config.ArtifactPath()
+	}
+	if worker {
+		settings, err := LoadQueueSettings(siteID)
+		if err != nil {
+			return 0, false, err
+		}
+		connection := ""
+		if config.AppType == laravelgo.AppType {
+			connection, err = readQueueConnection(config)
+			if err != nil {
+				return 0, false, err
+			}
+		}
+		command, err = WorkerCommand(config, connection, settings)
+		if err != nil {
+			return 0, false, err
+		}
 	}
 	created := false
 	if count == 0 {
@@ -389,7 +431,25 @@ VALUES(?,?,?,?,?,'fluxo',1,?,1,60,'SIGTERM',1)`, siteID, name, kind, command, di
 				return 0, false, err
 			}
 		} else if present {
+			if worker {
+				var current string
+				if err := database.DB.QueryRowContext(ctx, "SELECT command FROM daemons WHERE id=?", id).Scan(&current); err != nil {
+					return 0, false, err
+				}
+				if current != command {
+					return reconfigureWorkerRole(ctx, siteID, config, id, current, command, status, active)
+				}
+			}
 			return id, false, nil
+		}
+	}
+	if worker && !created && config.AppType == laravelgo.AppType {
+		var current, status string
+		if err := database.DB.QueryRowContext(ctx, "SELECT command,status FROM daemons WHERE id=?", id).Scan(&current, &status); err != nil {
+			return 0, false, err
+		}
+		if current != command {
+			return reconfigureWorkerRole(ctx, siteID, config, id, current, command, status, isRoleActive(ctx, id))
 		}
 	}
 	if _, err := database.DB.Exec(`UPDATE daemons SET command=?,directory=?,user='fluxo',instances=1,
@@ -416,8 +476,50 @@ start_seconds=1,stop_seconds=60,stop_signal='SIGTERM',restart_on_deploy=1 WHERE 
 }
 
 func StartRoles(ctx context.Context, siteID int) error {
+	return restartRoles(ctx, siteID, true)
+}
+
+func RestartApplication(ctx context.Context, siteID int) error {
+	return restartRoles(ctx, siteID, false)
+}
+
+func refreshGoWorkerConnection(ctx context.Context, siteID int, config Site) error {
+	id, count, err := findRole(siteID, laravelgo.QueueKind)
+	if err != nil || count == 0 {
+		return err
+	}
+	if count != 1 {
+		return errors.New("duplicate managed Laravel Go processes require reconciliation")
+	}
+	connection, err := readQueueConnection(config)
+	if err != nil {
+		return err
+	}
+	settings, err := LoadQueueSettings(siteID)
+	if err != nil {
+		return err
+	}
+	wanted, err := WorkerCommand(config, connection, settings)
+	if err != nil {
+		return err
+	}
+	var current string
+	if err := database.DB.QueryRowContext(ctx, "SELECT command FROM daemons WHERE id=? AND site_id=? AND managed_kind=?", id, siteID, laravelgo.QueueKind).Scan(&current); err != nil {
+		return err
+	}
+	if current == wanted {
+		return nil
+	}
+	_, _, err = ensureRole(ctx, siteID, config, true)
+	return err
+}
+
+func restartRoles(ctx context.Context, siteID int, includeWorker bool) error {
 	config, err := Load(siteID)
 	if err != nil {
+		return err
+	}
+	if err := preflightGoSSR(ctx, siteID, config); err != nil {
 		return err
 	}
 	if config.AppType == laravelrust.AppType {
@@ -425,6 +527,22 @@ func StartRoles(ctx context.Context, siteID int) error {
 		defer runtimeMu.Unlock()
 		if err := reconcileRustWorker(ctx, siteID, config); err != nil {
 			return err
+		}
+	}
+	if includeWorker && config.AppType == laravelgo.AppType {
+		if err := refreshGoWorkerConnection(ctx, siteID, config); err != nil {
+			return err
+		}
+	}
+	if includeWorker && config.AppType == laravelrust.AppType {
+		enabled, err := RoleEnabled(siteID, laravelrust.QueueKind)
+		if err != nil {
+			return err
+		}
+		if enabled {
+			if _, _, err := ensureRole(ctx, siteID, config, true); err != nil {
+				return err
+			}
 		}
 	}
 	app, _ := config.Kinds()
@@ -436,7 +554,13 @@ func StartRoles(ctx context.Context, siteID int) error {
 	if err != nil {
 		return err
 	}
+	if err := StartGoSSR(ctx, siteID, config); err != nil {
+		return err
+	}
 	for _, id := range ids {
+		if !includeWorker && id != appID {
+			continue
+		}
 		if err := daemon.Enable(ctx, id); err != nil {
 			return err
 		}
@@ -460,6 +584,9 @@ func StopRoles(ctx context.Context, siteID int) error {
 	if err != nil {
 		return err
 	}
+	if err := checkGoSSR(ctx, siteID, config); err != nil {
+		return err
+	}
 	if config.AppType == laravelrust.AppType {
 		runtimeMu.Lock()
 		defer runtimeMu.Unlock()
@@ -480,12 +607,15 @@ func StopRoles(ctx context.Context, siteID int) error {
 			return err
 		}
 	}
-	return nil
+	return StopGoSSR(ctx, siteID, config)
 }
 
 func DisableRoles(ctx context.Context, siteID int) error {
 	config, err := Load(siteID)
 	if err != nil {
+		return err
+	}
+	if err := checkGoSSR(ctx, siteID, config); err != nil {
 		return err
 	}
 	if config.AppType == laravelrust.AppType {
@@ -504,7 +634,7 @@ func DisableRoles(ctx context.Context, siteID int) error {
 			return err
 		}
 	}
-	return nil
+	return DisableGoSSR(ctx, siteID, config)
 }
 
 func EnsureApp(ctx context.Context, siteID int) error {
@@ -514,6 +644,9 @@ func EnsureApp(ctx context.Context, siteID int) error {
 	if err != nil {
 		return err
 	}
+	if err := preflightGoSSR(ctx, siteID, config); err != nil {
+		return err
+	}
 	if err := reconcileRustWorker(ctx, siteID, config); err != nil {
 		return err
 	}
@@ -521,12 +654,21 @@ func EnsureApp(ctx context.Context, siteID int) error {
 	return err
 }
 
-func SetWorker(ctx context.Context, siteID int, enabled bool) error {
+func SetWorker(ctx context.Context, siteID int, enabled bool, expectedConnection ...string) error {
 	runtimeMu.Lock()
 	defer runtimeMu.Unlock()
 	config, err := Load(siteID)
 	if err != nil {
 		return err
+	}
+	if err := preflightGoSSR(ctx, siteID, config); err != nil {
+		return err
+	}
+	if enabled && len(expectedConnection) > 0 && expectedConnection[0] != "" {
+		connection, err := readQueueConnection(config)
+		if err != nil || !AsyncQueueConnection(connection) || connection != expectedConnection[0] {
+			return errors.New("the queue connection changed; review the app environment before starting the worker")
+		}
 	}
 	if err := reconcileRustWorker(ctx, siteID, config); err != nil {
 		return err
@@ -542,7 +684,14 @@ func SetWorker(ctx context.Context, siteID int, enabled bool) error {
 			return err
 		}
 		if config.AppType == laravelrust.AppType {
-			if _, _, _, err := observeRustWorker(ctx, id, laravelrust.Command(config.Path, config.Port, true), config.ArtifactPath()); err != nil {
+			var command string
+			if err := database.DB.QueryRowContext(ctx, "SELECT command FROM daemons WHERE id=?", id).Scan(&command); err != nil {
+				return err
+			}
+			if _, _, err := ParseWorkerCommand(config, command); err != nil {
+				return err
+			}
+			if _, _, _, err := observeRustWorker(ctx, id, command, config.ArtifactPath()); err != nil {
 				return err
 			}
 		}
@@ -556,16 +705,27 @@ func SetWorker(ctx context.Context, siteID int, enabled bool) error {
 		if err := checkRustWorker(ctx, config); err != nil {
 			return err
 		}
-	} else {
-		capabilities, err := laravelgo.DetectCapabilities(laravelgo.RuntimePath(config.Path))
-		if err != nil || !capabilities.QueueWorker {
-			return errors.New("deploy a Laravel Go app with a queue worker command first")
-		}
-		if _, err := RunCommand(ctx, config, "migrate:status"); err != nil {
+	} else if err := checkGoWorker(ctx, config); err != nil {
+		return err
+	}
+	return startWorker(ctx, siteID, config)
+}
+
+func verifyGoWorker(ctx context.Context, config Site) error {
+	capabilities, err := goWorkerCapabilities(laravelgo.RuntimePath(config.Path))
+	if err != nil || !capabilities.QueueWorker {
+		return errors.New("deploy a Laravel Go app with a queue worker command first")
+	}
+	connection, err := readQueueConnection(config)
+	if err != nil || !AsyncQueueConnection(connection) {
+		return errors.New("configure database, redis or sqs before enabling the Go queue worker")
+	}
+	if connection == "database" {
+		if _, err := queuePreflight(ctx, config, "migrate:status"); err != nil {
 			return errors.New("Laravel Go database preflight failed")
 		}
 	}
-	return startWorker(ctx, siteID, config)
+	return nil
 }
 
 func verifyRustWorker(ctx context.Context, config Site) error {
@@ -578,7 +738,7 @@ func verifyRustWorker(ctx context.Context, config Site) error {
 		return errors.New("deploy a Laravel Rust app with a queue worker command first")
 	}
 	connection, err := laravelrust.EnvValue(config.Path, "QUEUE_CONNECTION")
-	if err != nil || (connection != "database" && connection != "redis" && connection != "sqs") {
+	if err != nil || !AsyncQueueConnection(connection) {
 		return errors.New("configure an asynchronous Rust queue connection before enabling the worker")
 	}
 	if connection == "database" {

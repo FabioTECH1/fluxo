@@ -40,6 +40,8 @@ A plan selects:
 
 File backups include persistent application and configuration content while excluding Git metadata, rebuildable Node dependencies and Python `.venv` directories, caches, logs, and old release directories. Database artifacts are created separately for every selected database.
 
+For Laravel Go and Rust, backups retain the source, `.env`, uploads and the compiled releases selected by the app and Scheduler. Compiler download/build caches and unselected releases are excluded. If either selected release changes during the archive, the backup fails so it can be retried after deployment finishes. Restore the site with its matching runtime; later builds download or rebuild the excluded caches as needed.
+
 ### Password encryption
 
 Enable **Encrypt backup artifacts** to protect every site archive and database dump with OpenPGP symmetric AES-256 encryption. Enter your own password or use **Generate**. Fluxo encrypts the password in its local database so scheduled runs can use it, never returns it through the API, and removes plaintext temporary artifacts before upload. Existing plans and plans without a password remain unencrypted.

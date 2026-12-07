@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -220,5 +222,42 @@ func TestRemovalRestoresDirectoryWhenOperationCommitFails(t *testing.T) {
 	}
 	if err := m.applyPlan(ctx, op, p); err == nil || !restored {
 		t.Fatalf("expected removal commit failure and a restoration: %v", err)
+	}
+}
+
+func TestRemovalReviewRetainsPendingRollbackAndAcceptedScheduler(t *testing.T) {
+	for _, kind := range []string{"rollback", "scheduler"} {
+		t.Run(kind, func(t *testing.T) {
+			m := removalManager(t)
+			insertTestSite(t, laravelgo.Selection{Source: "configured", Version: "go1.27.4"})
+			if _, err := database.DB.Exec(`INSERT INTO deployments(id,site_id,status,commit_hash) VALUES(11,1,'success','retained');INSERT INTO go_deployment_compilers(deployment_id,version,verified) VALUES(11,'go1.27.2',1)`); err != nil {
+				t.Fatal(err)
+			}
+			explanation := "pending or running rollback"
+			if kind == "rollback" {
+				if _, err := database.DB.Exec(`INSERT INTO deployments(id,site_id,status,trigger_source) VALUES(12,1,'pending','rollback');INSERT INTO go_rollback_targets(deployment_id,target_id) VALUES(12,11)`); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var path string
+				if err := database.DB.QueryRow("SELECT path FROM sites WHERE id=1").Scan(&path); err != nil {
+					t.Fatal(err)
+				}
+				release := filepath.Join(path, ".fluxo-go/releases/20261206000000-11")
+				if err := os.MkdirAll(release, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(release, "app"), []byte("inert accepted fixture"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("releases/20261206000000-11", laravelgo.SchedulerPath(path)); err != nil {
+					t.Fatal(err)
+				}
+				explanation = "accepted Scheduler release"
+			}
+			if _, err := m.Review(t.Context(), ReviewRequest{Action: "remove", Version: removalVersion}); err == nil || !strings.Contains(err.Error(), explanation) {
+				t.Fatalf("wrong retention refusal: %v", err)
+			}
+		})
 	}
 }
