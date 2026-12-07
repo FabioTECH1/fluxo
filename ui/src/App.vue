@@ -85,56 +85,16 @@
 
     <!-- Top Navigation Header -->
     <header data-app-header v-if="$route.path !== '/login'" class="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 sticky top-0 z-40">
-      <div class="max-w-6xl mx-auto px-6 flex items-center justify-between h-16">
-        <div class="flex items-center md:space-x-8">
-          <!-- Logo -->
-          <router-link to="/overview" class="flex items-center space-x-2 md:mr-12">
-            <img src="/logo.png" alt="fluxo" class="h-8 w-8 object-cover" />
-            <span class="font-bold tracking-tight text-lg">fluxo</span>
-          </router-link>
+      <div class="mx-auto flex h-16 items-center justify-between px-6 md:px-4">
+        <router-link to="/overview" class="flex shrink-0 items-center space-x-2 md:w-36 md:mr-2">
+          <img src="/logo.png" alt="" class="h-8 w-8 object-cover" />
+          <span class="font-bold tracking-tight text-lg">fluxo</span>
+        </router-link>
 
-          <!-- Nav Links (Desktop) -->
-          <nav class="hidden md:flex space-x-6 h-16 items-center">
-            <router-link to="/overview"
-              class="text-sm font-medium transition-all border-b-2 py-5 px-1 focus:outline-none"
-              :class="(route.path === '/overview' || route.path === '/') ? 'border-blue-600 text-blue-600 font-semibold' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-950 dark:hover:text-gray-200 hover:border-gray-300 dark:hover:border-gray-600'">
-              Overview
-            </router-link>
-            <router-link to="/sites"
-              class="text-sm font-medium transition-all border-b-2 py-5 px-1 focus:outline-none"
-              :class="route.path.startsWith('/sites') ? 'border-blue-600 text-blue-600 font-semibold' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-950 dark:hover:text-gray-200 hover:border-gray-300 dark:hover:border-gray-600'">
-              Sites
-            </router-link>
-            <router-link to="/storage"
-              class="text-sm font-medium transition-all border-b-2 py-5 px-1 focus:outline-none"
-              :class="route.path.startsWith('/storage') ? 'border-blue-600 text-blue-600 font-semibold' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-950 dark:hover:text-gray-200 hover:border-gray-300 dark:hover:border-gray-600'">
-              Storage
-            </router-link>
-            <router-link to="/processes"
-              class="text-sm font-medium transition-all border-b-2 py-5 px-1 focus:outline-none"
-              :class="route.path.startsWith('/processes') ? 'border-blue-600 text-blue-600 font-semibold' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-950 dark:hover:text-gray-200 hover:border-gray-300 dark:hover:border-gray-600'">
-              Processes
-            </router-link>
-            <router-link to="/runtime"
-              class="text-sm font-medium transition-all border-b-2 py-5 px-1 focus:outline-none"
-              :class="route.path.startsWith('/runtime') ? 'border-blue-600 text-blue-600 font-semibold' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-950 dark:hover:text-gray-200 hover:border-gray-300 dark:hover:border-gray-600'">
-              Runtime
-            </router-link>
-            <router-link to="/observe"
-              class="text-sm font-medium transition-all border-b-2 py-5 px-1 focus:outline-none"
-              :class="route.path.startsWith('/observe') ? 'border-blue-600 text-blue-600 font-semibold' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-950 dark:hover:text-gray-200 hover:border-gray-300 dark:hover:border-gray-600'">
-              Observe
-            </router-link>
-            <router-link to="/settings"
-              class="text-sm font-medium transition-all border-b-2 py-5 px-1 focus:outline-none"
-              :class="route.path.startsWith('/settings') ? 'border-blue-600 text-blue-600 font-semibold' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-950 dark:hover:text-gray-200 hover:border-gray-300 dark:hover:border-gray-600'">
-              Settings
-            </router-link>
-          </nav>
-        </div>
+        <div id="desktop-site-toolbar" ref="siteToolbarTarget" v-show="desktopSiteToolbar" class="hidden min-w-0 flex-1 pr-3 md:block"></div>
 
         <!-- Desktop Action Controls -->
-        <div class="hidden md:flex items-center space-x-4">
+        <div class="hidden shrink-0 items-center gap-3 md:flex">
           <!-- Server Status Indicator -->
           <span
             class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border border-blue-100 dark:border-blue-900/50">
@@ -175,7 +135,7 @@
           </span>
           
           <!-- Hamburger Button -->
-          <button @click="mobileMenuOpen = !mobileMenuOpen" class="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 focus:outline-none" aria-label="Open menu">
+          <button @click="mobileMenuOpen = !mobileMenuOpen" class="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 focus:outline-none" aria-controls="mobile-panel-navigation" :aria-expanded="mobileMenuOpen" :aria-label="mobileMenuOpen ? 'Close menu' : 'Open menu'">
             <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path v-if="!mobileMenuOpen" stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
               <path v-else stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -186,41 +146,12 @@
 
       <!-- Mobile Navigation Drawer -->
       <div v-show="mobileMenuOpen" class="md:hidden border-t border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 px-6 py-4 space-y-4 shadow-inner">
-        <nav class="flex flex-col space-y-2">
-          <router-link to="/overview" @click="mobileMenuOpen = false"
+        <nav id="mobile-panel-navigation" class="flex flex-col space-y-2" aria-label="Main navigation">
+          <router-link v-for="item in panelNavigation" :key="item.to" :to="item.to" @click="mobileMenuOpen = false"
             class="block px-3 py-2 rounded-md text-base font-medium transition-colors"
-            :class="(route.path === '/overview' || route.path === '/') ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-semibold' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'">
-            Overview
-          </router-link>
-          <router-link to="/sites" @click="mobileMenuOpen = false"
-            class="block px-3 py-2 rounded-md text-base font-medium transition-colors"
-            :class="route.path.startsWith('/sites') ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-semibold' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'">
-            Sites
-          </router-link>
-          <router-link to="/storage" @click="mobileMenuOpen = false"
-            class="block px-3 py-2 rounded-md text-base font-medium transition-colors"
-            :class="route.path.startsWith('/storage') ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-semibold' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'">
-            Storage
-          </router-link>
-          <router-link to="/processes" @click="mobileMenuOpen = false"
-            class="block px-3 py-2 rounded-md text-base font-medium transition-colors"
-            :class="route.path.startsWith('/processes') ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-semibold' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'">
-            Processes
-          </router-link>
-          <router-link to="/runtime" @click="mobileMenuOpen = false"
-            class="block px-3 py-2 rounded-md text-base font-medium transition-colors"
-            :class="route.path.startsWith('/runtime') ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-semibold' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'">
-            Runtime
-          </router-link>
-          <router-link to="/observe" @click="mobileMenuOpen = false"
-            class="block px-3 py-2 rounded-md text-base font-medium transition-colors"
-            :class="route.path.startsWith('/observe') ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-semibold' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'">
-            Observe
-          </router-link>
-          <router-link to="/settings" @click="mobileMenuOpen = false"
-            class="block px-3 py-2 rounded-md text-base font-medium transition-colors"
-            :class="route.path.startsWith('/settings') ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-semibold' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'">
-            Settings
+            :aria-current="navigationItemActive(route.path, item) ? 'page' : undefined"
+            :class="navigationItemActive(route.path, item) ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-semibold' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'">
+            {{ item.label }}
           </router-link>
         </nav>
 
@@ -239,21 +170,23 @@
       </div>
     </header>
 
-    <ServerSystemNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
-    <UpdateAvailableBanner v-if="$route.path !== '/login' && authStore.isAuthenticated" />
-    <PHPUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
-    <NginxUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
-    <NodeUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
-    <GoUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
+    <div class="flex min-w-0 flex-1">
+      <PanelSidebar v-if="route.path !== '/login'" />
+      <main class="min-w-0 flex-1 bg-gray-50 dark:bg-gray-950">
+        <ServerSystemNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
+        <UpdateAvailableBanner v-if="$route.path !== '/login' && authStore.isAuthenticated" />
+        <PHPUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
+        <NginxUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
+        <NodeUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
+        <GoUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
 
-    <!-- Main Content Panel -->
-    <main class="flex-1 bg-gray-50 dark:bg-gray-950">
-      <router-view v-slot="{ Component }">
-        <keep-alive :key="pageCacheVersion" :max="10">
-          <component :is="Component" />
-        </keep-alive>
-      </router-view>
-    </main>
+        <router-view v-slot="{ Component }">
+          <keep-alive :key="pageCacheVersion" :max="10">
+            <component :is="Component" />
+          </keep-alive>
+        </router-view>
+      </main>
+    </div>
 
     <!-- Footer -->
     <footer v-if="$route.path !== '/login'" class="bg-gray-50 dark:bg-gray-950 py-6 border-t border-gray-200 dark:border-gray-800/60 mt-auto">
@@ -280,12 +213,14 @@
 
 <script setup lang="ts">
 import { apiErrorMessage } from './utils/apiError';
-import { ref, onMounted, onUnmounted, watch } from 'vue';
+import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import ToastContainer from './components/ToastContainer.vue';
 import ConfirmModal from './components/ConfirmModal.vue';
 import BaseModal from './components/BaseModal.vue';
 import AppButton from './components/AppButton.vue';
+import PanelSidebar from './components/PanelSidebar.vue';
+import { navigationItemActive, panelNavigation } from './utils/panelNavigation';
 import UpdateAvailableBanner from './components/UpdateAvailableBanner.vue';
 import ServerSystemNotice from './components/ServerSystemNotice.vue';
 import PHPUpdateNotice from './components/PHPUpdateNotice.vue';
@@ -314,6 +249,17 @@ const siteStore = useSiteStore();
 
 const themeOpen = ref(false);
 const mobileMenuOpen = ref(false);
+const desktopQuery = typeof window !== 'undefined' ? window.matchMedia('(min-width: 48rem)') : undefined;
+const desktopViewport = ref(desktopQuery?.matches ?? false);
+const activeSiteId = computed(() => route.path.match(/^\/sites\/(\d+)(?:\/|$)/)?.[1] ?? null);
+const desktopSiteToolbar = computed(() => desktopViewport.value && activeSiteId.value !== null);
+const siteToolbarTarget = ref<HTMLElement | null>(null);
+provide('desktopSiteToolbarTarget', computed(() => desktopSiteToolbar.value ? siteToolbarTarget.value : null));
+
+function updateDesktopViewport(event: MediaQueryListEvent) {
+  desktopViewport.value = event.matches;
+  if (event.matches) mobileMenuOpen.value = false;
+}
 const fluxoVersion = ref('...');
 const pageCacheVersion = ref(0);
 
@@ -449,6 +395,8 @@ const dismissCredentialsModal = async () => {
 };
 
 onMounted(async () => {
+  desktopQuery?.addEventListener('change', updateDesktopViewport);
+  if (desktopQuery) desktopViewport.value = desktopQuery.matches;
   try {
     const data = await apiClient.getVersion();
     fluxoVersion.value = data.version || 'dev';
@@ -479,7 +427,7 @@ watch(() => authStore.token, (token, previousToken) => {
   if (previousToken && token !== previousToken) pageCacheVersion.value++;
 }, { flush: 'sync' });
 
-watch(() => route.path.match(/^\/sites\/(\d+)/)?.[1] ?? null, (siteId) => {
+watch(activeSiteId, (siteId) => {
   if (!siteId) {
     deploymentsStore.setSite(null)
     return
@@ -488,6 +436,7 @@ watch(() => route.path.match(/^\/sites\/(\d+)/)?.[1] ?? null, (siteId) => {
 }, { immediate: true })
 
 onUnmounted(() => {
+  desktopQuery?.removeEventListener('change', updateDesktopViewport);
   deploymentsStore.stopPolling()
   window.removeEventListener('fluxo:credentials-available', handleCredentialsAvailable);
   window.removeEventListener('fluxo:server-restarted', handleServerRestarted);

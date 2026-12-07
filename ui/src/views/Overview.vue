@@ -1,5 +1,6 @@
 <template>
   <div class="max-w-6xl mx-auto px-6 py-6 space-y-6">
+    <h1 class="hidden text-2xl font-bold md:block">Overview</h1>
     <PersistentFailureBanner
       v-if="metrics.nginx_guard_error"
       title="Nginx hostname protection is not active."
@@ -12,7 +13,8 @@
     <!-- Server Header -->
     <div class="bg-white dark:bg-gray-900 rounded-lg shadow-sm border border-gray-100 dark:border-gray-800 p-6">
       <div class="flex flex-wrap items-center gap-3 mb-1.5">
-        <h1 class="text-2xl font-bold text-gray-900 dark:text-gray-100 break-all">{{ metrics.hostname || 'Fluxo Server' }}</h1>
+        <h1 class="break-all text-2xl font-bold text-gray-900 dark:text-gray-100 md:hidden">{{ metrics.hostname || 'Fluxo Server' }}</h1>
+        <h2 class="hidden break-all text-xl font-bold text-gray-900 dark:text-gray-100 md:block">{{ metrics.hostname || 'Fluxo Server' }}</h2>
         <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300 border border-green-200 dark:border-green-900/50 shrink-0">
           <span class="h-1.5 w-1.5 rounded-full bg-green-500 mr-1.5 animate-pulse"></span>
           Connected

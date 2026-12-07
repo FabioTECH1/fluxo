@@ -1,32 +1,36 @@
 <template>
   <div class="max-w-6xl mx-auto px-4 py-4 sm:px-6 sm:py-6">
-    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-      <div class="flex min-w-0 max-w-full flex-wrap items-center gap-3">
-        <SiteSwitcher :site="site" />
-        <span v-if="nightwatchEnabled" class="inline-flex items-center gap-1 text-[10px] text-green-600 dark:text-green-400 font-medium">
-          <span class="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse"></span>
-          Monitored
-        </span>
-        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border"
-          :class="siteUp ? 'bg-green-50 text-green-700 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-900/50' : 'bg-yellow-50 text-yellow-700 border-yellow-200 dark:bg-yellow-900/30 dark:text-yellow-400 dark:border-yellow-900/50'">
-          <span class="h-1.5 w-1.5 rounded-full" :class="siteUp ? 'bg-green-500' : 'bg-yellow-500'"></span>
-          {{ siteUp ? 'Active' : 'Maintenance' }}
-        </span>
+    <Teleport v-if="toolbarActive" defer :to="desktopSiteToolbar" :disabled="!desktopSiteToolbar">
+      <div :class="desktopSiteToolbar
+          ? 'flex min-w-0 items-center justify-between gap-2'
+          : 'flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6'">
+        <div class="flex min-w-0 max-w-full items-center" :class="desktopSiteToolbar ? 'gap-1.5' : 'flex-wrap gap-3'">
+          <SiteSwitcher :site="site" :compact="!!desktopSiteToolbar" />
+          <span v-if="nightwatchEnabled" class="inline-flex shrink-0 items-center gap-1 text-[10px] text-green-600 dark:text-green-400 font-medium">
+            <span class="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse"></span>
+            Monitored
+          </span>
+          <span class="inline-flex shrink-0 items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border"
+            :class="siteUp ? 'bg-green-50 text-green-700 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-900/50' : 'bg-yellow-50 text-yellow-700 border-yellow-200 dark:bg-yellow-900/30 dark:text-yellow-400 dark:border-yellow-900/50'">
+            <span class="h-1.5 w-1.5 rounded-full" :class="siteUp ? 'bg-green-500' : 'bg-yellow-500'"></span>
+            {{ siteUp ? 'Active' : 'Maintenance' }}
+          </span>
+        </div>
+        <div class="flex shrink-0 gap-2">
+          <AppButton :size="desktopSiteToolbar ? 'sm' : 'md'" variant="primary" :loading="deploying" :disabled="!canDeploy" :title="canDeploy ? 'Deploy site' : 'Configure a deployment script first'" @click="triggerDeploy">
+            {{ deploying ? (latestStatus === 'pending' ? 'Queued...' : 'Deploying...') : 'Deploy' }}
+          </AppButton>
+          <AppButton :size="desktopSiteToolbar ? 'sm' : 'md'" variant="secondary" :disabled="!site?.domain" @click="openSite">
+            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" /></svg>
+            Visit
+          </AppButton>
+        </div>
       </div>
-      <div class="flex gap-2">
-        <AppButton variant="primary" :loading="deploying" :disabled="!canDeploy" :title="canDeploy ? 'Deploy site' : 'Configure a deployment script first'" @click="triggerDeploy">
-          {{ deploying ? (latestStatus === 'pending' ? 'Queued...' : 'Deploying...') : 'Deploy' }}
-        </AppButton>
-        <AppButton variant="secondary" :disabled="!site?.domain" @click="openSite">
-          <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" /></svg>
-          Visit
-        </AppButton>
-      </div>
-    </div>
+    </Teleport>
 
-    <div class="grid grid-cols-4 border-b border-gray-200 dark:border-gray-700 mb-6 sm:flex">
+    <div class="grid grid-cols-4 border-b border-gray-200 dark:border-gray-700 mb-6 sm:flex md:flex-wrap">
       <router-link v-for="tab in tabs" :key="tab.key" :to="`/sites/${id}/${tab.key}`"
-        class="min-w-0 px-1 py-2.5 text-center text-[11px] font-medium whitespace-nowrap border-b-2 transition-colors focus:outline-none sm:px-4 sm:text-sm"
+        class="min-w-0 px-1 py-2.5 text-center text-[11px] font-medium whitespace-nowrap border-b-2 transition-colors focus:outline-none sm:px-4 sm:text-sm md:px-2 lg:px-4"
         :class="isTabActive(tab.key) ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-semibold' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600'">
         {{ tab.label }}
       </router-link>
@@ -51,7 +55,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onActivated, watch, provide } from 'vue';
+import { computed, inject, ref, onMounted, onActivated, onDeactivated, watch, provide, type Ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router';
 import AppButton from '../components/AppButton.vue';
@@ -63,6 +67,8 @@ import { useDeploymentsStore } from '../stores/deployments';
 import { useConfirm } from '../composables/useConfirm';
 
 const route = useRoute();
+const desktopSiteToolbar = inject<Readonly<Ref<HTMLElement | null>>>('desktopSiteToolbarTarget', ref(null));
+const toolbarActive = ref(true);
 const router = useRouter();
 const normalizeSiteId = (value: unknown) =>
   typeof value === 'string' && /^[1-9]\d*$/.test(value) ? value : null;
@@ -163,9 +169,12 @@ onMounted(() => {
 });
 
 onActivated(() => {
+  toolbarActive.value = true;
   fetchSite();
   fetchStatuses();
 });
+
+onDeactivated(() => { toolbarActive.value = false; });
 
 watch(() => route.params.id, (newId) => {
   const nextId = normalizeSiteId(newId);

@@ -1,24 +1,31 @@
 <template>
-  <StickySection class="w-full md:w-56 shrink-0" scrollable>
-  <nav>
-    <div ref="navScroller" class="bg-white dark:bg-gray-900 rounded-lg shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden flex flex-row md:flex-col overflow-x-auto scrollbar-none">
-      <router-link v-for="item in items" :key="item.to" :to="item.to"
-        class="px-4 py-3 text-sm font-medium border-b-2 md:border-b-0 md:border-l-4 transition-colors whitespace-nowrap flex-1 md:flex-initial text-center md:text-left"
-        :class="itemClasses[item.to]" :aria-current="activeItems[item.to] ? 'page' : undefined">
-        <span class="flex items-center justify-center md:justify-start gap-2">
-          <span v-if="item.icon" v-html="item.icon" class="[&>svg]:w-4 [&>svg]:h-4 shrink-0" />
-          {{ item.label }}
-        </span>
-      </router-link>
-    </div>
-  </nav>
-  </StickySection>
+  <component :is="layout === 'section' ? StickySection : 'div'" :class="containerClass" v-bind="stickyProps">
+    <nav :aria-label="label">
+      <div ref="navScroller" :class="scrollerClass">
+        <router-link
+          v-for="item in items"
+          :key="item.to"
+          :to="item.to"
+          class="text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-500"
+          :class="[linkClass, active(item) ? activeClass : inactiveClass]"
+          :aria-current="active(item) ? 'page' : undefined"
+          :title="collapsed ? item.label : undefined"
+        >
+          <span class="flex items-center gap-2" :class="alignmentClass">
+            <span v-if="item.icon" v-html="item.icon" class="[&>svg]:w-4 [&>svg]:h-4 shrink-0" aria-hidden="true" />
+            <span :class="{ 'sr-only': collapsed }">{{ item.label }}</span>
+          </span>
+        </router-link>
+      </div>
+    </nav>
+  </component>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import StickySection from './StickySection.vue';
 import { useRoute } from 'vue-router';
+import StickySection from './StickySection.vue';
+import { navigationItemActive } from '../utils/panelNavigation';
 
 interface SidebarItem {
   to: string;
@@ -28,43 +35,60 @@ interface SidebarItem {
   also?: string[];
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   items: SidebarItem[];
-}>();
+  layout?: 'section' | 'tabs' | 'panel';
+  collapsed?: boolean;
+  label?: string;
+}>(), {
+  layout: 'section',
+  collapsed: false,
+});
+
+const styles = {
+  section: {
+    container: 'w-full md:w-56 shrink-0',
+    scroller: 'bg-white dark:bg-gray-900 rounded-lg shadow-sm border border-gray-100 dark:border-gray-800 flex flex-row md:flex-col overflow-x-auto scrollbar-none',
+    link: 'px-4 py-3 border-b-2 md:border-b-0 md:border-l-4 flex-1 md:flex-initial text-center md:text-left',
+    alignment: 'justify-center md:justify-start',
+  },
+  tabs: {
+    container: 'w-full min-w-0',
+    scroller: 'bg-white dark:bg-gray-900 rounded-lg shadow-sm border border-gray-100 dark:border-gray-800 flex overflow-x-auto scrollbar-none md:rounded-none md:border-x-0 md:border-t-0 md:shadow-none md:bg-transparent md:dark:bg-transparent',
+    link: 'px-4 py-3 border-b-2 flex-1 text-center md:flex-none md:px-3',
+    alignment: 'justify-center',
+  },
+  panel: {
+    container: 'w-full min-h-0 overflow-y-auto',
+    scroller: 'flex flex-col gap-1',
+    link: 'flex items-center min-h-11 mx-1 px-2 rounded-lg',
+    alignment: 'w-full',
+  },
+};
 
 const route = useRoute();
 const navScroller = ref<HTMLElement | null>(null);
-
-const activeItems = computed(() => {
-  const map: Record<string, boolean> = {};
-  for (const item of props.items) {
-    const match = item.match || item.to;
-    let active = route.path === match || route.path.startsWith(match + '/');
-    if (!active && item.also) active = item.also.some(path => route.path === path);
-    map[item.to] = active;
-  }
-  return map;
-});
-
-const itemClasses = computed(() => {
-  const activeCls = 'border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300';
-  const inactiveCls = 'border-transparent text-gray-600 hover:bg-gray-50 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200';
-  const map: Record<string, string> = {};
-
-  for (const item of props.items) {
-    map[item.to] = activeItems.value[item.to] ? activeCls : inactiveCls;
-  }
-  return map;
-});
+const containerClass = computed(() => styles[props.layout].container);
+const scrollerClass = computed(() => styles[props.layout].scroller);
+const linkClass = computed(() => styles[props.layout].link);
+const alignmentClass = computed(() => props.collapsed ? 'w-full justify-center' : styles[props.layout].alignment);
+const stickyProps = computed(() => props.layout === 'section' ? { scrollable: true } : {});
+const activeClass = computed(() => [
+  'border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
+  props.layout === 'tabs' ? 'md:bg-transparent md:dark:bg-transparent' : '',
+]);
+const inactiveClass = 'border-transparent text-gray-600 hover:bg-gray-50 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200';
+const active = (item: SidebarItem) => navigationItemActive(route.path, item);
 
 const revealActiveItem = async () => {
+  if (props.layout === 'panel') return;
   await nextTick();
   const scroller = navScroller.value;
-  if (!scroller || window.matchMedia('(min-width: 768px)').matches) return;
-  const active = scroller.querySelector<HTMLElement>('[aria-current="page"]');
-  if (!active) return;
-  const left = active.offsetLeft - (scroller.clientWidth - active.clientWidth) / 2;
-  scroller.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+  if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
+  const link = scroller.querySelector<HTMLElement>('[aria-current="page"]');
+  if (!link) return;
+  const left = scroller.scrollLeft + link.getBoundingClientRect().left - scroller.getBoundingClientRect().left;
+  scroller.scrollTo({ left: Math.max(0, left - (scroller.clientWidth - link.clientWidth) / 2) });
 };
 
 onMounted(revealActiveItem);

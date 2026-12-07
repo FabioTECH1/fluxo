@@ -1,6 +1,6 @@
 <template>
  <div ref="root" class="relative min-w-0 max-w-full">
-  <h1><button ref="trigger" type="button" class="flex max-w-full items-center gap-2 rounded text-left text-2xl font-bold text-gray-900 focus-visible:outline-2 focus-visible:outline-blue-500 dark:text-gray-100" aria-haspopup="listbox" :aria-expanded="open" :aria-controls="listID" @click="toggle" @keydown.down.prevent="show">
+  <h1><button ref="trigger" type="button" class="flex max-w-full items-center text-left text-gray-900 focus-visible:outline-2 focus-visible:outline-blue-500 dark:text-gray-100" :class="compact ? 'min-h-9 gap-1.5 rounded-lg border border-gray-200 bg-gray-50 px-2.5 text-sm font-semibold hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:hover:bg-gray-700' : 'gap-2 rounded text-2xl font-bold'" aria-haspopup="listbox" :aria-expanded="open" :aria-controls="listID" @click="toggle" @keydown.down.prevent="show">
    <span class="truncate" :title="site?.domain">{{ site?.domain || 'Site details' }}</span><ChevronDownIcon class="h-5 w-5 shrink-0 text-gray-400" aria-hidden="true" />
   </button></h1>
   <Teleport to="body">
@@ -25,7 +25,7 @@ import AppTypeIcon from './AppTypeIcon.vue';
 import { apiClient } from '../api/client';
 import { apiErrorMessage } from '../utils/apiError';
 import { siteSummary, switchedSitePath, type SwitchableSite } from '../utils/siteSwitcher';
-const props = defineProps<{site: SwitchableSite | null}>();
+const props = defineProps<{site: SwitchableSite | null; compact?: boolean}>();
 const route = useRoute(), router = useRouter(), listID = `site-switcher-${useId()}`;
 let loadSequence = 0;
 const open = ref(false), query = ref(''), highlighted = ref(0), loading = ref(false), error = ref('');
