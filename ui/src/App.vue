@@ -100,27 +100,6 @@
             class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border border-blue-100 dark:border-blue-900/50">
             v{{ fluxoVersion }}
           </span>
-
-          <!-- Theme Toggle Dropdown -->
-          <div class="relative" ref="themeDropdownRef">
-            <button @click="themeOpen = !themeOpen" class="text-base leading-none p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none" aria-label="Toggle theme" title="Theme settings">
-              <span v-if="theme === 'light'">&#9728;</span>
-              <span v-else-if="theme === 'dark'">&#9789;</span>
-              <span v-else>&#9783;</span>
-            </button>
-            <div v-if="themeOpen" @click="themeOpen = false" class="fixed inset-0 z-10" @mousedown.stop></div>
-            <div v-if="themeOpen" class="absolute right-0 mt-2 w-36 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-20 py-1">
-              <button @click="setTheme('light')" class="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" :class="theme === 'light' ? 'font-semibold' : ''">
-                <span>&#9728;</span> Light
-              </button>
-              <button @click="setTheme('dark')" class="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" :class="theme === 'dark' ? 'font-semibold' : ''">
-                <span>&#9789;</span> Dark
-              </button>
-              <button @click="setTheme('system')" class="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" :class="theme === 'system' ? 'font-semibold' : ''">
-                <span>&#9783;</span> System
-              </button>
-            </div>
-          </div>
         </div>
 
         <!-- Mobile Controls -->
@@ -246,7 +225,6 @@ watch(() => authStore.token, rustCompilerNotifications.setSession, { immediate: 
 const deploymentsStore = useDeploymentsStore();
 const siteStore = useSiteStore();
 
-const themeOpen = ref(false);
 const mobileMenuOpen = ref(false);
 const desktopQuery = typeof window !== 'undefined' ? window.matchMedia('(min-width: 48rem)') : undefined;
 const desktopViewport = ref(desktopQuery?.matches ?? false);
@@ -440,11 +418,6 @@ onUnmounted(() => {
   window.removeEventListener('fluxo:credentials-available', handleCredentialsAvailable);
   window.removeEventListener('fluxo:server-restarted', handleServerRestarted);
 })
-
-const setTheme = (t: 'light' | 'dark' | 'system') => {
-  theme.value = t;
-  themeOpen.value = false;
-};
 
 const handleLogout = async () => {
   const ok = await confirm({
