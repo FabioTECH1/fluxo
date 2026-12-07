@@ -1,86 +1,162 @@
 ---
 title: Laravel Features
-description: Enable Scheduler, Queue Workers, Maintenance, Horizon, Nightwatch, and Octane when installed packages are detected.
+description: Configure Laravel Scheduler, Queue Worker, maintenance mode, and package-specific features for PHP, Go, and Rust sites.
 ---
 
 # Laravel features
 
-Fluxo inspects the active `composer.lock` rather than assuming packages from the selected site label. Laravel feature controls appear only when the framework and relevant packages are actually installed in the active application.
+Use the **Laravel Features** card on a site's Overview to manage supported
+application services. Fluxo checks the deployed application before showing
+controls: PHP uses its Composer packages, while Go and Rust use the captured
+framework and available executable commands. Deploy successfully before
+enabling a feature.
 
-After adding a Composer package, deploy successfully and refresh the site Overview so Fluxo can inspect the new lockfile.
+The following controls depend on the application's language and capabilities:
 
-## Scheduler
+| Feature | PHP | Go | Rust |
+|---|---|---|---|
+| Scheduler | Supported | Supported | Supported |
+| Queue Worker | Supported | Supported | Supported |
+| Maintenance mode | Supported | Supported | Not provided |
+| Horizon | Requires `laravel/horizon` | Not provided | Not provided |
+| Nightwatch | Requires the Nightwatch package | Not provided | Not provided |
+| Octane | Requires `laravel/octane` and standard deployment | Not provided | Not provided |
 
-The Scheduler control becomes available when Laravel is detected. Enabling it creates a once-per-minute cron entry that runs the version-specific PHP executable against the active `artisan schedule:run` command.
+Unsupported controls are hidden. Application packages, commands, and connection
+settings must still satisfy the selected feature's checks.
 
-Define actual schedules inside the Laravel application. Fluxo's cron only wakes Laravel's scheduler every minute. If setup cannot finish, its saved job remains in **Site > Processes > Scheduler** for review; enabling again does not create a duplicate.
+## Enable Scheduler {#scheduler}
 
-Supported package changes can change the Scheduler's saved loader fingerprint.
-Fluxo automatically revalidates that fingerprint for the same running scheduling
-engine, both in background reconciliation and before Scheduler setup. It retains
-prior policy history and waits for genuine cron acknowledgements; missed ticks
-are not replayed. Pending maintenance or unfinished jobs defer the refresh.
-Unsupported configuration changes or a replaced scheduling engine still need
-review. This process does not restart cron, stop applications or enable missing
-jobs.
+1. Define schedules in your application and deploy them.
+2. Open the site's Overview and enable **Scheduler**.
+3. Wait for setup to finish, then inspect its job under **Processes > Scheduler**.
 
-Feature changes wait for their request to finish before allowing another click. If maintenance access is temporarily busy, retry shortly. Pending PHP or Node.js recovery must be reviewed from its runtime page; do not remove lock files or job records to bypass it.
+Fluxo creates a once-per-minute cron job that wakes the framework scheduler.
+PHP runs the site's PHP executable with `artisan schedule:run`. Go and Rust
+run the accepted compiled application's `schedule:run` command. Their Scheduler
+release advances after application health checks pass, so a rejected candidate
+doesn't become the scheduled target.
 
-## Maintenance mode
+Rust setup includes waiting for the scheduling service to load the job. The
+card shows **Enabling Scheduler…** during that wait and reports success after
+acknowledgement. If setup needs review, inspect the saved job or check its status;
+repeating enable doesn't create a duplicate. Pending intent can be cancelled
+through the feature control.
 
-Maintenance mode uses the active Laravel application's `artisan down` and `artisan up` behavior. Use it for changes that cannot safely run while requests are served.
+Supported package changes can refresh an existing PHP Scheduler's loader
+fingerprint for the same running engine. Fluxo retains policy history and waits
+for genuine cron acknowledgement. Pending maintenance and unfinished jobs defer
+that refresh; unsupported engine or configuration changes need review. Missed
+ticks aren't replayed, and the refresh doesn't enable missing jobs.
 
-Maintenance mode is application state, not a substitute for a failed deployment rollback. Confirm privileged bypass or retry behavior according to the Laravel version in use.
+For an older Go job that follows a provisional web release, disable Scheduler,
+deploy once, and enable it again to use the accepted release target.
 
-## Queue Worker
+## Configure Queue Worker {#queue-worker}
 
-Queue Worker appears whenever Laravel is detected. Enabling the toggle opens a configuration form for the queue connection, comma-separated queue priority, process count, retry behavior, job timeout, backoff, memory limit, maximum process lifetime, and maintenance-mode behavior.
+Use a worker for asynchronous jobs stored in a database, Redis, or Amazon SQS.
+The `sync` connection runs jobs inside the request or command that dispatches
+them and doesn't need a background worker.
 
-After activation, the Laravel Features card keeps only the enable/disable toggle. To change an active worker's settings, open **Site > Processes > Background Processes**, use the managed Queue Worker's action menu, and select **Configure worker**.
+Before saving, configure the selected connection in your application. Database
+queues need their tables; Redis and SQS need reachable services and the required
+connection settings. The modal's connection-change notice doesn't require a
+separate acknowledgement, but setup can refuse an unavailable or unsupported
+connection.
 
-Fluxo writes the selected connection to `QUEUE_CONNECTION`, clears Laravel's configuration cache, and creates a managed systemd process group. The configured process count is the number of independent `queue:work` processes Fluxo starts. Successful deployments and release rollbacks run `artisan queue:restart`, allowing in-flight jobs to finish before workers load the active code.
+1. Enable **Queue Worker**, or select **Configure** for an enabled Go or Rust
+   worker. For PHP, open **Processes > Background Processes** and select
+   **Configure worker** from the managed worker's action menu.
+2. Select **Queue connection** and review the displayed `QUEUE_CONNECTION`
+   change. All three languages offer Database, Redis, and Amazon SQS. PHP also
+   supports Beanstalkd and custom connection names.
+3. Set the queue priority and the settings available for the application.
+4. Select **Save and start worker** or **Save and restart worker**.
 
-Custom queue daemons remain untouched and are reported as a warning in the form. Avoid running both a custom process and the managed worker against the same queues unless that extra concurrency is deliberate.
+Saving writes the selected connection to `.env`. PHP clears the framework's
+configuration cache and starts a systemd process group. Go and Rust restart the
+application to load the connection change and run their native worker command.
+The managed worker appears in **Processes > Background Processes**.
 
-Compatible custom queue workers can participate independently in PHP patch
-maintenance. Their records and feature ownership are preserved; enabling this
-feature is not required to qualify a supported custom command. A Scheduler entry
-also stays configured while PHP maintenance pauses new ticks and waits for
-already-running work to finish. Neither entry needs removal to update PHP.
+Worker settings follow each framework's command interface:
 
-Queue Worker and Horizon are mutually exclusive. Enabling Horizon first validates the installed package and Redis connection, then removes the managed Queue Worker and preserves its settings. Fluxo automatically restores the worker if Horizon activation fails. Disabling Horizon later does not automatically re-enable the worker.
+| Settings | PHP | Go and Rust |
+|---|---|---|
+| Queue priority | Comma-separated queue names | Comma-separated names; blank uses the connection default |
+| Parallel work | Independent processes | Concurrent jobs within the native worker |
+| Polling and recycling | Sleep and maximum runtime | Sleep, maximum jobs, and maximum runtime |
+| Additional controls | Tries, timeout, backoff, memory, and maintenance behavior | PHP-only flags aren't passed to the executable |
 
-## Horizon
+Custom queue processes remain untouched. Avoid running a custom process and the
+managed worker against the same queues unless you want that extra concurrency.
+Configure retries and job deadlines according to the application framework;
+they aren't interchangeable with worker concurrency.
 
-Horizon appears when `laravel/horizon` is present in the active lockfile. It requires `QUEUE_CONNECTION=redis` and a working Redis connection. Enabling it creates a managed Horizon process. Fluxo terminates Horizon after successful managed deployments so Laravel's process monitor starts workers on the new code.
+After a manual `.env` edit, see
+[Apply environment changes](./environment.md#apply-changes). Reopen the worker
+modal to check the effective connection before saving. Successful deployments
+reload managed workers with the active code. PHP uses `artisan queue:restart`;
+Go and Rust restart their managed application roles.
 
-Configure queues, balancing, timeouts, and supervisors in the application before enabling the service.
+### PHP runtime maintenance
 
-## Nightwatch
+Compatible custom workers can participate in PHP patch maintenance without
+being converted into a managed Queue Worker. Their records and ownership stay
+intact. Supported Scheduler entries also stay configured while maintenance
+pauses ticks and waits for existing work. See
+[Consumers and draining](../operations/runtimes.md#managed-consumers-and-draining).
 
-Nightwatch appears when the Laravel Nightwatch package is detected. Enabling it creates the required background agent and assigns an available internal port where needed.
+Queue Worker and Horizon are mutually exclusive. Enabling Horizon first checks
+its package and Redis connection, then removes the managed worker while keeping
+its settings. Fluxo attempts to restore the worker if Horizon activation fails.
+Disabling Horizon doesn't automatically re-enable Queue Worker.
 
-Package configuration and credentials remain the application's responsibility.
+## Change maintenance mode {#maintenance-mode}
 
-## Octane
+For PHP and Go, enable **Maintenance mode** to put the application into its
+framework's maintenance state. Disable it to serve requests again. PHP uses
+`artisan down` and `artisan up`; Go uses the deployed executable's supported
+commands. Rust doesn't expose this control.
 
-Octane appears when `laravel/octane` is detected and the site uses standard deployment. Enabling it creates the Octane server process and Nginx proxy configuration on a unique internal port.
+Maintenance is application state. It doesn't reverse migrations or replace
+deployment recovery. Follow the framework's access-bypass and retry behavior.
 
-Fluxo reloads Octane after successful application deployment. Disable Octane before switching the site to zero-downtime deployment.
+## Enable Horizon {#horizon}
 
-::: warning Long-lived workers
-Queue Workers, Horizon, and Octane keep application state in memory. Ensure services restart or reload after code and configuration changes, and design application code to release request-specific resources.
-:::
+Horizon is a PHP feature that requires `laravel/horizon`, `QUEUE_CONNECTION=redis`,
+and a working Redis connection. Configure its queues, balancing, timeouts, and
+supervisors in the app, then enable **Horizon** to create its managed process.
+After successful deployments, Fluxo asks Horizon to stop so its process monitor
+starts workers with the active code.
 
-## Feature does not appear
+## Enable Nightwatch {#nightwatch}
 
-Check that:
+Nightwatch is a PHP feature shown when its package is detected. Configure the
+application's package settings and credentials, then enable **Nightwatch** to
+create the background agent. Fluxo assigns an available internal port when
+needed. The application remains responsible for monitoring credentials.
 
-1. The active release contains `composer.lock`.
-2. The package was installed into that release.
-3. The package name and version are recorded in the lockfile.
-4. The latest deployment succeeded.
-5. Octane is not hidden by zero-downtime mode.
+## Enable Octane {#octane}
 
+Octane is a PHP feature that requires `laravel/octane` and standard deployment.
+Choose standard deployment when creating a site that needs **Octane**. The deployment strategy is fixed after creation; migrate an existing zero-downtime application to a new standard site before enabling it. Fluxo creates its managed
+server and Nginx proxy, assigns a unique internal port, and reloads it after
+successful deployment.
 
-Node.js runtime maintenance also coordinates positively qualified PHP background consumers, since jobs can launch Node. The review shows each independent worker and whether it will drain/restart or wait for natural exit. PHP packages and FPM remain unchanged. Arbitrary direct Artisan commands receive no guessed stop signal: let them finish or use their application's documented graceful exit, then review recovery if a hold remains. Completed one-off commands are not replayed by repair or rollback. Keep process records and settings intact; stopping alone does not qualify an unsupported command.
+Long-running Queue Workers, Horizon, and Octane retain application state in
+memory. Reload them after code or configuration changes and release
+request-specific resources in application code.
+
+## Find a missing feature {#feature-does-not-appear}
+
+Confirm that the latest deployment succeeded and contains the required
+framework, packages, and commands. For PHP, inspect the active `composer.lock`;
+Octane also requires standard deployment. For Go and Rust, inspect the active
+compiled release and its available commands. Controls can also wait for pending
+runtime maintenance or recovery. Review the corresponding Runtime page instead
+of deleting lock files or process records.
+
+Node.js maintenance can coordinate qualified PHP consumers that launch Node.
+The review identifies services that drain, restart, or wait for natural exit.
+Unsupported commands receive no guessed stop signal, and completed one-off
+commands aren't replayed. See [Runtime management](../operations/runtimes.md).

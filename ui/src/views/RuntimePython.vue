@@ -6,9 +6,9 @@
         <div class="flex flex-wrap items-center gap-2">
           <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Python Application Support</h2>
           <StatusBadge v-if="info.toolchain_ready" label="Ready" variant="green" />
-          <StatusBadge v-else label="Incomplete" variant="yellow" />
+          <StatusBadge v-else :label="info.managed ? 'Needs repair' : 'Not set up'" variant="yellow" />
         </div>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">System Python, isolated virtual environments, pip, and uv for Python sites.</p>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">Tools for Python apps. Each site gets its own isolated environment.</p>
       </div>
       <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:flex-nowrap sm:justify-end">
         <AppButton v-if="info.toolchain_ready" variant="secondary" size="sm" :loading="restarting" :disabled="removing || installing" @click="restartPython">
@@ -17,11 +17,11 @@
         </AppButton>
         <AppButton v-if="!info.toolchain_ready" variant="primary" size="sm" :loading="installing" :disabled="removing || restarting" @click="installPython">
           <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4M5 19h14" /></svg>
-          {{ installing ? 'Installing...' : info.installed ? 'Repair support' : 'Install support' }}
+          {{ installing ? 'Installing...' : info.managed ? 'Repair app support' : 'Install app support' }}
         </AppButton>
         <AppButton v-if="info.managed" variant="danger" size="sm" :loading="removing" :disabled="installing || restarting" @click="removePython">
           <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M9 7V4h6v3m-8 0l1 13h8l1-13" /></svg>
-          {{ removing ? 'Removing...' : 'Remove managed tools' }}
+          {{ removing ? 'Removing...' : 'Remove app tools' }}
         </AppButton>
       </div>
     </div>
@@ -30,7 +30,7 @@
       {{ error }}
     </div>
     <div v-else-if="!info.toolchain_ready" class="mx-6 mt-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
-      Missing: {{ info.missing?.join(', ') || 'required Python components' }}.
+      Missing: {{ missingComponents || 'required app components' }}.
     </div>
 
     <dl class="grid grid-cols-1 px-6 py-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -44,7 +44,7 @@
       <span v-if="info.binary" class="break-all font-mono">{{ info.binary }}</span>
       <span v-else>Python 3 is not installed.</span>
       <span class="mt-1 block">Minimum supported Python version: {{ info.minimum_python_version || '3.10.0' }}</span>
-      <span class="mt-1 block">Removing Fluxo-managed tools never removes Ubuntu's system Python or existing site virtual environments.</span>
+      <span class="mt-1 block">Each site gets a .venv folder when deployed.</span>
     </div>
   </div>
 </template>
@@ -98,11 +98,16 @@ const error = ref('');
 let infoRequest = 0;
 
 const components = computed(() => [
-  { label: 'Python', value: info.value.version || 'Not installed' },
+  { label: 'System Python', value: info.value.version || 'Not installed' },
   { label: 'Virtual environments', value: info.value.venv ? 'Available' : 'Unavailable' },
-  { label: 'pip', value: info.value.pip || 'Available inside site environments' },
-  { label: 'uv', value: info.value.uv || 'Not installed' },
+  { label: 'pip', value: info.value.pip || (info.value.venv ? 'Per-site' : 'Not available') },
+  { label: 'Package manager (uv)', value: info.value.uv || 'Not installed' },
 ]);
+
+const missingComponents = computed(() => info.value.missing.map(component =>
+  component === 'venv and ensurepip' ? 'virtual environment support' :
+    component === 'uv' ? 'package manager (uv)' : component,
+).join(', '));
 
 const fetchInfo = async (showLoader = true) => {
   const requestID = ++infoRequest;
@@ -135,9 +140,9 @@ const restartPython = async () => {
 
 const installPython = async () => {
   const ok = await confirm({
-    title: info.value.installed ? 'Repair Python Application Support' : 'Install Python Application Support',
-    message: 'Fluxo will install the supported Ubuntu Python packages and a verified uv release. Existing system Python packages will not be replaced.',
-    confirmText: info.value.installed ? 'Repair' : 'Install',
+    title: info.value.managed ? 'Repair Python App Support' : 'Install Python App Support',
+    message: 'Fluxo will reuse compatible Python tools already installed and add missing app components. Missing components may require Ubuntu dependency updates. Site environments are created when you deploy.',
+    confirmText: info.value.managed ? 'Repair support' : 'Install support',
     cancelText: 'Cancel',
     variant: 'info',
   });
@@ -161,9 +166,9 @@ const installPython = async () => {
 
 const removePython = async () => {
   const ok = await confirm({
-    title: 'Remove Managed Python Tools',
-    message: "Fluxo will remove only its managed uv installation. Ubuntu's system Python, site files, and virtual environments remain. Python sites must be removed first.",
-    confirmText: 'Remove',
+    title: 'Remove Python App Tools',
+    message: "Fluxo will remove its managed uv tools. System Python, shared Ubuntu packages and site environments stay. Python sites must be removed first.",
+    confirmText: 'Remove tools',
     cancelText: 'Cancel',
     variant: 'danger',
   });

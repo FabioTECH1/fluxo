@@ -53,8 +53,10 @@ Store the password in an independent password manager. Changing a plan's passwor
 | Profile | Retention |
 |---|---|
 | Minimal | 7 most recent and 7 daily recovery points |
-| Recommended | Recent runs plus 14 daily, 8 weekly, and 6 monthly points |
-| Extended | Recent runs plus 30 daily, 12 weekly, and 12 monthly points |
+| Recommended | 8 most recent, 14 daily, 8 weekly, and 6 monthly points |
+| Extended | 12 most recent, 30 daily, 12 weekly, and 12 monthly points |
+
+A run can satisfy more than one retention category; the counts are not a guaranteed sum of distinct runs.
 
 Completed runs use unique object paths and are never overwritten. Failed run records are kept for 30 days.
 
@@ -77,7 +79,7 @@ gpg --output mysql-app.sql.gz --decrypt mysql-app.sql.gz.gpg
 
 After decryption, restore the resulting archive or database dump normally. Fluxo cannot recover a forgotten artifact password from a downloaded backup.
 
-Fluxo currently provides artifact download rather than a one-click in-place restore. Restore files and databases deliberately so you can inspect the target path, ownership, application downtime, and schema compatibility.
+Fluxo provides artifact download rather than a one-click in-place restore. Restore files and databases deliberately so you can inspect the target path, ownership, application downtime, and schema compatibility.
 
 Test restoration periodically. A successful upload is evidence that a backup ran, not proof that the application can be recovered.
 

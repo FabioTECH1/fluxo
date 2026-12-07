@@ -29,7 +29,7 @@ Sites live under `/home/fluxo`. Deploy scripts, site commands, daemons, cron job
 
 ### The Fluxo administrator
 
-Fluxo currently uses a single administrator account. On first login, the username you provide claims the bootstrap account. The password begins as a generated bootstrap token and can later be changed in Settings.
+Fluxo uses a single administrator account. On first login, the username you provide claims the bootstrap account. The password begins as a generated bootstrap token and can later be changed in Settings.
 
 ## Control data and application data
 

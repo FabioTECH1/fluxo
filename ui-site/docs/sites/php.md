@@ -35,3 +35,7 @@ This detection does not change the site's application type: it remains a **PHP**
 Standard deployment updates the site directory in place. Zero downtime clones a fresh release, links shared state, completes the build, and switches `current` only after success.
 
 For framework applications, add any writable persistent directories to the zero-downtime script before relying on release activation.
+
+## Verify the result
+
+After deployment, open a representative application route through the domain and inspect **Observe > Logs** for Nginx or PHP errors. Verify framework migrations and writable storage separately.

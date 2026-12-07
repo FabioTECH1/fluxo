@@ -13,7 +13,7 @@ Open **Site > Settings > Environment** to read and update the site's root `.env`
 
 The editor refreshes when you return to this page or refocus the browser, so changes made by features such as Nightwatch appear without a hard refresh. Unsaved edits are preserved.
 
-When Fluxo provisions database configuration, it groups the host, port, database name, username, and password directly below `DB_CONNECTION`, replacing existing defaults instead of appending scattered values at the bottom.
+For PHP applications, when Fluxo provisions database configuration, it groups the host, port, database name, username, and password directly below `DB_CONNECTION`, replacing existing defaults instead of appending scattered values at the bottom.
 
 Laravel provisioning uses `.env.example` when available and preserves a non-empty `APP_NAME`. `Fluxo` is used only when the name is missing or blank. Production environment and debug defaults are still applied. Existing sites are not renamed automatically.
 
@@ -33,11 +33,33 @@ Frontend frameworks can embed environment values into browser assets. Only expos
 
 ## Apply changes
 
-For Laravel sites, **Rebuild configuration cache after saving** runs `php artisan config:cache` using the site's PHP version after the environment save succeeds. Click **Save environment** to persist this preference for that site; it is restored on refresh and starts off for existing sites. It is a save preference, not an indicator of Laravel's current cache state. Turning it off does not clear an existing cache. Automatic rebuilding does not appear in Recent commands. A failed rebuild leaves the environment saved and displays a warning; correct the application's configuration or PHP dependencies and save again to retry. Existing command-history entries are not removed.
+For Laravel PHP sites, **Rebuild configuration cache after saving** runs `php artisan config:cache` using the site's PHP version after the environment save succeeds. Click **Save environment** to persist this preference for that site; it is restored on refresh and starts off for existing sites. It is a save preference, not an indicator of Laravel's current cache state. Turning it off does not clear an existing cache. Automatic rebuilding does not appear in Recent commands. A failed rebuild leaves the environment saved and displays a warning; correct the application's configuration or PHP dependencies and save again to retry. Existing command-history entries are not removed.
 
 - PHP applications may read `.env` per request or cache configuration. Clear or rebuild framework caches after changing values.
 - Long-running Node.js, Python, Queue Worker, Horizon, Octane, and custom daemon processes normally need a restart. Fluxo handles deploy-time restarts for its managed application and feature processes.
 - Build-time variables require a new deployment.
+
+## Laravel Go and Rust
+
+Compiled releases link to the persistent site-root `.env` and storage. Database
+provisioning writes the attached account's `DATABASE_URL`; a disconnected site
+starts without inherited template database credentials. The managed worker modal
+also writes the selected `QUEUE_CONNECTION` and explains that change before
+saving. See [Queue Worker](./laravel-features.md#queue-worker).
+
+After a manual environment edit, use **Restart application** to reload the web
+app and its enabled managed worker together. Go also reconciles its local SSR
+service. A normal deployment applies changes through the same runtime checks.
+Changing a build-time value requires a deployment rather than only a restart.
+
+Rust uses the first active assignment when a key occurs more than once. Use
+literal values for managed database, SSR, and queue settings, or expand aliases
+defined earlier in the same file. Fluxo refuses managed values that depend on
+variables supplied by its build, command, or service environment, such as
+`APP_BASE_PATH`, `FLUXO_MANAGED_LIFECYCLE`, and systemd invocation identifiers.
+Unused aliases and literal text remain untouched. PHP and Go use their own
+framework parsing rules; don't assume duplicate assignments behave identically
+across languages.
 
 ## WordPress configuration
 

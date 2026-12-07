@@ -29,6 +29,23 @@ Use 2 GB or more for a more comfortable small production server, including a low
 
 The storage figures include the operating system and Fluxo-managed software. Site releases, database data, logs, local archives, uploaded media, Node.js dependencies, and Python virtual environments consume additional space. Production servers should be sized for their application data and should keep off-server backups in S3 or R2.
 
+## Build capacity
+
+Running an application and compiling it require different amounts of memory.
+Size the server for live apps, database services, workers, and the build at the
+same time. Go and Rust builds share a host build slot and check available
+memory before starting. Go needs at least 1,152 MiB available; Rust needs at
+least 1,280 MiB available. These are admission thresholds, not total server RAM
+recommendations. Both build scopes cap memory at no more than 1,536 MiB and
+disable swap for the build. Managed builds can stop under memory pressure.
+Swap elsewhere on the server doesn't replace the required available RAM.
+
+Rust's first build can take substantially longer than a cached build. Keep disk
+space for installed compilers, downloaded dependencies, per-site build caches,
+and retained releases. A one-CPU, 2 GiB reference run used a light workload
+before the managed limits; it isn't a sizing guarantee for other applications.
+See [Deployment workflow](../deployments/index.md) for deadlines.
+
 ## DNS
 
 You can install Fluxo before pointing a domain at the server. Before issuing a Let's Encrypt certificate or serving a production site, create the required `A` and, when appropriate, `AAAA` records with your DNS provider.

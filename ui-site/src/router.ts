@@ -20,6 +20,8 @@ import Runtime from '@fluxo/views/Runtime.vue'
 import RuntimePHP from '@fluxo/views/RuntimePHP.vue'
 import RuntimeNode from '@fluxo/views/RuntimeNode.vue'
 import RuntimePython from '@fluxo/views/RuntimePython.vue'
+import RuntimeGo from '@fluxo/views/RuntimeGo.vue'
+import RuntimeRust from '@fluxo/views/RuntimeRust.vue'
 import RuntimeNginx from '@fluxo/views/RuntimeNginx.vue'
 import RuntimeDatabases from '@fluxo/views/RuntimeDatabases.vue'
 import Storage from '@fluxo/views/Storage.vue'
@@ -153,6 +155,8 @@ export const demoRouter = createRouter({
             { path: 'php', component: RuntimePHP, meta: { title: 'PHP' } },
             { path: 'node', component: RuntimeNode, meta: { title: 'Node.js' } },
             { path: 'python', component: RuntimePython, meta: { title: 'Python' } },
+            { path: 'go', component: RuntimeGo, meta: { title: 'Go' } },
+            { path: 'rust', component: RuntimeRust, meta: { title: 'Rust' } },
             { path: 'nginx', component: RuntimeNginx, meta: { title: 'Nginx' } },
             { path: 'databases', component: RuntimeDatabases, meta: { title: 'Database Engines' } },
           ]

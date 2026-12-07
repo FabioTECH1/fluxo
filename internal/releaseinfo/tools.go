@@ -9,7 +9,7 @@ import (
 var (
 	ComposerVersion = "2.10.2"
 	ComposerSHA256  = "5ee7125f8a30a34d246cefdc0bc85b8a783b28f2aec968994118512350d28027"
-	WPCLIVersion    = "2.12.0"
+	WPCLIVersion    = "3.0.1"
 )
 
 var toolVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)

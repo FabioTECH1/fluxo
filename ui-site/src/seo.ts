@@ -27,11 +27,10 @@ function softwareStructuredData() {
     name: 'Fluxo',
     applicationCategory: 'DeveloperApplication',
     operatingSystem: 'Ubuntu',
-    softwareVersion: appVersion,
     url: `${siteUrl}/`,
     downloadUrl: `${siteUrl}/install.sh`,
     image: controlPanelPreviewUrl,
-    description: 'A self-hosted server control panel for deploying and managing PHP, Laravel, WordPress, Python, Node.js, and static applications.',
+    description: 'A self-hosted server control panel for Laravel PHP, Go, and Rust apps, WordPress, Python, Node.js, and static sites.',
     sameAs: 'https://github.com/FabioTECH1/fluxo',
   }
 }
@@ -40,7 +39,7 @@ export function getPublicPageMeta(path: string): PublicPageMeta | undefined {
   if (path === '/') {
     return {
       title: 'Fluxo — Modern Server Control Panel',
-      description: 'Deploy and manage Laravel, WordPress, PHP, Python, Node.js, and static sites on your own VPS with zero-downtime deployments, SSL, and database management.',
+      description: 'Deploy Laravel PHP, Go, and Rust apps, WordPress, Python, Node.js, and static sites on your VPS. Manage HTTPS, databases, workers, and backups.',
       path,
       canonical: `${siteUrl}/`,
       image: controlPanelPreviewUrl,

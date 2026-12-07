@@ -83,9 +83,11 @@ the build. Export a different `GOMAXPROCS` in the editor to change CPU
 parallelism for that build. Compiler package parallelism is independently
 editable through `-p=1` in the default build command.
 
-The default Go build uses these commands.
+The default Go build uses these commands:
 
 ```bash
+# export GOMAXPROCS=2
+
 "$FLUXO_GO_COMPILER" mod download
 fluxo_build_frontend
 
@@ -118,9 +120,11 @@ the checked-in Cargo workspace and lockfile. Set `package.default-run` or
 Use a compatible stable compiler in `rust-toolchain.toml` and meet the
 project’s Cargo `rust-version`.
 
-The default Rust build uses these commands.
+The default Rust build uses these commands:
 
 ```bash
+# export CARGO_BUILD_JOBS=2
+
 fluxo_build_frontend
 
 fluxo_compile Rust "$FLUXO_RUST_BIN/cargo" build --release --locked --quiet \

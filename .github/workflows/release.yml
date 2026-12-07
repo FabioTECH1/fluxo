@@ -64,7 +64,7 @@ jobs:
               exit 1
             fi
           done
-          if [ "${COMPOSER_VERSION%%.*}" != "2" ] || [ "${WP_CLI_VERSION%%.*}" != "2" ]; then
+          if [ "${COMPOSER_VERSION%%.*}" != "2" ] || [ "${WP_CLI_VERSION%%.*}" != "3" ]; then
             echo "Composer and WP-CLI major-version upgrades require an explicit Fluxo compatibility update." >&2
             exit 1
           fi
@@ -174,9 +174,9 @@ jobs:
           [ "$fingerprint" = "63AF7AA15067C05616FDDD88A3A2E8F226F0BC06" ]
           GNUPGHOME="$temp_dir/gnupg" gpg --batch --verify "$temp_dir/wp-cli.phar.asc" "$temp_dir/wp-cli.phar"
           composer_reported="$(php "$temp_dir/composer.phar" --version --no-ansi | awk '{print $3}')"
-          wp_cli_reported="$(php "$temp_dir/wp-cli.phar" --allow-root --version | awk '{print $2}')"
+          wp_cli_reported="$(php "$temp_dir/wp-cli.phar" --allow-root --version)"
           [ "$composer_reported" = "$COMPOSER_VERSION" ]
-          [ "$wp_cli_reported" = "$WP_CLI_VERSION" ]
+          [ "$wp_cli_reported" = "WP-CLI $WP_CLI_VERSION" ]
           [ -s "$temp_dir/wp-cli.phar.asc" ]
           for arch in amd64 arm64; do
             asset="gh_${ATTESTATION_GH_VERSION}_linux_${arch}.tar.gz"

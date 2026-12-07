@@ -5,7 +5,7 @@ description: Understand Fluxo's resumable site deletion and optional database cl
 
 # Delete a site
 
-Site deletion removes application files and Fluxo-managed resources. It is deliberately separate from database-user deletion.
+Use this guide to permanently remove a site and its Fluxo-managed resources. Attached databases are retained unless you explicitly select their deletion.
 
 ## Before deleting
 
@@ -22,7 +22,7 @@ When attached databases exist, Fluxo offers a checkbox to drop them. The choice 
 
 - Unchecked: the site is removed and attached databases remain.
 - Checked: only the listed attached databases are dropped as part of deletion.
-- Database users and PostgreSQL roles are preserved in both cases.
+- When databases are retained, their users remain. When databases are dropped, Fluxo can also remove an unused dedicated application account. Shared, administrative, external MySQL, or otherwise required accounts remain. See [database cleanup](../operations/databases.md#delete-a-database).
 
 The selected database intent is locked once deletion starts so a retry cannot silently change what will be destroyed.
 

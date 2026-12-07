@@ -9,11 +9,21 @@ The Commands page runs a single executable with arguments as the `fluxo` system 
 
 ## Examples
 
-Laravel:
+Laravel PHP:
 
 ```bash
 artisan route:list
 ```
+
+Laravel Go or Rust, after a successful deployment:
+
+```bash
+./app list
+```
+
+These commands run from the active compiled release with `APP_BASE_PATH` set
+for that release. Use the commands listed by the deployed application; PHP's
+Artisan and Tinker are not the compiled framework command interface.
 
 WordPress:
 
@@ -66,7 +76,7 @@ A command runs against the active application directory and can modify productio
 
 ## Interactive Laravel Tinker
 
-For Laravel sites, **Commands** contains a sidebar with **Commands** and **Tinker**. Tinker opens a real, persistent `php artisan tinker` session using the site's selected PHP CLI and active release directory. For example, assign `$user = App\Models\User::find(1);`, then inspect `$user` in a later input. Variables survive until that session ends.
+For Laravel PHP sites, **Commands** contains a sidebar with **Commands** and **Tinker**. Tinker opens a real, persistent `php artisan tinker` session using the site's selected PHP CLI and active release directory. For example, assign `$user = App\Models\User::find(1);`, then inspect `$user` in a later input. Variables survive until that session ends.
 
 Click **Connect** and verify your current Fluxo password. The page requires HTTPS, the installed systemd-managed Fluxo service, and `laravel/tinker` in the application's production dependencies (`require` in `composer.json`). Fluxo does not install packages automatically. Missing dependencies or application boot errors appear in the console.
 

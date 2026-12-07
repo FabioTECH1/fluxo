@@ -5,6 +5,82 @@ description: Fluxo service, version, and root-only account-recovery commands.
 
 # CLI commands
 
+Use this reference for installed-server diagnostics, account recovery, and exceptional root-only repairs. Most management actions belong in the dashboard. Follow the installer’s exact recovery instructions before using advanced commands, and match commands to the installed release.
+
+## Version
+
+```bash
+fluxo --version
+```
+
+Example output:
+
+```text
+fluxo version 0.4.49
+```
+
+## Show the administrator username
+
+```bash
+sudo fluxo --show-admin-username
+```
+
+This root-only command opens the installed Fluxo SQLite database read-only and reports the claimed username. It does not change account state or invalidate sessions.
+
+## Reset the administrator token
+
+```bash
+sudo fluxo --reset-token
+```
+
+This root-only command:
+
+1. Reports the configured username or first-login state.
+2. Generates a new secure token.
+3. Displays the new token once in the command output.
+4. Replaces the stored password hash.
+5. Invalidates existing JWT sessions.
+6. Writes the current recovery details to `/var/lib/fluxo/.fluxo_credentials` with root-only permissions.
+
+The reset is journaled before either the recovery file or database hash becomes authoritative. If the command is interrupted, normal Fluxo startup completes the same reset token instead of leaving an invalid recovery copy.
+
+Use the token to sign in, then change the password from Settings.
+
+Do not combine `--reset-token` and `--show-admin-username`; Fluxo exits with status 2 rather than choosing one unexpectedly.
+
+## Service commands
+
+```bash
+sudo systemctl status fluxo --no-pager
+sudo systemctl restart fluxo
+sudo systemctl stop fluxo
+sudo systemctl start fluxo
+sudo journalctl -u fluxo -f
+```
+
+Restarting the Fluxo daemon temporarily interrupts dashboard and API access. It does not restart hosted Nginx, PHP-FPM, database, or application services unless startup recovery explicitly reconciles their state.
+
+## Health endpoint
+
+```bash
+curl -k https://127.0.0.1:9595/api/v1/health
+```
+
+The health endpoint is public and suitable for local service verification. Do not treat it as proof that every hosted site and dependency is healthy.
+
+When a panel domain is active, `https://PANEL_DOMAIN/api/v1/health` checks the Nginx proxy path as well. Fluxo's installer verifies both the local endpoint and any active panel domain during upgrades.
+
+## Runtime environment
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `FLUXO_ENV` | `dev` | Use `prod` for installed-server data defaults |
+| `FLUXO_PORT` | `9595` | Dashboard/API listen port; port `6060` is reserved for loopback diagnostics |
+| `FLUXO_DATA_DIR` | Current directory, or `/var/lib/fluxo` in prod | Persistent control data |
+| `FLUXO_USE_HTTP` | unset | Set to `1` only behind a trusted local reverse proxy |
+
+The installed systemd service sets production configuration. Override it only with a deliberate systemd drop-in and retain a recovery path.
+
 ## Baseline bridge
 
 `fluxo --bridge-support` and `fluxo --bridge-contract` report static capabilities without initializing the daemon. `fluxo baseline-bridge inspect` checks the broader legacy host contract without changing the installation; optional `certify` requires a stopped panel and records completion only after qualification; `verify` requires that legacy receipt and current host readiness. These commands require root and the installed HTTP/data-directory context. Configuration testing in `certify` and `verify` can open Nginx logs. They are not prerequisites for automatic base handoff. See [Upgrade an older installation](../operations/baseline-bridge) for recovery and service restart instructions.
@@ -13,7 +89,7 @@ The production binary is installed at `/usr/local/bin/fluxo`. Most server manage
 
 ## Base installer contract
 
-v0.4.61 is the current base release. `fluxo --base-support` reports `fluxo.base.v1`. The authenticated base installer uses `base-install inspect` for read-only eligibility, `prepare-fresh` to record exact fresh origin before provisioning, `initialize-fresh` to publish current empty state before panel startup, and `accept` to record admitted installation/key identity under stopped-panel exclusion. These are installer orchestration commands, not extra upgrade steps to run manually. Retained archives, committed floors and genuine loader receipts continue to own execution authority.
+`fluxo --base-support` reports `fluxo.base.v1`. The authenticated base installer uses `base-install inspect` for read-only eligibility, `prepare-fresh` to record exact fresh origin before provisioning, `initialize-fresh` to publish current empty state before panel startup, and `accept` to record admitted installation/key identity under stopped-panel exclusion. These are installer orchestration commands, not extra upgrade steps to run manually. Retained archives, committed floors and genuine loader receipts continue to own execution authority.
 
 For an interrupted fresh activation, the original installer can ask the exact
 installed image to run `base-install recover-fresh CANDIDATE` before its regular
@@ -213,47 +289,6 @@ sudo systemctl start fluxo.service
 
 Recovery accepts only the exact pending UUID and recorded file states. It reports `recovered` and `readiness_verified: false`; it does not replay application work. Do not delete history or restore old nonces. If recovery fails, preserve the stopped panel and reported evidence for investigation. Otherwise restart the panel, including after a refused pre-intent migration, so normal work can resume.
 
-## Version
-
-```bash
-fluxo --version
-```
-
-Example output:
-
-```text
-fluxo version 0.4.49
-```
-
-## Show the administrator username
-
-```bash
-sudo fluxo --show-admin-username
-```
-
-This root-only command opens the installed Fluxo SQLite database read-only and reports the claimed username. It does not change account state or invalidate sessions.
-
-## Reset the administrator token
-
-```bash
-sudo fluxo --reset-token
-```
-
-This root-only command:
-
-1. Reports the configured username or first-login state.
-2. Generates a new secure token.
-3. Displays the new token once in the command output.
-4. Replaces the stored password hash.
-5. Invalidates existing JWT sessions.
-6. Writes the current recovery details to `/var/lib/fluxo/.fluxo_credentials` with root-only permissions.
-
-The reset is journaled before either the recovery file or database hash becomes authoritative. If the command is interrupted, normal Fluxo startup completes the same reset token instead of leaving an invalid recovery copy.
-
-Use the token to sign in, then change the password from Settings.
-
-Do not combine `--reset-token` and `--show-admin-username`; Fluxo exits with status 2 rather than choosing one unexpectedly.
-
 ## Scheduler verification and diagnostics
 
 If PHP maintenance reports that earlier manual Scheduler runs need verification,
@@ -287,39 +322,6 @@ require a reviewed upgrade, or an installer repair pinned to the intended
 published release with `--reinstall`; an ordinary same-version installer run
 exits without establishing the boundary.
 
-## Service commands
-
-```bash
-sudo systemctl status fluxo --no-pager
-sudo systemctl restart fluxo
-sudo systemctl stop fluxo
-sudo systemctl start fluxo
-sudo journalctl -u fluxo -f
-```
-
-Restarting the Fluxo daemon temporarily interrupts dashboard and API access. It does not restart hosted Nginx, PHP-FPM, database, or application services unless startup recovery explicitly reconciles their state.
-
-## Health endpoint
-
-```bash
-curl -k https://127.0.0.1:9595/api/v1/health
-```
-
-The health endpoint is public and suitable for local service verification. Do not treat it as proof that every hosted site and dependency is healthy.
-
-When a panel domain is active, `https://PANEL_DOMAIN/api/v1/health` checks the Nginx proxy path as well. Fluxo's installer verifies both the local endpoint and any active panel domain during upgrades.
-
-## Runtime environment
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `FLUXO_ENV` | `dev` | Use `prod` for installed-server data defaults |
-| `FLUXO_PORT` | `9595` | Dashboard/API listen port; port `6060` is reserved for loopback diagnostics |
-| `FLUXO_DATA_DIR` | Current directory, or `/var/lib/fluxo` in prod | Persistent control data |
-| `FLUXO_USE_HTTP` | unset | Set to `1` only behind a trusted local reverse proxy |
-
-The installed systemd service sets production configuration. Override it only with a deliberate systemd drop-in and retain a recovery path.
-
 ## Installer runtime admission
 
 The candidate base uses `node-toolchain install --preserve` for an existing
@@ -328,7 +330,7 @@ does not repair them. The installer passes its existing verified lease; direct
 root use retains normal lifecycle and runtime admission. The explicit
 `sudo /usr/local/bin/fluxo node-toolchain install` command continues to install
 or repair the toolchain with snapshots and rollback. Neither command approves
-a runtime update or clears recovery holds. See [Upgrades](../getting-started/upgrade#existing-nodejs-toolchains-in-the-candidate-base).
+a runtime update or clears recovery holds. See [Upgrades](../getting-started/upgrade#existing-node-js-toolchains).
 
 The SSH installer uses the root-only `installer-runtime-state` command with
 explicit `FLUXO_ENV=prod` and an absolute `FLUXO_DATA_DIR`. It reads existing

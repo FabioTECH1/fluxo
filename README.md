@@ -2,7 +2,7 @@
 
 An open-source server control panel licensed under [GNU AGPLv3](LICENSE).
 
-Fluxo is a self-hosted web server control panel inspired by Laravel Forge. It helps you provision servers, manage Laravel, WordPress, PHP, Python, static HTML, and Node.js sites, databases, SSL certificates, cron jobs, daemons, and firewall rules — all from a clean web dashboard.
+Fluxo is a self-hosted web server control panel inspired by Laravel Forge. It helps you provision servers, manage Laravel PHP, Go, and Rust applications, WordPress, custom PHP, Python, static HTML, and Node.js sites, databases, SSL certificates, cron jobs, daemons, and firewall rules — all from a clean web dashboard.
 
 Try the live demo at **[fluxo.fabiotech.dev](https://fluxo.fabiotech.dev)** — no sign-up required.
 
@@ -10,16 +10,16 @@ Read the complete installation and operations handbook at **[fluxo.fabiotech.dev
 
 See the [release notes](CHANGELOG.md) for version-specific fixes and upgrade guidance.
 
-**v0.4.58 adds searchable site switching, clearer runtime update details and a continuous server restart flow.** New servers install it directly, completed v0.4.55 bridges enter automatically, and existing admitted bases—including base-test installations—update directly.
+Use the [installation guide](ui-site/docs/getting-started/installation.md) for a fresh server and the [upgrade guide](ui-site/docs/getting-started/upgrade.md) for an existing installation.
 
 - **[Traffic Analytics](ui-site/docs/operations/traffic-analytics.md)** — origin request and API reports, collection controls, configurable retention, and bounded history ranges through 365 days or all retained history.
 - **[Site Network and wildcard routing](ui-site/docs/site-management/domains-ssl.md)** — managed whole-site password protection, exact-path redirects and wildcard subdomains with separate DNS and certificate requirements.
 - **[Nginx update awareness](ui-site/docs/operations/runtimes.md#nginx)** — daily and manual checks against configured APT repositories, with SSH instructions. Package installation remains an operator action.
 - **[System settings](ui-site/docs/operations/settings.md#system)** — supported Ubuntu automatic security-update controls, the running kernel, restart-required notices and confirmed manual server restarts with service-status reporting.
 
-**Older installations first complete [v0.4.55](https://github.com/FabioTECH1/fluxo/releases/tag/v0.4.55), then install v0.4.58.** New servers and existing bases skip that intermediate step. See [Upgrade an older installation](ui-site/docs/operations/baseline-bridge.md), including interrupted-installation guidance.
+Older installations that have not entered the base follow [Upgrade an older installation](ui-site/docs/operations/baseline-bridge.md). Existing admitted bases update directly. Interrupted operations retain their exact-release recovery requirements.
 
-Release artifacts are signed and immutable. New artifacts remain off latest until exact-public acceptance and promotion; earlier bridge and base-test tags and assets are retained unchanged.
+Release artifacts are signed and immutable.
 
 ---
 
@@ -33,7 +33,7 @@ Contributions use the same AGPLv3 license. See [CONTRIBUTING.md](CONTRIBUTING.md
 
 ## Requirements
 
-| | |
+| Requirement | Value |
 |---|---|
 | **OS** | Ubuntu 22.04, 24.04 or 26.04 LTS |
 | **Architecture** | `amd64` and `arm64`; reviewed Ubuntu profiles |
@@ -55,48 +55,46 @@ Run the following command on your server as **root**:
 curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash
 ```
 
-The script will:
+The script performs these tasks:
 
 1. Validate Ubuntu, the server architecture, SSH, UFW, and any existing Fluxo installation
-2. Collect optional Node.js, Python, database, and Redis choices before changing the host
+2. Collect the Node.js, database, and Redis choices
 3. Download the Fluxo binary, verify its SHA256 checksum, and verify signed GitHub build provenance for attested releases
 4. Install Nginx, PHP 8.4, Certbot, Composer, WP-CLI, UFW, Fail2Ban, and Git
 5. Configure safe firewall defaults and the validated `fluxo` account; optionally enable key-only root SSH with `--harden-ssh`
 6. Install and start the `fluxo` systemd service
 
-By default, the installer runs interactively and prompts you for additional software. You can pass flags to skip prompts and automate the installation:
+Pass flags to supply those choices in advance.
 
 ```bash
-# Example: Install MySQL and Redis, and skip Node.js and Python application support
-curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash -s -- --db-engine=mysql --redis --no-node --no-python
+curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash -s -- --db-engine=mysql --redis --no-node
 ```
 
-### Available Flags
-| Flag | Description |
-|---|---|
-| `--db-engine=<engine>` | `mysql`, `postgres`, `both`, or `none` |
-| `--redis` / `--no-redis` | Install or skip Redis |
-| `--node` / `--no-node` | Install or skip Node.js, npm, pnpm, Yarn, Corepack, and Bun |
-| `--python` / `--no-python` | Install or skip Python application support, venv tooling, pip, and uv |
-| `--harden-ssh` / `--no-harden-ssh` | Explicitly enable or skip validated key-only root SSH configuration |
-| `--management-cidr=<cidr>` | Restrict port `9595` when the installer creates a new UFW policy |
-| `--skip-release-attestation` | Explicitly trust a custom binary URL that cannot use Fluxo release provenance |
+### Choose optional runtimes
 
-*If you skip a component (for example `--no-node` or `--no-python`), you can install it later from Runtime in the Fluxo dashboard.*
+Add `--python` for Python app tools. On a fresh server, use `--go` for Laravel
+Go or `--rust` for Laravel Rust. You can also set up these runtimes later from
+the dashboard. Python uses Ubuntu's system interpreter and creates an isolated
+environment for each deployed site.
 
-The installer remembers Node.js, Python, database-engine and Redis choices in root-owned `/var/lib/fluxo-installer/preferences.json`, including choices to skip them. Later upgrades reuse those choices without prompting; explicit component flags override them. Choices are saved before provisioning, so they also apply when retrying an interrupted installation and do not certify that installation completed. For older installations without saved choices, upgrades preserve installed components and skip absent optional components. Installing a skipped component from Runtime does not remove or disable it on the next upgrade. An already-current installation still exits without changing files; use `--reinstall` to apply new installer choices.
+See [Installation](ui-site/docs/getting-started/installation.md) for the complete
+flag reference, saved choices, and interrupted-installation steps.
+See [Laravel Go](ui-site/docs/sites/laravel-go.md) and
+[Laravel Rust](ui-site/docs/sites/laravel-rust.md) for project requirements and
+[Laravel features](ui-site/docs/site-management/laravel-features.md) for the
+PHP, Go, and Rust support table.
 
-The base verifies and preserves an existing managed Node.js toolchain during panel updates. A saved Node choice, `--node`, or `--reinstall` does not request runtime repair or another Node major. Healthy older payloads can receive a non-mutating authenticated assessment; later verified reuse avoids registry checks and package preparation. Defects receive explicit recovery or repair guidance. See the [upgrade guide](ui-site/docs/getting-started/upgrade.md#existing-nodejs-toolchains).
+The installer saves optional-component choices and reuses them on retries and upgrades. Explicit flags override saved choices; skipping a component does not remove an installed runtime. See [Installation](ui-site/docs/getting-started/installation.md) for saved choices and [Existing Node.js toolchains](ui-site/docs/getting-started/upgrade.md#existing-node-js-toolchains) for runtime preservation and repair.
 
 Published binaries from `v0.4.10` onward include an attached GitHub build-provenance bundle. The installer verifies the expected repository, release tag, signing workflow, hosted runner, artifact digest, and transparency-log signature before executing the candidate. The bundle is fetched as a public release asset, so installation does not require a GitHub account or token. Its temporary GitHub CLI verifier is version-pinned with hashes embedded in the installer. The release workflow also pins every third-party Action and embeds the checked-in Node.js and Bun architecture hashes, npm integrity values for Corepack, pnpm, and Yarn, and exact Composer and WP-CLI baselines into each Fluxo release. Fluxo keeps Composer on the stable Composer 2 channel with a weekly maintenance job.
 
 After installation, access the dashboard at:
 
 ```
-https://<your-server-ip>:9595
+https://SERVER_IP:9595
 ```
 
-The dashboard uses a self-signed TLS certificate — accept the browser warning to proceed.
+Replace `SERVER_IP` with your server address. The dashboard uses a self-signed TLS certificate; verify the address and accept the initial browser warning to proceed.
 
 After signing in, you can connect a trusted hostname from **Settings → General → Panel Domain** using Let's Encrypt, an existing certificate, or a compatible cloned custom certificate. The direct IP address and port remain available as a recovery path.
 
@@ -130,27 +128,15 @@ The reset command displays both the administrator username and the new token, an
 
 ## Upgrade
 
-For a legacy installation, complete the supported bridge first, then use the base installer shown above. An already-admitted base, including an earlier base trial, updates directly and must not be replaced by the bridge merely because of version ordering:
-
-```bash
-curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.55/install.sh | sudo env FLUXO_VERSION=v0.4.55 bash
-```
-
-The base checks the exact v0.4.55 image, bridge completion, retained execution archives, current schema and installation identity. A version string or manual `baseline-bridge certify` receipt does not replace these checks. Subsequent base updates, including already-admitted base-test installations, recognize their existing base installation and use the normal installer regardless of version ordering. The bridge attempts historical site-account link restoration automatically and without blocking installation. GitHub health and its optional recovery report do not gate base admission; deployment-key repair remains in Source Control.
-
-PHP and Node.js runtime maintenance use separate reviewed dashboard workflows. Finish pending maintenance before a panel upgrade, and preserve its approvals and recovery history. See the [runtime guide](https://fluxo.fabiotech.dev/docs/operations/runtimes) for supported consumers and recovery requirements.
-
-Re-run the normal installer to update to the latest stable release. Before replacing the binary, the installer stops Fluxo cleanly, confirms its dashboard and diagnostic ports were released, and snapshots its binary, SQLite database (including WAL state), service file, Composer and WP-CLI executables, managed cron files, and Fluxo-owned sudoers, SSH, and Fail2Ban policy. A verified unchanged Node toolchain is preserved without repair or snapshot work. Deliberately selected Node installation or repair retains separate snapshots of Fluxo-managed runtimes, package-manager files, state and links, and verifies previously active managed applications. A failed managed application check restores the previous release and toolchain. PM2 and other external process managers are detected and reported but remain outside Fluxo's lifecycle. Existing HTTP/TLS service mode, panel-domain setting, UFW state, and UFW rules are preserved during upgrades. Direct loopback access must pass every upgrade; a panel domain that was healthy before the upgrade must also remain healthy, while an already-unhealthy panel proxy is preserved without blocking recovery through the direct address. After startup, Fluxo also reconciles enabled GitHub webhooks in the background, retaining one working callback and removing locally owned duplicates without delaying the health check. Retained application snapshots live under `/var/lib/fluxo/upgrades/`.
+Review the [upgrade guide](ui-site/docs/getting-started/upgrade.md), back up applications and Fluxo data, and finish pending runtime maintenance before upgrading. Existing admitted bases use the normal installer:
 
 ```bash
 curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash
 ```
 
-To pin a specific version:
+Installations that have not entered the base first follow [Upgrade an older installation](ui-site/docs/operations/baseline-bridge.md). For a pinned release or interrupted operation, use the [matching tagged installer](ui-site/docs/getting-started/installation.md#install-a-specific-release). Preserve the exact release, recovery evidence, and original options reported by that operation.
 
-```bash
-curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.58/install.sh | sudo env FLUXO_VERSION=v0.4.58 bash
-```
+The installer snapshots the supported installation state and checks the running panel after replacement. PHP and Node.js maintenance use separate reviewed workflows. Read the upgrade guide for preservation, rollback limits, and verification rather than treating a binary replacement as application recovery.
 
 ---
 
@@ -188,7 +174,7 @@ Pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines
 ### Prerequisites
 
 - Go >= 1.26.3
-- Node.js >= 20
+- Node.js 20.19 or newer, or Node.js 22.12 or newer
 
 ### Build
 

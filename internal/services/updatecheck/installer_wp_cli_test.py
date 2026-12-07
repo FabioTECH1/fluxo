@@ -7,6 +7,11 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
+RELEASE_WP_CLI_VERSION = next(
+    line.split("=", 1)[1]
+    for line in (ROOT / ".github/release-tool-versions.conf").read_text().splitlines()
+    if line.startswith("WP_CLI_VERSION=")
+)
 
 
 class WPCLIReuse(unittest.TestCase):
@@ -75,10 +80,10 @@ class WPCLIReuse(unittest.TestCase):
             setup = "set -Eeuo pipefail\n"
             for key, value in {"TRACE": str(trace), "PAYLOAD": str(payload),
                                "SIGNATURE": str(signature), "PUBLIC_KEY": str(self.key),
-                               "REPORTED_VERSION": "2.11.0" if scenario == "wrong_version" else "2.12.0"}.items():
+                               "WP_CLI_VERSION": RELEASE_WP_CLI_VERSION,
+                               "REPORTED_VERSION": "2.11.0" if scenario == "wrong_version" else RELEASE_WP_CLI_VERSION}.items():
                 setup += key + "=" + shlex.quote(value) + "\n"
             setup += r'''
-WP_CLI_VERSION=2.12.0
 curl_fetch() {
     case "$1" in
         *.asc) cp -- "$SIGNATURE" "$1";;
@@ -129,6 +134,34 @@ atomic_install_root() {
                              "bad_key", "bad_signature", "bad_download"]:
                 with self.subTest(public=public, scenario=scenario):
                     self.run_case(scenario, public)
+
+    def test_installer_reads_wp_cli_3_and_older_release_pins(self):
+        for script in ("install.sh", "ui-site/public/install.sh"):
+            text = (ROOT / script).read_text()
+            start = text.index("load_release_installer_tool_versions() {")
+            function = text[start:text.index("\n}\n", start) + 3]
+            for version, accepted in ((RELEASE_WP_CLI_VERSION, True), ("2.12.0", True),
+                                      ("4.0.0", False), ("3.0.1-rc.1", False)):
+                with self.subTest(script=script, version=version):
+                    setup = r'''
+set -Eeuo pipefail
+PREPARED_BINARY=fixture_candidate
+fixture_candidate() {
+    [ "$1" = --installer-tool-versions ] || return 1
+    printf 'composer=2.10.2\ncomposer-sha256=%064d\nwp-cli=%s\n' 0 "$EMBEDDED_WP_CLI"
+}
+installer_report_context() { :; }
+fluxo_message() { printf '%s\n' "$2" >&2; }
+'''
+                    result = subprocess.run(["bash", "-s"], text=True, capture_output=True, timeout=15,
+                                            env=dict(os.environ, EMBEDDED_WP_CLI=version),
+                                            input=setup + function + '\nload_release_installer_tool_versions\nprintf "selected=%s\\n" "$WP_CLI_VERSION"\n')
+                    if accepted:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(f"selected={version}\n", result.stdout)
+                    else:
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertIn("invalid or unsupported installer tool versions", result.stderr)
 
 
 if __name__ == "__main__":

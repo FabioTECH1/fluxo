@@ -79,7 +79,9 @@ var ApplicationHelpers string
 
 // These commands operate on build outputs only. Git, persistence and activation
 // belong to Fluxo's managed lifecycle and runtime hook.
-const ApplicationBuildCommands = `"$FLUXO_GO_COMPILER" mod download
+const ApplicationBuildCommands = `# export GOMAXPROCS=2
+
+"$FLUXO_GO_COMPILER" mod download
 fluxo_build_frontend
 
 fluxo_compile Go "$FLUXO_GO_COMPILER" build -mod=readonly -p=1 \

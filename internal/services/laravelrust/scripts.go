@@ -57,7 +57,9 @@ fi
 //go:embed application_helpers.sh
 var ApplicationHelpers string
 
-const ApplicationBuildCommands = `fluxo_build_frontend
+const ApplicationBuildCommands = `# export CARGO_BUILD_JOBS=2
+
+fluxo_build_frontend
 
 fluxo_compile Rust "$FLUXO_RUST_BIN/cargo" build --release --locked --quiet \
   --target "$FLUXO_RUST_TARGET" --target-dir "$CARGO_TARGET_DIR" \

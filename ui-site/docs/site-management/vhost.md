@@ -50,3 +50,7 @@ If generation, validation, reload, or persistence fails, the custom vhost remain
 ## Recovery
 
 A syntactically valid configuration can still route traffic incorrectly. Retain root SSH or provider-console access before editing. If application traffic is unavailable, inspect the site vhost and Nginx logs, run `sudo nginx -t`, then use **Restore Fluxo Default** or correct the file through SSH.
+
+## Verify the result
+
+After saving or restoring a vhost, test representative HTTP and HTTPS routes, aliases, and any redirects or protected paths. A successful `nginx -t` proves syntax validity, not correct application routing.

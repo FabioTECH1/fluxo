@@ -118,6 +118,32 @@ installer_preferences() {
         self.assertIn('write true true true true true', self.selection('- - - - -', True, installed=True))
         self.assertIn('write false false false false false', self.selection('false false false false false', True, installed=True))
 
+    def test_fresh_python_is_opt_in_without_a_terminal_question(self):
+        flags = 'INSTALL_NODE=false; INSTALL_MYSQL=false; INSTALL_POSTGRES=false; INSTALL_REDIS=false'
+        output = self.selection('- - - - -', False, flags)
+        self.assertIn('write false false false false false', output)
+        self.assertIn('Use --python or install it later from Runtime > Python', output)
+        output = self.selection('- - - - -', False, flags + '; INSTALL_PYTHON=true')
+        self.assertIn('write false true false false false', output)
+
+    def test_python_retry_and_explicit_skip_preserve_recorded_choices(self):
+        flags = 'INSTALL_NODE=false; INSTALL_MYSQL=false; INSTALL_POSTGRES=false; INSTALL_REDIS=false'
+        self.assertIn('write false true false false false', self.selection('- true - - -', False, flags))
+        self.assertIn('write false false false false false', self.selection('- true - - -', False, flags + '; INSTALL_PYTHON=false'))
+        self.assertIn('write false true false false false', self.selection('- - - - -', False, flags, installed=True))
+
+    def test_python_does_not_require_tty_when_the_three_questions_are_answered(self):
+        preflight = SOURCE[SOURCE.index('preflight_host() {'):SOURCE.index('select_optional_components() {')]
+        start = preflight.index('    if [ -z "$INSTALL_NODE" ]')
+        end = preflight.index('    if [ -z "$HARDEN_SSH" ]', start)
+        script = '''set -euo pipefail
+INSTALL_NODE=false; INSTALL_PYTHON=""; INSTALL_MYSQL=false; INSTALL_REDIS=false
+MYSQL_EXISTS=false; POSTGRES_EXISTS=false; REDIS_EXISTS=false; needs_tty=false
+fluxo_message() { printf '%s\\n' "$*"; }
+''' + preflight[start:end] + '\n[ "$needs_tty" = false ]\n'
+        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

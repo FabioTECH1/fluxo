@@ -17,8 +17,8 @@ panel. PHP and Node.js updates have separate dashboard workflows.
 5. Finish active runtime maintenance and let running jobs complete.
 
 Older installations that have not entered the base must first follow
-[Upgrade an older installation](../operations/baseline-bridge). Existing bases,
-including base-test installations, update directly.
+[Upgrade an older installation](../operations/baseline-bridge). Existing base
+installations update directly.
 
 ## Run the installer
 

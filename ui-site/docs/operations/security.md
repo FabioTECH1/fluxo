@@ -38,7 +38,7 @@ Database-scoped MySQL grants use literal names, including underscores. Older wil
 
 Apply operating-system security updates regularly and reboot when kernel or critical library updates require it. Check Fluxo release notes and upgrade the control panel independently of application deployments.
 
-Fluxo's daily PHP check only discovers package updates. Installation requires an administrator's explicit confirmation in **Runtime > PHP**. Ubuntu's unattended security-update configuration is separate, and adding the PHP PPA does not itself authorize unattended installation from that PPA.
+Fluxo's daily PHP check only discovers package updates. Installation requires an administrator's explicit confirmation in **Runtime > PHP**. Ubuntu's unattended security-update configuration is separate. Preparing the managed Sury PHP repository does not authorize unattended installation from it.
 
 PHP patch eligibility uses complete Debian package revisions and configured repository policy. Upstream `PHP_VERSION` alone cannot establish whether Ubuntu backported a fix, and a repository with no newer candidate does not prove that a recent upstream vulnerability is fixed. Unknown/unsupported package provenance and extension layouts require manual maintenance. Fluxo does not label every package update a security fix.
 

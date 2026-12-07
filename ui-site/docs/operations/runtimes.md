@@ -44,6 +44,13 @@ Only existing packages belonging to the selected branch may be upgraded. Fluxo r
 
 For the approved Sury repository, authenticated package metadata establishes the provider, Ubuntu release and source package. Packaging labels can change without requiring an exact version-suffix allowlist. If an old installed revision is no longer available from the repository or a verified retained archive, Fluxo uses its recognized historical revision families for continuity; an unfamiliar installed build still requires review. After upgrading Fluxo to correct a package-check issue, run **Check for updates** to replace the stored result. This does not install PHP packages.
 
+### Inspect PHP version details
+
+Select **Version details** from an installed PHP version's action menu to see
+its full runtime and package revisions and installed extensions. This view is
+read-only. Use the normal update review for package changes; an upstream version
+number alone doesn't establish which Ubuntu security fixes are installed.
+
 ### Consumers and draining {#managed-consumers-and-draining}
 
 Fluxo can stop supported custom background processes using their recorded shutdown settings, and drain managed Queue Workers, Horizon and qualified Octane services automatically. Fluxo-generated Nightwatch agents also participate in automatic stop/restart, with exact command, interpreter, effective service and owned-listener checks. Nightwatch is a telemetry agent: monitoring pauses while it is stopped and buffered telemetry may be lost. Runtime checks verify its local process/listener, not remote authentication or event delivery. Queue and Horizon workers stop taking further work and finish work already in progress. New Redis jobs remain queued; the update does **not** wait for the queue to become empty. A reservation already in progress can race with shutdown. Qualified Octane services stop admitting new application work and drain existing requests and supported tasks.
@@ -228,7 +235,7 @@ Guarded scheduled-job state and retained helpers live under `/var/lib/fluxo-syst
 
 This contract covers ordinary local process descendants. External cron, SSH/remote work, delegation to another service manager and arbitrary root actions still need an explicit maintenance plan; the dispatcher does not certify those execution domains. Application children cannot use the local system/user service-manager sockets exposed by their host namespace. Unknown root commands, orphaned site bindings, modified triggers and unresolved execution evidence remain explicit blockers.
 
-Every recorded background process is checked, including stopped, global and orphaned records. Alongside generated Node/Bun services, positively qualified PHP consumers can participate: managed Queue/Horizon/Nightwatch/native Octane, independent direct custom queue workers, and strict site-bound literal Artisan commands. Both custom and managed queue entries remain independent; no adoption, deletion or feature change occurs. The review lists exact commands, PHP versions, instances, protocols and original running/stopped/enabled state. PHP interpreters, packages and FPM remain unchanged; only these background consumers pause because they can launch Node later. Unqualified Python/PHP/wrapper/unknown services still block with their daemon ID, name and kind. Stopping alone cannot establish a safe lifecycle contract.
+Every recorded background process is checked, including stopped, global and orphaned records. Alongside generated Node/Bun services, positively qualified PHP consumers can participate: managed Queue/Horizon/Nightwatch/native Octane, qualified direct custom PHP scripts and Artisan commands, including independent queue workers. Both custom and managed queue entries remain independent; no adoption, deletion or feature change occurs. The review lists exact commands, PHP versions, instances, protocols and original running/stopped/enabled state. PHP interpreters, packages and FPM remain unchanged; only these background consumers pause because they can launch Node later. Unqualified Python/PHP/wrapper/unknown services still block with their daemon ID, name and kind. Stopping alone cannot establish a safe lifecycle contract.
 
 A missing scheduled-job file is different from a verified retirement. Cron may
 still hold a cached command, and absence does not tell Fluxo whether the job
@@ -239,7 +246,14 @@ no trigger and settled execution can participate as inactive; maintenance does
 not re-enable it. Review its intended state in **Processes > Scheduler** before
 changing a missing or modified configuration.
 
-Qualified Queue/Horizon workers use their verified graceful shutdown. Nightwatch monitoring pauses and buffered telemetry may be lost. Supported Octane services use their verified native master shutdown and deadlines; unsupported native forms remain blocked. Other direct Artisan commands receive **no inferred stop signal**: Fluxo holds restarts and waits for their complete execution domain to exit naturally, including children launched during shutdown. A continuously running command needs its application's documented graceful exit. After five minutes, Fluxo retains recovery holds without force-killing work or switching Node. Keep the process entry and review recovery after the work finishes.
+Qualified Queue/Horizon workers use their verified graceful shutdown.
+Nightwatch monitoring pauses and buffered telemetry may be lost. Supported
+Octane services use their verified native master shutdown and deadlines.
+New reviews of qualified custom PHP processes use their saved stop signal and
+timeout, as described in [Custom background processes](#other-custom-artisan-commands).
+Earlier pending reviews retain their original authority: an `artisan_natural`
+review still waits for natural exit without sending a signal. A timeout retains
+recovery holds; it does not authorize a forced kill or a runtime switch.
 
 After an owned restart, Node.js maintenance allows Nightwatch time to bind its
 managed listener within the existing 45-second readiness window. A missing
@@ -250,7 +264,7 @@ still fails immediately.
 
 Busy workers may keep launching job subprocesses during verification. Their controller and native serving processes must remain healthy and stable, and every observed Node child must use the selected release. Normal job turnover does not require an idle queue.
 
-Originally running natural Artisan commands resume once after activation; stopped instances remain stopped. Durable boot/start identity and successful completion evidence survive repair, rollback and hold cleanup. A completed command is never replayed by recovery. Unconfirmed, failed, replaced or rebooted arbitrary invocations require application-outcome review and keep recovery pending. Restoring Node alone does not justify a successful rollback when a consumer outcome is uncertain. This does not take FPM down or certify arbitrary web requests or external commands which launch Node; those remain outside the coordinated background-consumer boundary.
+Originally running qualified custom PHP commands resume once after activation; stopped instances remain stopped. Durable boot/start identity and successful completion evidence survive repair, rollback and hold cleanup. A completed command is never replayed by recovery. Unconfirmed, failed, replaced or rebooted arbitrary invocations require application-outcome review and keep recovery pending. Restoring Node alone does not justify a successful rollback when a consumer outcome is uncertain. This does not take FPM down or certify arbitrary web requests or external commands which launch Node; those remain outside the coordinated background-consumer boundary.
 
 Each new review uses the current consumer policy. Older reviews must be renewed. Recovery of an older generation that exempted Bun captures a fresh managed Bun receipt and full service-coordination plan, saves that evidence separately from immutable history before mutation, and preserves the original running/stopped intent. The Bun app restart is disclosed before approval; unknown or changed Bun executables fail closed.
 
@@ -293,9 +307,9 @@ The Python page groups the components required to host Python sites:
 - pip availability
 - Fluxo's release-pinned and checksum-verified uv binary
 
-Fluxo requires Python 3.10 or newer. **Install support** installs supported Ubuntu packages and Fluxo's verified uv release. **Repair support** fills missing components. Existing system Python packages are not replaced with an independently managed interpreter.
+Fluxo requires Python 3.10 or newer. **Install app support** checks the installed Ubuntu prerequisites and adds missing packages; it skips APT entirely when they are already present. A missing dependency can require Ubuntu package updates. A compatible existing Python interpreter and externally installed uv are reused. Fluxo installs or repairs its release-pinned uv when needed, without replacing an externally managed copy. An incompatible interpreter refuses before package work rather than being silently replaced. **Repair app support** fills missing components.
 
-Every Python site has its own `.venv`; packages are not installed globally. **Restart applications** restarts all Fluxo-managed Python site processes. **Remove managed tools** is refused while Python sites exist and removes only Fluxo-managed uv files. Ubuntu's system Python, application files, and site virtual environments remain untouched.
+Every Python site gets its own `.venv` when deployed; packages are not installed globally. **Restart apps** restarts all Fluxo-managed Python site processes. **Remove app tools** is refused while Python sites exist and removes only Fluxo-managed uv files. Ubuntu's system Python, shared packages, application files, and site virtual environments remain untouched.
 
 The Python interpreter and command-line tools use storage but no idle RAM. Each running Gunicorn, Uvicorn, or custom application process uses RAM according to the application and worker configuration. See [Python sites](../sites/python.md) for presets, dependency handling, and deployments.
 
@@ -357,62 +371,53 @@ The database runtime page reports MariaDB/MySQL, PostgreSQL, and Redis status an
 
 Stopping an engine immediately affects every application using it. Database engine removal is intentionally different from deleting an individual application database.
 
-## Laravel Go
+## Go {#go}
 
-Go sites can run the Scheduler and a managed queue worker. The shared worker
-modal selects Database, Redis or SQS and explains the exact `QUEUE_CONNECTION`
-change before saving. Native worker settings include queue priority,
-concurrent jobs, polling delay and recycling limits. PHP-only worker flags are
-not passed to Go or Rust commands. **Configure** changes an existing worker.
-After a manual environment edit, **Restart application** reloads the app and
-its managed worker together.
+<span id="laravel-go"></span>
 
-Go rollbacks retain the compiler identity belonging to the selected deployment.
-Older history containing only a version cannot establish that identity: deploy
-the commit once with a verified compiler, then select the new deployment.
-An older Scheduler job that follows the provisional web release must be
-disabled before deployment and enabled again afterwards. New jobs follow only
-the health-accepted release.
+Use **Runtime > Go** to inspect installed compilers, install a supported
+version, check it, and review updates or removal. Managed versions live under
+`/opt/fluxo/go-toolchain`. A fresh installation can select the release-pinned
+compiler with `--go`.
 
-### Inertia server-side rendering
+The **Versions** table identifies the server default and compilers that need
+attention. The default applies to new sites; it doesn't change existing sites
+or their running binaries. Creation preselects a usable default and offers
+healthy managed alternatives. A configured or PATH-based external compiler
+remains distinct from a managed installation, even if their version numbers
+match. Fluxo doesn't remove an externally managed compiler.
 
-Set `INERTIA_SSR=true` to enable SSR. The managed default builds `build:ssr`,
-keeps its production Node dependencies with that release, and runs a managed
-SSR process on the loopback address in `INERTIA_SSR_URL`. The default is
-`http://127.0.0.1:13714`. Use a distinct explicit loopback port for each local
-SSR site; Fluxo does not silently rewrite the environment or share that port.
-The SSR process appears in Processes and has its own log.
+To change a site's compiler, open **Settings > General**, choose **Go version**,
+and review the change. The selected compiler must satisfy the project. It
+applies on the next deployment. Updates retain the earlier compiler and the
+site's recorded selection for explicit migration or restoration; removal refuses
+while a managed reference still needs the compiler.
 
-An external HTTP or HTTPS SSR URL uses that external server and does not start
-a local process. Saved custom deployment commands remain editable and must
-produce the SSR files and production dependencies required by final capture.
-Disabling SSR takes effect on application restart or deployment, which retires
-the owned local SSR service. A changed or unrecognized service is preserved for
-review rather than adopted or removed.
+<span id="inertia-server-side-rendering"></span>
+
+See [Laravel Go sites](../sites/laravel-go.md) for creation, builds, and
+[Inertia SSR](../sites/laravel-go.md#enable-inertia-ssr). See [Failures and rollbacks](../deployments/failures-rollbacks.md) for
+historical compiler identity requirements.
 
 ## Rust
 
-For a fresh Fluxo installation, pass `--rust` to install the pinned Rust toolchain
-and GNU linker. On an existing server, use **Runtime > Rust**. The server also
-needs the Ubuntu `gcc` and `libc6-dev` packages. On an existing server without them, the install review lists the exact linker packages to add. The runtime refuses dependency plans that would remove or change installed packages. The catalog covers recent stable toolchains for
-native Linux amd64 and arm64. Each version includes Rust, Cargo and the native
-standard library.
+Use **Runtime > Rust** to install, inspect, check, select defaults, and remove
+managed Rust versions. Each version contains rustc, Cargo, and the native
+standard library for Linux amd64 or arm64. Fluxo verifies detached OpenPGP
+signatures and component SHA-256 checksums against Rust distribution manifests
+from `static.rust-lang.org`. Versions live under `/opt/fluxo/rust`.
 
-Fluxo verifies the Rust project’s detached OpenPGP signatures and component
-SHA-256 checksums against manifests from `static.rust-lang.org`. Its managed
-versions live under `/opt/fluxo/rust`. The first ready compiler becomes the
-default for new sites and is preselected during creation. Later installations
-preserve that default; use **Set as default** to change it. An older installation
-with one ready compiler and no saved default uses that compiler automatically.
-With multiple installed versions and no default, select one explicitly.
-Existing site selections stay unchanged. Compiler changes take effect at the next deployment. The default,
-site-pinned and deployment-recovery versions are retained.
+### Install a compiler
 
-The optional fresh installer flag is `--rust`. On an installed server, Runtime >
-Rust verifies the GNU linker and native startup files. It can review an
-additive Ubuntu package transaction when prerequisites are missing. Finish
-pending system package maintenance first so that only the reviewed linker
-packages and their required package triggers are applied.
+1. Open **Runtime > Rust** and choose a version.
+2. Review the operation, including missing GNU linker prerequisites.
+3. Start installation and wait for the version to report ready.
+
+A fresh Fluxo installation can select the pinned compiler and linker with
+`--rust`. On an existing server, Runtime checks Ubuntu's `gcc`, `libc6-dev`, and
+native startup files. If prerequisites are missing, its review lists the exact
+additive package transaction. Plans that remove or change installed packages
+are refused. Finish pending system package maintenance before retrying.
 
 The Runtime transaction checks the installed Ubuntu series, authenticates the
 archive index and selected package bytes against the bundled Ubuntu signer
@@ -427,30 +432,27 @@ An interrupted transaction with an uncertain package or post-install hook
 result requires review before Fluxo runs further package maintenance. Fluxo
 does not repeat the transaction automatically.
 
-For an existing Rust checkout, changing the compiler requires Cargo to resolve
-the selected app with its lockfile and locally cached dependencies.
-Review and apply use the existing local cache and installed compiler.
-New Rust sites start from the repository's `.env.example` and apply the
-selected production settings. Rust uses the first active assignment for a
-duplicate key. Fluxo preserves a populated effective application key and
-generates a unique key when it is missing. Existing `.env` files are retained.
-If production settings would change a populated template key through an alias,
-Fluxo preserves its effective value as a literal or refuses before writing.
+### Choose defaults and site versions
 
-Set managed database, SSR and queue values in the site's `.env`. Use literal
-values or expand aliases defined earlier in that file. Fluxo refuses an
-expansion used by a managed setting if it references a variable supplied by
-its build, command or runtime environment, including systemd invocation and
-journal identifiers. It preserves unused aliases and
-literal text in the file.
+The first ready compiler becomes the default for new sites and is preselected
+during creation. Later installations preserve it; use **Set as default** to
+change it. An older installation with exactly one ready compiler and no saved
+default uses that compiler automatically. With multiple versions and no default,
+choose one explicitly. Existing site selections stay unchanged.
+
+To change a site, open **Settings > General** and review **Rust version**. For
+an existing checkout, review and apply resolve the selected app with its lockfile
+and locally cached dependencies. Missing cache data requires an ordinary build
+or dependency preparation before review can finish. The saved version applies
+on the next deployment, without restarting the running application immediately.
+
+Default, site-pinned, and deployment-recovery versions are retained. If removal
+is refused, review the reported references rather than deleting compiler files.
+See [Laravel Rust sites](../sites/laravel-rust.md) for project requirements,
+[Environment](../site-management/environment.md#laravel-go-and-rust) for managed
+values, and [build capacity](../getting-started/requirements.md#build-capacity)
+for resource planning.
 
 Unpublished development candidates used provisional Rust database tables.
-The installed daemon refuses incomplete or incompatible copies of that
-experimental schema. Preserve those databases with their matching builds.
-
-A first build may take a long time, especially with one CPU. Cached builds
-usually finish sooner. A light reference workload passed on one CPU and 2 GiB
-of RAM before the managed build cap was introduced. Admission measures available
-RAM and the active services, so a nominal RAM configuration alone does not
-establish room for a build. Keep disk space for installed toolchains, downloaded
-crates and each site’s compiled cache.
+Incomplete or incompatible experimental schemas are refused. Preserve those
+databases with their matching builds.

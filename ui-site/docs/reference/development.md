@@ -53,7 +53,7 @@ The PHP implementation uses `useLaravelPHPFeatures.ts` for state and actions, wi
 
 On the backend, `DetectLaravelFeatures` selects the PHP provider for existing `laravel` and `php` sites. PHP action handlers and Artisan command helpers live in `internal/server/laravel_php_features.go`. Their HTTP contracts and execution paths are unchanged. Other application types do not receive PHP capabilities.
 
-New language implementations can reuse the card. They must provide their own capability checks and actions, enforce eligibility on the backend, and pass regression tests for existing PHP behavior.
+Go and Rust provide separate capability checks and native command handlers for their captured applications. PHP package controls remain PHP-specific. New language implementations must enforce eligibility on the backend and pass regression tests for existing PHP behavior.
 
 ## Reuse the local Ubuntu test VM
 
@@ -64,7 +64,7 @@ multipass start fluxo-php-patch-test
 multipass info fluxo-php-patch-test
 ```
 
-Open `http://<VM-IP>:5177/demo/runtime/php` using the address reported by `info`. Nginx serves the built simulated demo from `/opt/fluxo-demo/current`, with configuration at `/etc/nginx/conf.d/fluxo-demo.conf`. It remains available after closing the host terminal and starts with the VM. The demo uses mock data; real backend/package/service tests must run separately inside the VM.
+Open `http://VM_IP:5177/demo/runtime/php`, replacing `VM_IP` with the address reported by `info`. Nginx serves the built simulated demo from `/opt/fluxo-demo/current`, with configuration at `/etc/nginx/conf.d/fluxo-demo.conf`. It remains available after closing the host terminal and starts with the VM. The demo uses mock data; real backend/package/service tests must run separately inside the VM.
 
 Build updated demo assets with `cd ui-site && npm run build`, transfer them into a new release directory under `/opt/fluxo-demo/releases`, then switch the `current` symlink. Validate any Nginx configuration edits with `sudo nginx -t` before reloading.
 
@@ -121,7 +121,13 @@ cd ui-site
 npm run docs:dev
 ```
 
-The documentation is served under `/docs/`. Source Markdown lives in `ui-site/docs`.
+The documentation is served under `/docs/`. Source Markdown lives in `ui-site/docs`. To validate documentation without rebuilding the website, demo, or installer, run:
+
+```bash
+npm run docs:build
+```
+
+The documentation build reports broken page links; also check fragment links in the generated HTML before publishing.
 
 ## Production website build
 

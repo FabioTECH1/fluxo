@@ -31,3 +31,7 @@ Choose **Node.js > Static build** when you need:
 - A configurable build command
 - Next.js, Nuxt, or generic output-directory defaults
 - Node toolchain readiness validation during site creation
+
+## Verify the result
+
+Open the domain and check both `index.html` and an asset URL. For generated sites, confirm Nginx serves the configured output directory after deployment.

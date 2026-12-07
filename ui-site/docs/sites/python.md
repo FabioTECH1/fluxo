@@ -7,21 +7,12 @@ description: Deploy Django, Flask, FastAPI, and generic Python web applications 
 
 Fluxo hosts Python web applications as managed processes behind Nginx. Each site receives its own virtual environment, internal port, environment file, deployment settings, and systemd service. Python itself is not a network service and does not consume RAM while idle; the hosted application process does.
 
-## Install application support
+## Before you begin
 
-Open **Runtime > Python** and select **Install support** before creating a Python site. Fluxo requires Python 3.10 or newer, the standard `venv` and `ensurepip` modules, and the release-pinned `uv` binary.
-
-The installer can prepare the same components during server provisioning:
-
-```bash
-curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash -s -- \
-  --db-engine=postgres \
-  --no-redis \
-  --no-node \
-  --python
-```
-
-Fluxo uses Ubuntu's supported system Python and does not replace it with a custom global interpreter. Removing Fluxo-managed Python tools removes only Fluxo's verified `uv` installation. It does not remove system Python, site code, or existing virtual environments.
+Install app support through **Runtime > Python**, or select it during server
+installation with `--python`. See [Python application support](../operations/runtimes.md#python-application-support)
+for prerequisites, repair, and removal. The Runtime page must report ready
+before you create the site. The application's `.venv` is created during deployment.
 
 ## Presets
 
@@ -94,3 +85,7 @@ Keep uploads and other irreplaceable runtime data outside release directories or
 ## Starter applications
 
 When no Git repository is selected, Fluxo creates a minimal starter for the chosen preset so the site can be verified immediately. These starters are intentionally small foundations, not production templates. Review security, middleware, database migrations, static files, observability, and worker needs before building on them.
+
+## Verify the result
+
+After provisioning or deployment, check the managed process, open a representative route through Nginx, and inspect application logs. For Django, also verify static asset URLs and any migrations your deployment policy requires.

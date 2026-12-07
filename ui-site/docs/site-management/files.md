@@ -15,13 +15,13 @@ Open **Storage > Files** and select a site to manage files inside its root direc
 - Download a file
 - Rename or move an entry within the managed site root
 - Edit a small UTF-8 text file
-- Delete a file or directory after confirmation
+- Delete a file or an empty directory after confirmation
 
 Uploads are limited to 100 MiB. The built-in editor accepts UTF-8 text files up to 1 MiB. Use SSH, `rsync`, Git, or object storage for larger transfers.
 
 ## Syntax colouring
 
-Available from v0.4.50 and included in the current v0.4.51 bridge. Older v0.4.49 panels open file-manager content as plain text.
+Syntax highlighting is available from v0.4.50. Earlier panels open file-manager content as plain text.
 
 The file manager uses the same editor and light/dark theme as the environment,
 deployment-script, WordPress and Nginx configuration editors. It detects the

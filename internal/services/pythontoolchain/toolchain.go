@@ -117,10 +117,14 @@ func install(ctx context.Context, lifecycle *packages.APTLifecycle, verifyInstal
 	if _, err := user.Lookup("fluxo"); err != nil {
 		return Inspect(ctx), fmt.Errorf("the fluxo system user must exist before installing Python application support: %w", err)
 	}
+	before := Inspect(ctx)
+	if before.Installed && !before.PythonCompatible {
+		return before, fmt.Errorf("Python %s is not supported; Python %s or newer is required. Existing Python was left unchanged", before.Version, MinimumPythonVersion)
+	}
 	if err := installPrerequisites(ctx, lifecycle, verifyInstaller); err != nil {
 		return Inspect(ctx), err
 	}
-	if err := installUV(ctx); err != nil {
+	if err := ensureUV(ctx); err != nil {
 		return Inspect(ctx), err
 	}
 	if err := validateVenvAsFluxo(ctx); err != nil {
@@ -139,7 +143,7 @@ func installPrerequisites(ctx context.Context, lifecycle *packages.APTLifecycle,
 		return err
 	}
 	defer apt.Close()
-	run := func(budget time.Duration, args ...string) (string, error) {
+	run := func(ctx context.Context, budget time.Duration, args ...string) (string, error) {
 		if verifyInstaller != nil {
 			if err := verifyInstaller(ctx); err != nil {
 				return "", err
@@ -147,13 +151,29 @@ func installPrerequisites(ctx context.Context, lifecycle *packages.APTLifecycle,
 		}
 		return apt.Run(ctx, budget, args...)
 	}
-	if _, err := run(5*time.Minute, "update"); err != nil {
-		return fmt.Errorf("update package metadata: %w", err)
+	return ensurePrerequisites(ctx, inspectPrerequisites, run)
+}
+
+func ensureUV(ctx context.Context) error {
+	binary, err := exec.LookPath("uv")
+	if err == nil {
+		target, err := filepath.EvalSymlinks(binary)
+		if err != nil {
+			return err
+		}
+		if !pathWithin(target, managedRoot) {
+			if commandVersion(ctx, "uv") == "" {
+				return errors.New("Existing uv could not be verified. Repair it before installing Python application support")
+			}
+			return nil // Preserve tools installed by the server owner.
+		}
+		if managedUVInstalled() && commandVersion(ctx, "uv") == strings.TrimPrefix(PinnedUVVersion, "v") && commandVersion(ctx, "uvx") != "" {
+			return nil
+		}
+	} else if !errors.Is(err, exec.ErrNotFound) {
+		return err
 	}
-	if _, err := run(10*time.Minute, "install", "-y", "python3", "python3-venv", "python3-dev", "build-essential", "pkg-config", "ca-certificates"); err != nil {
-		return fmt.Errorf("install Python prerequisites: %w", err)
-	}
-	return nil
+	return installUV(ctx)
 }
 
 func RemoveManagedTools(ctx context.Context) error {

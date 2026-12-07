@@ -1,7 +1,77 @@
 import test from 'node:test';import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {stripTypeScriptTypes} from 'node:module';
 import * as vue from 'vue';import {component,host,modal,box,settle} from './helpers/componentHarness.mjs';
+import * as vueRouter from 'vue-router';
+import {load} from './helpers/componentHarness.mjs';
 import {loadVue} from './helpers/loadVue.mjs';
 import {phpSummary,nodeSummary,summaryLabel,upstreamVersion} from '../src/utils/runtimeUpdateDetails.ts';
+import {demoGitHubSiteAccess} from '../../ui-site/src/api/githubAccessDemo.ts';
+import {trafficAPISettings} from '../src/utils/trafficAnalytics.ts';
+
+async function demoRuntimeClient(){
+ const source=await readFile(new URL('../../ui-site/src/api/mock.ts',import.meta.url),'utf8');
+ const js=stripTypeScriptTypes(`const demoGitHubSiteAccess=${demoGitHubSiteAccess.toString()};const appVersion='test';const createRequestID=()=> 'demo';const trafficAPISettings=${trafficAPISettings.toString()};\n`+source.replace(/^import .*\r?\n/gm,''));
+ const {MockApiClient}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+ return new MockApiClient();
+}
+
+test('demo Node update banner stays absent across fresh sessions while Runtime updates remain available',async()=>{
+ for(let opening=0;opening<2;opening++){
+  const client=await demoRuntimeClient();
+  for(let refresh=0;refresh<2;refresh++){
+   const status=client._handle('/api/v1/server/node/updates','GET');
+   assert.equal(status.snapshot.notice,false);assert.equal(status.snapshot.update_available,true);
+  }
+ }
+});
+
+test('demo Go and Rust list ready installed compilers with valid selected defaults',async()=>{
+ const client=await demoRuntimeClient();
+ const go=client._handle('/api/v1/server/go/updates','GET');
+ assert.ok(go.snapshot.checked_at);assert.ok(go.snapshot.releases.length);assert.ok(go.installed.some(row=>row.release.version===go.default_version&&!row.needs_attention));assert.equal(go.default_source,'managed');
+ const readiness=client._handle('/api/v1/server/go/info','GET');assert.equal(readiness.create_enabled,true);assert.ok(readiness.compilers.some(row=>row.default&&row.ready));
+ const rust=client._handle('/api/v1/server/rust/updates','GET');
+ assert.equal(rust.ready,true);assert.ok(rust.latest_version);assert.ok(rust.catalog.includes(rust.default_version));assert.ok(rust.installed.some(row=>row.version===rust.default_version&&row.default&&row.ready));
+});
+
+test('demo compiler routes resolve directly and never fall through to Overview',async t=>{
+ const source=await readFile(new URL('../../ui-site/src/router.ts',import.meta.url),'utf8');
+ const bindings={'vue-router':{...vueRouter,createWebHistory:()=>vueRouter.createMemoryHistory()},'./public-routes':{publicRoutes:[]},'./seo':{applyPublicPageMeta(){}}};
+ for(const match of source.matchAll(/import\s+\w+\s+from\s+['"](@fluxo\/[^'"]+)['"]/g))bindings[match[1]]=box;
+ const Go={name:'DemoGo',render:()=>null},Rust={name:'DemoRust',render:()=>null};
+ bindings['@fluxo/views/RuntimeGo.vue']=Go;bindings['@fluxo/views/RuntimeRust.vue']=Rust;
+ const oldStorage=globalThis.localStorage,oldDocument=globalThis.document;
+ globalThis.localStorage={getItem:()=> 'demo',setItem(){}};globalThis.document={title:''};
+ t.after(()=>{globalThis.localStorage=oldStorage;globalThis.document=oldDocument;});
+ const {demoRouter}=await load(source,bindings);
+ for(const [path,page,title] of [['/runtime/go',Go,'Go'],['/runtime/rust',Rust,'Rust']]){
+  await demoRouter.push(path);
+  assert.equal(demoRouter.currentRoute.value.path,path);assert.equal(demoRouter.currentRoute.value.matched.at(-1).components.default,page);assert.equal(globalThis.document.title,`${title} — Fluxo`);
+ }
+});
+
+test('Python app support reuses the Runtime page and distinguishes host Python from managed tools',async t=>{
+ const state={installed:true,managed:false,toolchain_ready:false,python_compatible:true,minimum_python_version:'3.10.0',binary:'/usr/bin/python3',version:'3.12.4',venv:false,pip:'',uv:'',missing:['venv and ensurepip','uv']};
+ const calls=[],confirmations=[];
+ const button=(await import(await loadVue(new URL('../src/components/AppButton.vue',import.meta.url)))).default;
+ const Panel=await component('views/RuntimePython.vue',{
+  '../api/client':{apiClient:{invalidate(){},get:async()=>({...state}),post:async path=>{calls.push(path);if(path.endsWith('/install'))Object.assign(state,{managed:true,toolchain_ready:true,venv:true,uv:'0.12.9',missing:[]});else if(path.endsWith('/remove'))Object.assign(state,{managed:false,toolchain_ready:false,uv:'',missing:['uv']});}}},
+  '../composables/useConfirm':{useConfirm:()=>({confirm:async options=>{confirmations.push(options);return true;}})},
+  '../composables/useToast':{useToast:()=>({addToast(){},showToast(){return 'toast';},updateToast(){}})},
+  '../components/AppButton.vue':button,'../components/SkeletonLoader.vue':box,
+  '../components/StatusBadge.vue':{props:['label'],setup:p=>()=>vue.h('span',p.label)},
+ });
+ const h=host(),app=h.renderer.createApp(Panel);app.mount(h.root);t.after(()=>app.unmount());await settle();
+ assert.match(h.text(),/System Python3\.12\.4/);assert.match(h.text(),/Not set up/);assert.match(h.text(),/Missing: virtual environment support, package manager \(uv\)/);assert.ok(h.button('Install app support'));assert.equal(h.button('Repair app support'),undefined);
+ assert.match(h.text(),/\.venv folder when deployed/);assert.match(h.text(),/pipNot available/);
+ await h.button('Install app support').props.onClick();await settle();
+ assert.match(confirmations[0].message,/reuse compatible Python/);assert.match(confirmations[0].message,/missing app components/);
+ assert.deepEqual(calls,['/api/v1/server/python/install']);assert.ok(h.button('Remove app tools'));assert.match(h.text(),/Ready/);
+ await h.button('Remove app tools').props.onClick();await settle();
+ assert.match(confirmations[1].message,/System Python, shared Ubuntu packages and site environments stay/);
+ assert.deepEqual(calls,['/api/v1/server/python/install','/api/v1/server/python/remove']);assert.match(h.text(),/System Python3\.12\.4/);assert.equal(h.button('Remove app tools'),undefined);assert.ok(h.button('Install app support'));
+});
 const branch=(changes)=>({version:'8.4',update_available:true,plan:{id:'plan',inventory:{changes}}});
 const core=(installed,candidate)=>({name:'php8.4-fpm',installed,candidate,candidate_source:'php8.4',origins:[{site:'packages.example.test',origin:'Example repository',trusted:true}]});
 test('exact upstream patch, Debian epoch/revision and extension-only changes remain distinct',()=>{

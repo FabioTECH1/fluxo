@@ -27,30 +27,27 @@ For zero-downtime sites, new daemons use the `current` path so the same unit fol
 
 For a Python executable inside the virtual environment, use an explicit command such as `/usr/bin/env .venv/bin/python worker.py` or `/usr/bin/env .venv/bin/celery -A app worker`. The `/usr/bin/env` prefix lets systemd launch a relative virtual-environment executable from the managed working directory.
 
-Fluxo-managed Node.js, Python, Queue Worker, Horizon, Octane, and Nightwatch processes own their deployment policy and do not expose the generic restart toggle. Managed Queue Workers always display their fixed graceful deployment restart behavior. Use the Queue Worker row's **Configure worker** action to change its connection or process settings, and disable managed processes from their owning site or Laravel feature control rather than deleting them from the daemon list.
+Fluxo-managed Node.js, Python, Laravel Go, Laravel Rust, Queue Worker, Horizon, Octane, and Nightwatch processes own their deployment policy and do not expose the generic restart toggle. Managed Queue Workers use their owning framework's deployment restart behavior. See [Laravel features](./laravel-features.md#queue-worker) for the PHP, Go, and Rust settings and connection change. Use the Queue Worker row's **Configure worker** action to change its connection or process settings, and disable managed processes from their owning site or Laravel feature control rather than deleting them from the daemon list.
 
-Custom PHP queue workers can participate in PHP patch maintenance without being
-converted into a managed feature. Fluxo qualifies their exact `queue:work`
-command, site directory, interpreter, systemd definition and graceful shutdown
-support. Each worker remains independent, even when another managed or custom
-worker serves the same site. Running instances drain and restart; stopped
-instances stay stopped, and enabled/disabled state is preserved. See
-[supported commands](/operations/runtimes#custom-queue-workers) for the bounded
-command format. Unknown commands and service overrides still require a separate
-maintenance plan.
+Custom PHP processes can participate in PHP and Node.js maintenance when their
+explicit versioned interpreter, literal arguments, site directory, service
+configuration, and process identities pass inspection. New reviews use the
+process's saved **Stop signal** and **Stop timeout**, then wait for its complete
+process group to exit without a forced kill. The application controls how that
+signal affects in-progress work. Managed Queue Worker, Horizon, Octane, and
+Nightwatch features keep their specialized shutdown protocols.
 
-Other supported direct Artisan commands can also stay configured during PHP
-maintenance. Fluxo prevents restarts and waits for them to exit naturally without
-sending an assumed stop signal. A continuously running command needs its own
-graceful shutdown before maintenance can proceed. Originally running entries
-are resumed once after package verification, and recorded successful completion
-is not replayed during recovery. See [other custom Artisan
-commands](/operations/runtimes#other-custom-artisan-commands) for requirements
-and recovery limits.
+Originally running custom instances resume after verification; stopped instances
+stay stopped. Verified completion of a finite command is retained so recovery
+doesn't replay it. Earlier pending reviews keep their approved shutdown policy,
+including natural-exit handling with no signal. See the canonical
+[custom background process maintenance rules](../operations/runtimes.md#other-custom-artisan-commands)
+for supported commands, timeouts, and recovery. Preserve process records while
+reviewing a blocker; stopping or disabling a process alone doesn't qualify it.
 
 ## Scheduled jobs
 
-Open **Site > Processes > Scheduler** to create a named cron expression and command. Fluxo can also run the job immediately, display its logs, and remove it.
+Open **Site > Processes > Scheduler** to create a named cron expression and command. Fluxo can also run a custom job immediately, display its logs, and remove it. Managed Laravel Scheduler jobs use their owning feature controls; generic actions refuse a conflicting or uncertain registration instead of modifying it by name.
 
 Common schedules:
 
@@ -82,4 +79,7 @@ Daemon and scheduled-job logs are available from their action menus. For lower-l
 Process logs live in a root-owned directory and are created as single-link regular files for the configured service user. On upgrade, Fluxo detects legacy symlinked or hardlinked logs, disables the affected job or service, replaces the unsafe entry, regenerates its configuration, and restores its previous enabled/running state only after repair succeeds.
 
 
-Node.js runtime maintenance also coordinates positively qualified PHP background consumers, since jobs can launch Node. The review shows each independent worker and whether it will drain/restart or wait for natural exit. PHP packages and FPM remain unchanged. Arbitrary direct Artisan commands receive no guessed stop signal: let them finish or use their application's documented graceful exit, then review recovery if a hold remains. Completed one-off commands are not replayed by repair or rollback. Keep process records and settings intact; stopping alone does not qualify an unsupported command.
+Node.js maintenance uses the same reviewed custom PHP shutdown policy because
+these processes can launch Node. It leaves PHP packages and PHP-FPM unchanged.
+Review the named consumers and resolve retained recovery before starting
+conflicting work.

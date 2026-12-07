@@ -40,8 +40,14 @@ Each site exposes its Nginx access and error logs plus relevant PHP or applicati
 
 - Nginx error log for routing, upstream, and filesystem failures
 - PHP-FPM log for PHP startup and worker errors
-- Managed daemon log for Node, Queue Worker, Horizon, Octane, Nightwatch, or custom processes
+- Managed application log for Node.js, Python, Laravel Go, or Laravel Rust startup and runtime errors
+- Managed daemon log for Queue Worker, Horizon, Octane, Nightwatch, or custom processes
 - Deployment output for build and activation failures
+
+For Laravel Go and Rust, begin with the app log for framework errors; Nginx
+logs explain proxy or HTTP routing failures. Deployment output covers compiler,
+asset capture, activation, and recovery. Long deployment output keeps a bounded
+tail and shows a truncation marker when earlier text was omitted.
 
 ## Activity
 

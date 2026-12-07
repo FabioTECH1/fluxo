@@ -26,7 +26,7 @@ Nginx and managed services resolve the active application through `current`.
 1. Create a unique directory under `releases`.
 2. Clone the configured branch or rollback commit.
 3. Link the persistent site `.env` when it exists.
-4. For Laravel, seed and link the complete shared `storage` tree.
+4. For Laravel PHP, seed and link the complete shared `storage` tree.
 5. Run application commands in the release.
 6. Create a temporary symlink and atomically move it to `current`.
 7. Run required runtime hooks.
@@ -46,13 +46,21 @@ If application commands fail before activation, Fluxo removes the failed release
 
 Never store irreplaceable runtime data only inside a release directory. Each future deployment can replace it, and old-release cleanup will eventually delete it.
 
-Laravel's full `storage` tree and the root `.env` are shared automatically. Add explicit shared directories or external storage for other framework-generated uploads.
+Laravel PHP's full `storage` tree and the root `.env` are shared automatically. Add explicit shared directories or external storage for other framework-generated uploads.
 
 ## Node.js limitation
 
 Server-rendered Node applications still run as a managed process. After activation, Fluxo restarts the process and waits for the internal TCP port. The release switch is atomic and failures are recoverable, but a single process restart can briefly interrupt open connections.
 
 For stricter connection-level zero downtime, an architecture with multiple workers and health-aware handoff would be required.
+
+## Laravel Go and Rust
+
+These site types don't use the generic zero-downtime strategy. They build
+separate compiled releases from a standard checkout, then restart the managed
+application and check its health. Requests can be briefly unavailable during
+activation. See [Laravel Go](../sites/laravel-go.md) and
+[Laravel Rust](../sites/laravel-rust.md) for their workflows.
 
 ## Python limitation
 

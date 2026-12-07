@@ -5,7 +5,7 @@ description: Authenticate with and automate the Fluxo REST and WebSocket APIs.
 
 # REST API
 
-The dashboard uses Fluxo's JSON API under `/api/v1`. The API is currently versioned by path but does not promise compatibility beyond documented release behavior; test automation against the target Fluxo release.
+The dashboard uses Fluxo's JSON API under `/api/v1`. The API is versioned by path but does not promise compatibility beyond documented release behavior; test automation against the target Fluxo release.
 
 ## Base URL
 
@@ -41,9 +41,31 @@ Use the returned JWT on protected requests:
 Authorization: Bearer YOUR_JWT
 ```
 
-Public endpoints are limited to login, bootstrap status, health, version, the signed GitHub webhook receiver, and WebSocket authentication. The dashboard stores its session token in browser local storage.
+Public HTTP endpoints are login, bootstrap status, health, version, and the signed GitHub webhook receiver. WebSocket routes authenticate during their connection handshake; they do not provide anonymous access. The dashboard stores its session token in browser local storage.
+
+`POST /auth/login` accepts a JSON object with required nonempty `username` and
+`password` strings and no required query parameters. On first login, use the
+bootstrap token as the password and choose a username of 1–64 characters without
+surrounding or control whitespace. `__bootstrap__` is reserved. Later logins use
+the claimed username and current password.
+
+A successful `200` response is `{"token":"JWT"}`. Replace `JWT` with the returned
+token in the Bearer header. Tokens expire after 24 hours and can be invalidated
+by password changes or token reset. Errors are plain text: `400 Invalid payload`,
+`400 Username and password are required`, `401 Invalid credentials`,
+`429 Too many login attempts. Please try again later.`, or `500` for account/token
+persistence failures. Five failed attempts from an IP within the fifteen-minute
+window block further login attempts until the window expires.
+
+`GET /auth/bootstrap` takes no body or required query parameters and returns
+`200` with `{"bootstrap":true}` before account claim or `{"bootstrap":false}`
+afterwards. This response contains no credentials and is not a health check.
 
 ## Version and update awareness
+
+`GET /health` is unauthenticated, accepts no body/query parameters and returns
+`200` JSON `{"status":"ok"}`. It confirms HTTP service responsiveness, not
+application or managed-service readiness.
 
 `GET /version` is unauthenticated and returns the version of the installed Fluxo binary:
 
@@ -70,10 +92,789 @@ These endpoints are informational. They cannot download, install, or activate a 
 | Laravel features | Scheduler, Queue Worker, Nightwatch, Horizon, Octane, maintenance |
 | Databases | Databases, users, grants, password rotation, sizes, exports |
 | Backups | Destinations, plans, runs, artifacts, downloads |
-| Runtimes | PHP, Node.js, Python, Nginx, database engines, service actions |
+| Runtimes | PHP, Go, Rust, Node.js, Python, Nginx, database engines, service actions |
 | Observation | Metrics, logs, downloads, clearing, activity |
 | Traffic analytics | `GET/PUT /traffic-analytics`, `GET/PUT/DELETE /sites/{id}/traffic-analytics`, `GET/PUT /sites/{id}/traffic-analytics/api-settings` |
 | Settings | General settings, panel domain and SSL, GitHub accounts, SSH keys and effective SSH security policy, firewall |
+
+## Shared request and response conventions
+
+This guided reference covers the resource operations listed here and the detailed
+feature sections that follow. It is not an inventory of every dashboard route.
+Bootstrap credential acknowledgement, signed webhook delivery, phpMyAdmin's
+browser proxy, and dashboard runtime convenience controls without an entry here
+are outside this automation reference. Their presence in the router does not
+establish a documented automation contract. The older CRUD, file, backup and
+export contracts below describe the checked-out implementation; they do not
+retroactively guarantee support in every older version.
+
+Unless an entry says otherwise, prepend `/api/v1`, send
+`Authorization: Bearer YOUR_JWT`, and send JSON bodies with
+`Content-Type: application/json`. GET and DELETE requests have no body; action
+POSTs marked **no body** do not require `{}`. There are no required query
+parameters beyond those listed. URL-encode query values. IDs are integer resource
+identifiers, except backup run IDs and export IDs, which are opaque strings.
+Site-scoped operations use the site's `id`; nested IDs identify the child record.
+Use IDs returned by the API rather than names or filesystem paths.
+
+JSON responses use `Content-Type: application/json`. `204` responses have no
+body. Ordinary requests have a 4 MiB body limit; smaller or larger endpoint limits
+are stated below. Older handlers do not uniformly reject unknown fields or
+trailing JSON: send only the documented object. Errors produced by `http.Error`
+are `text/plain; charset=utf-8` with a trailing newline, for example:
+
+```http
+HTTP/1.1 404 Not Found
+Content-Type: text/plain; charset=utf-8
+
+Site not found
+```
+
+All protected operations can return `401` before their handler runs. Mutations
+also inherit the [runtime maintenance conflicts](#runtime-maintenance-conflicts),
+site deletion and application-busy guards; a `409` can require completing recovery
+before retrying. `500` means persistence, filesystem, service or external command
+work failed; read its body and refresh the resource before retrying a mutation.
+There is no general idempotency-key contract. Only use idempotency headers where
+a feature section explicitly documents them. Dates serialized from Go time values
+are RFC 3339 strings; nullable dates are JSON `null` when absent.
+
+## Site CRUD
+
+The following routes use the [site mutation rules](#site-mutation-contract),
+[site network](#site-network), and language-specific contracts on this page.
+
+| Request | Body or parameters | Success | Handler errors beyond shared guards |
+|---|---|---|---|
+| `GET /sites` | None; no pagination | `200` array of site objects, newest ID first; `[]` when empty | `500 Database error` |
+| `GET /sites/{id}` | Integer `id` | `200` site object | `400 Invalid ID`; `404 Site not found` |
+| `POST /sites` | Creation object below | `200` created site object after provisioning | `400` invalid input; `409` hostname/port/configuration/account/toolchain conflict; `500` provisioning or persistence failure |
+| `PUT /sites/{id}` | Update object below | `200 {"status":"saved"}` | `400` invalid or incompatible setting; `404` missing site; `409` immutable type/strategy, active deployment, deletion or managed-feature conflict; `500` apply failure |
+| `DELETE /sites/{id}` | Optional query `delete_databases` boolean (default false); if true, `database_ids` is the exact comma-separated set of attached positive integer IDs | `204` after teardown | `400` malformed options/IDs; `404` missing site; `409` changed database set, active operations, owned WordPress Cron or pending cleanup; `500` failed teardown |
+
+Creation accepts these fields (all strings unless another type is stated):
+
+| Field | Requirement and meaning |
+|---|---|
+| `domain` | Required dotted hostname, normalized to lowercase; no scheme, path or wildcard. Must be unclaimed. |
+| `app_type` | Select explicitly: `laravel`, `php`, `wordpress`, `node`, `python`, `html`, or release-supported `laravel-go`/`laravel-rust`. Omission defaults to `laravel`. |
+| `www_redirect` | `from_www`, `to_www` or `none`; see domain defaults in [site mutation contract](#site-mutation-contract). |
+| `php_version` | PHP branch such as `8.4`, default `8.4` for PHP applications; cleared for non-PHP types. |
+| `web_root` | Site-contained web root; defaults to the selected provisioner's web root. Rust requires the managed public directory. |
+| `repository`, `branch` | Optional repository and branch; branch must be a valid Git ref. Repository use requires a connected GitHub account. WordPress creation clears repository/branch. |
+| `github_account_id` | Integer connected account ID; `0` selects the default account when applicable. |
+| `deployment_strategy` | `standard` (default) or `zero-downtime`; the latter requires Git and a supported app type. Native Laravel and WordPress use `standard`. |
+| `app_port` | Integer, unique for server applications, 1–65535; Node server defaults to 3000, Python to 8000. Static Node mode uses 0. Native Laravel requires an explicit valid port. |
+| `node_preset`, `node_mode` | Node preset (`next`, `nuxt`, `generic`); mode `server` or `static`. |
+| `python_preset`, `python_entrypoint`, `app_directory` | Python preset `django`, `flask`, `fastapi` or `generic`; import entrypoint such as `app:app`; contained relative application directory, default `.`. |
+| `package_manager` | Node package manager (`none`, `npm`, `pnpm`, `yarn`, `bun`); Python `pip` or `uv`. |
+| `build_command`, `start_command`, `static_output_dir` | Runtime commands without control characters; preset defaults apply when empty. Static output must stay inside the site. Generic Python Git repositories require a start command. Native Laravel owns these settings. |
+| `database_name`, `database_user`, `database_password`, `db_engine` | Optional existing database attachment; `db_engine` is `mysql` or `postgres`. See required credentials, WordPress and language restrictions in [site mutation contract](#site-mutation-contract). These fields do not create a database. |
+| `install_composer` | Boolean passed to provisioning; enables Composer installation for relevant PHP provisioning. |
+| `go_version`, `rust_version` | Optional exact compiler-version strings, only for their matching native app type; see the Go and Rust sections. |
+
+`PUT` accepts only the following documented settings: `app_type`, `app_port`,
+`php_version`, `web_root`, `deployment_strategy`, `repository`, `branch`,
+`push_to_deploy`, `deploy_script`, `deploy_script_mode`, `expose_env`, `node_preset`,
+`node_mode`, `python_preset`, `python_entrypoint`, `app_directory`,
+`package_manager`, `build_command`, `start_command`, and `static_output_dir`.
+`app_port` is an integer; `push_to_deploy` and `expose_env` are booleans; the rest
+are strings. Omission preserves existing settings. Empty `repository` explicitly
+clears Git integration; empty command/settings values are subject to the app's
+normalization and validation. `deploy_script_mode` is `managed` or `legacy`.
+`domain`, database attachment, GitHub account and compiler selection are not
+mutable through this object. Use the dedicated feature operations. Setting
+`expose_env` or supplying a custom deployment script requires the same care as
+editing configuration on the server.
+
+A site object contains integer `id`, `app_port`, `github_account_id`; booleans
+`ssl_active`, `push_to_deploy`, `expose_env`, `deletion_delete_databases`; timestamps
+`created_at`, `updated_at`; and string fields `domain`, `path`, `repository`,
+`branch`, `php_version`, `app_type`, `node_preset`, `node_mode`, `python_preset`,
+`python_entrypoint`, `app_directory`, `package_manager`, `build_command`,
+`start_command`, `static_output_dir`, `deployment_strategy`, `ssl_provider`,
+`web_root`, `deploy_script`, `deploy_script_mode`, `db_engine`, `deletion_status`,
+`deletion_error`, `deletion_stage`, `deletion_database_ids`, `www_redirect`.
+List entries add nullable `last_deployed_at` and string `rust_version`. Rust
+single-site reads add `rust_version` and boolean `rust_deployed`. Creation returns
+the provisioned object without reloading timestamps and all defaults; refresh
+with GET for stored values (creation timestamps can be zero dates).
+
+For example, create a PHP site without a database or Git repository:
+
+```http
+POST /api/v1/sites
+Authorization: Bearer YOUR_JWT
+Content-Type: application/json
+
+{"domain":"docs.example.com","app_type":"php","php_version":"8.4","web_root":"/public","deployment_strategy":"standard","www_redirect":"none"}
+```
+
+The `200` response has the site schema above, including its allocated `id` and
+`path: "/home/fluxo/docs.example.com"`. An invalid hostname returns
+`400 Invalid domain name`; a claimed hostname returns
+`409 Domain is already attached to another site`. To change the branch, send
+`PUT /sites/4` with `{"branch":"main"}`; success is `{"status":"saved"}`.
+
+Site deletion defaults to preserving databases, detaching their metadata. To
+also delete attached databases, read the current attachments first and send,
+for example, `DELETE /sites/4?delete_databases=true&database_ids=2,7`.
+An empty set is valid only when no databases are attached. Failed teardown can
+leave recorded deletion intent and progress; retry with the same choices. See
+[site deletion](../sites/deletion) for recovery and conditional account cleanup.
+
+## Deployment actions
+
+History and single-deployment response fields are described under
+[asynchronous operations](#asynchronous-operations). Actions have no request body
+or query parameters. `id` is the site ID and `depId` is a deployment ID.
+
+| Request | Success | Additional errors |
+|---|---|---|
+| `POST /sites/{id}/deploy` | `202 {"deployment_id":42,"status":"pending"}` | `400` invalid ID; `404` missing site; `409` deletion/active state; `422` WordPress has no deployment script; `500` failed queue insertion |
+| `POST /sites/{id}/deployments/{depId}/rollback` | `202`, empty body; creates a separate pending attempt | `400` malformed IDs; `404` deployment absent or not owned by site; `422` target not successful or has no commit; `409` deletion/native artifact unavailable; `500` queue failure |
+| `POST /sites/{id}/deployments/{depId}/dismiss` | `204`, empty body | `400` invalid IDs; `404` missing deployment; `422` target is not a failed deployment incident; `409` newer unresolved failure; `500` database failure |
+
+For example, `POST /sites/4/deploy` returns a queued status; poll
+`GET /sites/4/deployments` for the pending attempt and its eventual outcome.
+An accepted request does not establish deployment success. Rollback of a failed
+target returns `422 Can only rollback a successful deployment`.
+
+## Configuration files and command history
+
+Environment preference and native restart behavior are described under
+[environment save preference](#environment-save-preference) and
+[native queue worker settings](#native-queue-worker-settings-and-environment-restart).
+The environment routes are **GET and POST**, not PUT/DELETE.
+
+| Request | Input | Success | Additional errors |
+|---|---|---|---|
+| `GET /sites/{id}/env` | No body/query | `200 {"content":"APP_ENV=production\n","cache_config_after_save":false}`; absent ordinary `.env` gives empty content | `404` site; `409` Rust environment unreadable; `500` read failure |
+| `POST /sites/{id}/env` | JSON string `content` (empty string saves empty file); optional boolean `cache_config_after_save` | `200 {"status":"saved","cache_status":"skipped"}`; cache status can be `success` or `failed`, with `cache_error` on failure; native apps add `apply_status: "pending_restart"` | `400` malformed body or caching requested for non-PHP Laravel; `404` site; `409` Rust save conflict; `500` save/preference failure |
+| `GET /sites/{id}/wordpress-config` | No body/query | `200 {"content":"<?php\n// configuration\n"}`; absent file gives empty content | `404` missing/non-WordPress site; `500` read failure |
+| `POST /sites/{id}/wordpress-config` | JSON string `content`, at most 1 MiB, trimmed content must start `<?php`; body limit 1 MiB + 64 KiB | `200 {"success":true}` after PHP lint and replacement | `400` malformed/non-PHP/oversize content; `404` wrong site; `409` owned cron block changed; `422` PHP syntax error; `500` write/lint setup failure |
+
+Saving the environment can succeed even when automatic configuration caching
+fails. Inspect `cache_status` before treating the operation as fully applied.
+
+Commands run as `fluxo` in the active application directory, with a two-minute
+execution timeout. Parsing uses whitespace-separated arguments, not a shell;
+pipes, redirection and shell quoting are not a shell execution contract.
+
+| Request | Input | Success | Additional errors |
+|---|---|---|---|
+| `GET /sites/{id}/commands` | Optional positive integer `page`, default 1; 10 records/page | `200 {"data":[],"total":0,"page":1,"per_page":10}` | `400` invalid IDs/page; `500` database |
+| `GET /sites/{id}/commands/{command_id}` | Positive integer IDs | `200` command object | `400` invalid IDs; `404 Command not found` |
+| `POST /sites/{id}/commands` | Required nonempty string `command`, no control characters; boolean `stream`, default false | `200` command object; streaming returns initial `running`, non-streaming waits for `success`/`failed` | `400 Invalid request` or `Invalid command`; `404` site; `409` native site not deployed; `500` launch/storage failure |
+| `DELETE /sites/{id}/commands/{command_id}` | Positive integer IDs | `204` removes history and cached stream | `400` invalid IDs; `404` entry; `500` database |
+
+For example, `POST /sites/4/commands` with
+`{"command":"php artisan about","stream":true}` returns:
+
+```json
+{"id":12,"site_id":4,"command":"php8.4 artisan about","status":"running","output":"","created_at":"2026-12-07T10:00:00Z"}
+```
+
+These are all command fields: integer `id`/`site_id`, strings `command`, `status`,
+`output`, and timestamp `created_at`. Stream logs through the
+[WebSocket](#websocket), then refresh the history entry. A command execution
+failure is recorded as `status: "failed"`; it need not be an HTTP failure.
+Deleting history does not cancel an executing process.
+
+## Site files
+
+All eight routes use the site-root sandbox. `path`, `source`, and `destination`
+are site-relative strings, not host paths. Empty path or `.` means root for
+listing/upload; operations on the root itself are refused. `/` is also accepted as the root selector. Other absolute paths, escapes from
+the site and unsafe symlink traversal are rejected. File mutations do not
+perform a deployment; see [file management](../site-management/files) for release
+layout and overwrite implications.
+
+| Request | Parameters or JSON body | Success |
+|---|---|---|
+| `GET /sites/{id}/files` | Query: optional `path`, `hidden=true` to include dotfiles, integer `offset` (default/minimum 0), integer `limit` (default 250, maximum 500) | `200` listing described below; `Cache-Control: no-store` |
+| `GET /sites/{id}/files/content` | Query `path` of text file | `200` text object below; `Cache-Control: no-store` |
+| `PUT /sites/{id}/files/content` | JSON strings `path`, `content`, `sha256` from last read; unknown fields rejected | `200 {"status":"saved"}` |
+| `POST /sites/{id}/files/entries` | JSON strings `path`, `type` (`file` or `directory`); parent must exist | `201 {"path":"storage/notes.txt"}` |
+| `POST /sites/{id}/files/move` | JSON strings `source`, `destination`; destination must not exist | `200 {"path":"storage/archive.txt"}` |
+| `DELETE /sites/{id}/files` | Query `path`; only files/symlinks or empty directories | `204` |
+| `POST /sites/{id}/files/upload` | Query `path` (directory), required single filename `name`, optional `overwrite=true`; body is raw file bytes (`application/octet-stream`), not multipart | `201 {"path":"public/logo.png"}` |
+| `GET /sites/{id}/files/download` | Query `path` of regular file | `200` bytes, inferred content type, `Content-Disposition: attachment; filename=…`, `Cache-Control: no-store`; standard range requests supported |
+
+Text reads are limited to UTF-8 and at most 1 MiB content;
+writes validate UTF-8 and the same size limit;
+PUT's JSON envelope has an 8 MiB limit. Uploads have a 100 MiB request/file limit.
+Directory listing refuses more than 10,000 scanned entries. Invalid/nonpositive
+limits use the default; negative offsets become 0. Listing includes string
+`path`, `parent`, `site_domain`, `deployment_strategy`, integer `total`, `offset`,
+`limit`, and `entries`. Each entry has strings `name`, `path`, `kind`,
+`permissions`; integer byte `size`; timestamp `modified`; and booleans
+`is_directory`, `is_file`, `is_symlink`, `unsafe_symlink`, `editable`.
+A text read returns, for example:
+
+```json
+{"path":"notes.txt","content":"hello\n","sha256":"5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03","size":6,"modified":"2026-12-07T10:00:00Z"}
+```
+
+Use that digest in the next write:
+
+```http
+PUT /api/v1/sites/4/files/content
+Authorization: Bearer YOUR_JWT
+Content-Type: application/json
+
+{"path":"notes.txt","content":"hello again\n","sha256":"5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"}
+```
+
+File errors are plain text: `400 Invalid site-relative path` (or `Invalid payload`
+for malformed JSON/unknown fields), `403 That symlink cannot be followed outside
+the site`, `404 File, directory, or site not found`, `409 The file changed or the
+destination already exists`, `409 Directory must be empty before it can be
+deleted`, `413 File exceeds the allowed size`, `415 Only UTF-8 text files can be
+edited`, `422` for too many directory entries or a wrong file/directory type,
+and `500 File operation failed`. Re-read after a stale-digest `409`; do not
+silently overwrite another editor's change.
+
+## Database CRUD and exports
+
+Database records have integer `id`, `site_id` (`0` means unassigned), strings
+`engine`, `name`, `username`, and timestamp `created_at`. The API distinguishes
+record IDs from literal engine database names. See [database operations](../operations/databases)
+for account ownership and connection implications, and
+[database user grants](#database-user-grants) for grant replacement.
+
+| Request | Input | Success | Additional errors |
+|---|---|---|---|
+| `GET /databases` | None | `200` database array, or `[]` | `500 DB error` |
+| `GET /sites/{id}/databases` | Site ID, no body/query | `200` attached database array, or `[]` | `500 DB error`; no separate site-existence check |
+| `POST /databases` | JSON `name`, optional `engine` (default `mysql`), optional `username`, `password` | `200` object with strings `name`, `engine`, `username`, `password`; record is unassigned | `400` invalid input/uninstalled engine; `409` duplicate DB/user/ownership; `500` engine/persistence/cleanup failure |
+| `POST /sites/{id}/databases` | JSON `name`, `engine`, `username`, `password`, all required | `201` same fields plus integer `id` | `400` invalid input/uninstalled PostgreSQL; `404` site; `409` duplicate DB/user or site deletion; `500` engine/persistence failure |
+| `DELETE /databases/{db_id}` or `DELETE /sites/{id}/databases/{db_id}` | Database record ID; no body/query | `204` after engine and record deletion | `404 Database not found`; `409` deletion, active export/backup or backup-plan reference; `500` engine/persistence failure |
+| `GET /databases/sizes` | None | `200` array such as `[{"name":"app_db","size_mb":"12.50","engine":"mysql"}]` | Unavailable engine lookups are omitted rather than reported as HTTP errors |
+| `GET /databases/users` | None | `200` array with string `user`, `host`, `engine` and MySQL boolean `managed` | Unavailable engine lookups are omitted |
+| `POST /databases/users` | JSON required `user`, optional `password`, `engine` (default `mysql`), `databases` string array | `200` object with `user`, `password`, `databases`, `engine` | `400` invalid identifiers/engine; `409` duplicate/managed ownership; `500` engine failure |
+| `POST /databases/users/password` | JSON required strings `user`, `password`, `engine`; unknown fields rejected | `204` | `400` invalid fields; `403` root/postgres account; `409` MySQL ownership; `500` engine/persistence failure |
+| `DELETE /databases/users` | Required query `user`, `engine` (`mysql` or `postgres`) | `204` | `400` invalid query; `403` system account; `409` site assignments/MySQL ownership; `500` engine failure |
+
+Global identifiers allow letters, digits, underscores and hyphens. Site database
+creation accepts only letters, digits and underscores for names/usernames.
+Engines are `mysql` or `postgres`. A dedicated username cannot be `fluxo`, `root`
+or `postgres`; site creation requires a nonempty password without control
+characters. Global creation without a username creates only the database;
+with a username and empty password it generates a password. User creation also
+generates an omitted password. Password rotation requires at least 8 bytes with
+no control characters, changes the engine credential, and does not edit site
+environment files. Standalone database DELETE drops the database, preserving
+its account; site teardown has separate account-cleanup rules. The site-prefixed
+DELETE currently selects by database ID; do not use its site prefix as an
+ownership check.
+
+For example, create an attached database with:
+
+```http
+POST /api/v1/sites/4/databases
+Authorization: Bearer YOUR_JWT
+Content-Type: application/json
+
+{"name":"app_db","engine":"mysql","username":"app_user","password":"REPLACE_WITH_DATABASE_PASSWORD"}
+```
+
+A successful `201` response is:
+
+```json
+{"id":2,"name":"app_db","username":"app_user","password":"REPLACE_WITH_DATABASE_PASSWORD","engine":"mysql"}
+```
+
+Replace `REPLACE_WITH_DATABASE_PASSWORD` with a generated application password;
+keep the response private. Missing dedicated credentials return
+`400 A valid dedicated database username and password are required`.
+
+### Temporary database exports
+
+Exports are authenticated, local, expiring downloads; they do not create a backup
+plan or an off-server artifact. All three routes return `Cache-Control: no-store`.
+They take no body or query parameters. `id` is a positive database record ID;
+`export_id` is the opaque 32-character hexadecimal identifier returned by POST.
+
+| Request | Success | Additional errors |
+|---|---|---|
+| `POST /databases/{id}/exports` | `202` export object with `status: "preparing"` | `400 Invalid database ID`; `404 Database not found`; `409` another preparing export or database operation; `429 Export limit reached; wait for earlier exports to expire`; `500` preparation/storage |
+| `GET /databases/{id}/exports/{export_id}` | `200` export object, including `preparing`, `ready` or `failed` | `400` invalid DB ID; `404 Export expired or not found; prepare a new download` |
+| `GET /databases/{id}/exports/{export_id}/download` | `200` file bytes, `Content-Type: application/octet-stream`, attachment filename; supports range requests | `400` invalid DB ID; `404` expired/missing/wrong-database/file unavailable; `409 Export is not ready`; `500` file-stat failure |
+
+An initial export object is:
+
+```json
+{"id":"12ab34cd56ef789012ab34cd56ef7890","database_id":2,"status":"preparing","expires_at":"2026-12-07T10:30:00Z"}
+```
+
+These are all fields: string `id`, integer `database_id`, string `status`,
+timestamp `expires_at`, optional strings `filename` (ready) and `error` (failed).
+Poll until ready before downloading. Preparation has a 30-minute deadline;
+after completion or failure, expiry becomes ten minutes from that result.
+At most one export prepares globally and four jobs are retained. Jobs are held
+in memory and are lost on panel restart. A failed dump is returned as a `200`
+status object with `status: "failed"` and a readable `error`; it is not a
+successful export. Refresh `expires_at` rather than assuming the original expiry.
+
+## Backups
+
+Backups use existing S3/R2 destinations and site-linked plans. Restore remains
+an operator procedure; there is no restore endpoint in this group. See
+[backups](../operations/backups) for retention and encryption recovery.
+Destination/plan POST and PUT bodies are limited to 64 KiB JSON. GETs and action
+POSTs have no body unless stated. Run IDs are opaque strings; destination, plan,
+site, database and artifact IDs are integers.
+
+### Destination contracts
+
+| Request | Input | Success | Additional errors |
+|---|---|---|---|
+| `GET /backups/destinations` | None | `200` destination array | `500` lookup failure |
+| `POST /backups/destinations` | Destination object below | `201` stored destination, after a remote write/read/delete test | `400` payload/validation/test failure; `409` duplicate name; `500` save/encryption |
+| `PUT /backups/destinations/{id}` | Replacement mutable fields below | `200` destination after test | `400` invalid ID/body/validation/test; `404` destination; `409` duplicate name; `500` update |
+| `POST /backups/destinations/{id}/test` | No body | `200 {"ok":true}` | `400` malformed ID; `404` destination; `502 Destination test failed: …` |
+| `DELETE /backups/destinations/{id}` | No body | `204` | `400` malformed ID; `404` destination; `409` still used; `500` deletion |
+
+Creation fields are strings `name`, `provider`, `bucket`, `region`, `account_id`,
+`jurisdiction`, `prefix`, `access_key`, `secret_key`, and booleans
+`use_instance_role`, `is_default` (default false). `name` is trimmed, 1–80 bytes,
+without control characters. `provider` is `s3` or `r2`. `bucket` is 3–63 lowercase
+letters/digits/dots/hyphens, starts/ends alphanumeric, is not an IP, and cannot
+contain `..`, `.-` or `-.`. S3 needs an AWS `region`; R2 needs a 32-hex-character
+`account_id` and jurisdiction `default` (default), `eu` or `fedramp`. R2 clears
+region and disables instance-role credentials. S3 clears account/jurisdiction
+settings. `use_instance_role: true` uses AWS's credential chain and clears keys;
+otherwise both keys are required (access key ≤512 bytes, secret key ≤2048 bytes).
+`prefix` defaults to `fluxo-backups`, trims surrounding whitespace/slashes, and
+allows letters/digits/dots/underscores/hyphens/slashes, up to 512 bytes; path
+segments cannot be empty, `.` or `..`. The first destination becomes default.
+
+PUT changes `name`, `prefix`, `is_default`, `use_instance_role`, `access_key`,
+`secret_key`. Provider, bucket, region, account and jurisdiction remain fixed.
+Resend the name, booleans and complete replacement keys; empty keys do not retain
+stored credentials. Empty prefix retains the existing prefix. Returned
+destinations contain all nonsecret creation fields plus integer `id`, string
+`server_id`, and `created_at`/`updated_at` timestamps. Keys are never serialized.
+
+For example, connect an R2 bucket:
+
+```http
+POST /api/v1/backups/destinations
+Authorization: Bearer YOUR_JWT
+Content-Type: application/json
+
+{"name":"Production R2","provider":"r2","bucket":"example-backups","account_id":"0123456789abcdef0123456789abcdef","jurisdiction":"default","prefix":"fluxo-backups","access_key":"R2_ACCESS_KEY","secret_key":"R2_SECRET_KEY","is_default":true}
+```
+
+Replace `R2_ACCESS_KEY` and `R2_SECRET_KEY` with bucket credentials. A successful
+`201` returns, for example:
+
+```json
+{"id":1,"name":"Production R2","provider":"r2","bucket":"example-backups","region":"","account_id":"0123456789abcdef0123456789abcdef","jurisdiction":"default","prefix":"fluxo-backups","server_id":"7bde75cc-63a5-47fb-9355-511b0a2079bd","use_instance_role":false,"is_default":true,"created_at":"2026-12-07T10:00:00Z","updated_at":"2026-12-07T10:00:00Z"}
+```
+
+### Plan contracts
+
+| Request | Input | Success | Additional errors |
+|---|---|---|---|
+| `GET /backups/plans` | None | `200 {"plans":[],"timezone":"UTC"}`; timezone is the server's actual location name | `500` lookup |
+| `POST /backups/plans` | Plan object below | `201` stored plan | `400` payload/validation; `409` site being deleted; `500` save |
+| `PUT /backups/plans/{id}` | Full plan object, with encryption-preservation exception below | `200` stored plan | `400` malformed ID/body/validation; `404` plan; `409 Wait for the active backup to finish before editing this plan`; `500` save |
+| `DELETE /backups/plans/{id}` | No body | `204` | `400` malformed ID; `404` plan; `409` queued/running backup; `500` delete |
+| `POST /backups/plans/{id}/run` | No body | `202` queued run object | `400` malformed ID; `404` plan; `409` already queued/running or conflicting database operation; `500` enqueue |
+
+Plan fields and validation are:
+
+| Field | Type and behavior |
+|---|---|
+| `name` | Required trimmed string, 1–80 bytes, no control characters |
+| `site_id`, `destination_id` | Required integer IDs of existing site/destination |
+| `include_files` | Boolean, default false; if true, includes site files |
+| `database_ids` | Integer array of databases attached to that site; duplicate/nonpositive IDs are ignored; positive IDs belonging elsewhere are rejected |
+| `schedule` | Required string: `manual`, `every_6_hours`, `every_12_hours`, `daily`, `weekly` |
+| `backup_hour` | Integer 0–23, default 0; server-local schedule anchor |
+| `retention_profile` | Required string: `minimal`, `recommended`, `extended` |
+| `enabled` | Boolean, default false; if true and scheduled, computes next run |
+| `encryption_enabled` | Optional boolean; omitted on PUT preserves existing encryption; false clears the stored password |
+| `encryption_password` | String, required when first enabling encryption, 12–256 Unicode characters, no control characters. Omit/empty when already enabled to retain the password. Providing a password without explicitly enabling encryption is rejected. |
+
+Select files, at least one database, or both. PUT validates and replaces the
+ordinary fields; it is not a partial patch. For example:
+
+```http
+POST /api/v1/backups/plans
+Authorization: Bearer YOUR_JWT
+Content-Type: application/json
+
+{"name":"Daily application","site_id":4,"destination_id":1,"include_files":true,"database_ids":[2],"schedule":"daily","backup_hour":3,"retention_profile":"recommended","enabled":true,"encryption_enabled":true,"encryption_password":"REPLACE_WITH_BACKUP_PASSWORD"}
+```
+
+Replace `REPLACE_WITH_BACKUP_PASSWORD` with a separately stored recovery password.
+The response includes integer `id`, all nonsecret plan fields, strings
+`site_domain`, `destination_name`, nullable timestamps `next_run_at`, `last_run_at`,
+and timestamps `created_at`, `updated_at`. `encryption_password` is never returned.
+An invalid selection returns, for example,
+`400 select site files, at least one database, or both`.
+
+### Runs, artifacts and downloads
+
+| Request | Input | Success | Additional errors |
+|---|---|---|---|
+| `GET /backups/runs` | Optional integer query `limit`, 1–500; omitted/invalid/out-of-range uses 100 | `200` run array, newest creation first | `500` history lookup |
+| `POST /backups/runs/{id}/artifacts/{artifact_id}/download` | Opaque run ID, integer artifact ID; no body | `200 {"url":"https://example-backups.s3.amazonaws.com/…","expires_in":"5m"}` | `400` malformed artifact ID; `404 Backup artifact not found` for missing/mismatched artifact; `502 Failed to create download link` |
+| `DELETE /backups/runs/{id}` | Opaque run ID, no body | `204` after remote artifacts and history removal | `404 Backup run not found`; `409` active run cannot be deleted; `502 Failed to delete the remote backup` |
+
+A run object has string `id`, `plan_name`, `destination_name`, `site_domain`,
+`trigger`, `status`, `error`; integers `plan_id`, `destination_id`, `site_id`,
+`total_size_bytes`; boolean `encrypted`; nullable timestamps `started_at`,
+`completed_at`; timestamp `created_at`; and `artifacts` array (which can be null
+before artifacts exist). Status is `queued`, `running`, `completed` or `failed`;
+inspect `error` on failure. Each artifact contains integer `id`, `database_id`,
+`size_bytes`; strings `run_id`, `kind`, `database_name`, `engine`, `filename`,
+`sha256`; and timestamp `created_at`. Database metadata can be empty/zero for
+file artifacts. Remote object keys, versions and stored credentials are omitted.
+
+For example, `POST /backups/plans/3/run` returns `202`:
+
+```json
+{"id":"d427ab60-eafa-4cac-bbf6-61ae0df0359c","plan_id":3,"plan_name":"Daily application","destination_id":1,"destination_name":"Production R2","site_id":4,"site_domain":"app.example.com","trigger":"manual","status":"queued","encrypted":true,"total_size_bytes":0,"error":"","started_at":null,"completed_at":null,"created_at":"2026-12-07T10:00:00Z","artifacts":null}
+```
+
+Poll `GET /backups/runs` for this ID. Download URLs grant temporary access to the
+remote bytes; treat them as secrets. `expires_in` is a string, not a numeric
+seconds field. Encrypted artifacts remain encrypted when downloaded. A failed
+remote delete returns `502`; refresh history and retry after resolving storage
+access rather than assuming the backup was removed.
+
+## Daemons and scheduled jobs
+
+Global lists include site and standalone records; global creation creates a
+standalone record with `site_id: 0`. Site creation uses the site's active working
+directory (including Python's application subdirectory), overriding any supplied
+daemon `directory`. These routes do not edit managed feature configuration.
+
+| Request | Input | Success |
+|---|---|---|
+| `GET /daemons`, `GET /sites/{id}/daemons` | No body/query | `200` daemon array; global entries add string `site_domain` |
+| `POST /daemons` | Daemon object below | `200` daemon object |
+| `POST /sites/{id}/daemons` | Daemon object below | `201`, empty body; refresh list for allocated ID |
+| `PUT /sites/{id}/daemons/{daemon_id}` | JSON required boolean `restart_on_deploy` | `204` |
+| `DELETE /daemons/{daemon_id}`, `DELETE /sites/{id}/daemons/{daemon_id}` | No body | `204` |
+| `POST /daemons/{daemon_id}/start`, `/stop`, `/restart` | No body; same suffixes available under `/sites/{id}/daemons/{daemon_id}` | `204` |
+| `GET /daemons/{daemon_id}/logs`, `GET /sites/{id}/daemons/{daemon_id}/logs` | No body/query | `200 {"lines":[],"total":0}` or last 100 lines |
+| `GET /crons`, `GET /sites/{id}/crons` | No body/query | `200` cron array; global entries add `site_domain` |
+| `POST /crons` | Cron object below | `201 {"id":8}` |
+| `POST /sites/{id}/crons` | Cron object below | `201`, empty body |
+| `DELETE /crons/{cron_id}`, `DELETE /sites/{id}/crons/{cron_id}` | No body | `204` |
+| `POST /crons/{cron_id}/run`, `POST /sites/{id}/crons/{cron_id}/run` | No body | `200 {"output":"Job output\n"}` after execution |
+| `GET /crons/{cron_id}/logs`, `GET /sites/{id}/crons/{cron_id}/logs` | No body/query | `200 {"lines":[],"total":0}` or last 100 lines |
+
+Daemon creation fields are string `name`, `command`, `directory`, `user`
+(default `fluxo`, also permits `www-data`), integer `instances` (default/minimum
+1, maximum 64), integer `start_seconds`, `stop_seconds`, string `stop_signal`
+(default `SIGTERM`; also `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGKILL`), and optional boolean `restart_on_deploy` (default true for
+site daemons, false for standalone). Nonpositive start/stop values use systemd
+runtime defaults of 1/15 seconds. Use a valid system signal such as `SIGTERM` or
+`SIGQUIT`; command/directory/signal cannot contain control characters. Supply a
+nonempty executable command and, for standalone daemons, an existing working
+directory. For example:
+
+```http
+POST /api/v1/sites/4/daemons
+Authorization: Bearer YOUR_JWT
+Content-Type: application/json
+
+{"name":"Report worker","command":"php8.4 artisan reports:work","user":"fluxo","instances":1,"start_seconds":1,"stop_seconds":30,"stop_signal":"SIGTERM","restart_on_deploy":true}
+```
+
+Daemon responses contain integer `id`, `site_id`, `instances`, `start_seconds`,
+`stop_seconds`; strings `name`, `managed_kind`, `command`, `directory`, `user`,
+`status`, `stop_signal`; boolean `restart_on_deploy`; and timestamps `created_at`,
+`updated_at`. `managed_kind` identifies a feature-owned process. Such processes
+must be disabled/configured through their feature, not generic DELETE/PUT.
+
+Cron creation accepts strings `name`, `expression`, `command`, `user` (default
+`fluxo`; also permits `www-data`). The expression is five whitespace-separated
+cron fields or one of `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`,
+`@hourly`, `@reboot`. Control characters are forbidden in name/command/expression.
+For example, `POST /sites/4/crons` with
+`{"name":"Daily report","expression":"0 3 * * *","command":"php artisan reports:send","user":"fluxo"}`
+returns `201` without a body. Cron list entries contain integer `id`, `site_id`,
+strings `name`, `expression`, `command`, `user`, `configuration_state`, and
+`created_at` timestamp. Review `configuration_state` before operating a retained
+job; see [guarded scheduled jobs](#guarded-scheduled-jobs).
+
+Creation and policy updates return `400` for malformed JSON, invalid user,
+expression, instance count, signal or fields. Missing target/owner records return
+`404` on mutations that load them. List failures return `500 DB error`.
+Systemd/cron installation, removal or execution failures return `500` (cron
+registration removal/run conflicts can return `409`). Feature ownership,
+application-busy and registration reconciliation conflicts return `409`, for
+example `Managed processes must be disabled from their feature control` or
+`Guarded scheduled-job registration needs reconciliation`. Runtime guards apply
+to these mutations too. Log reads return an empty `200` lines array when the
+log does not exist; that is not proof that the record exists or the job ran.
+
+## Domains and certificates
+
+The [site network](#site-network), [domain wildcard configuration](#domain-wildcard-configuration)
+and [site mutation contract](#site-mutation-contract) sections specify revision,
+wildcard and redirect rules. These operations use the same shared auth/JSON
+conventions; certificate identifiers are integers.
+
+| Request | Input | Success |
+|---|---|---|
+| `GET /sites/{id}/domains` | No body/query | `200` domain array, including primary domain ID 0 |
+| `POST /sites/{id}/domains` | JSON string `domain`, optional string `www_redirect`, optional boolean `wildcard` | `200` object with `id`, `site_id`, `domain`, `www_redirect`, `wildcard` |
+| `PUT /sites/{id}/domains/{domain_id}` | JSON `www_redirect`, optional `wildcard`, `expected_revision`; see network contract | `200` object with `domain`, `www_redirect`, `wildcard` |
+| `DELETE /sites/{id}/domains/{domain_id}` | No body/query; positive alias ID | `204` |
+| `POST /sites/{id}/domains/{domain_id}/primary` | No body; positive alias ID | `200` with `primary_domain`, `previous_primary_domain`, boolean `site_path_changed: false`, and string-array `warnings` |
+| `GET /sites/{id}/certificates` | No body/query | `200` certificate array |
+| `GET /sites/{id}/ssl/cloneable` | Optional integer query `domain_id` (0 means primary) | `200` compatible custom certificate candidates |
+| `POST /sites/{id}/ssl/letsencrypt` | No body | `200` issuance result below |
+| `POST /sites/{id}/domains/{domain_id}/ssl/letsencrypt` | No body; positive alias ID | `200` issuance result below, plus string `domain` |
+| `POST /sites/{id}/ssl/custom` | JSON required PEM strings `certificate`, `private_key`; optional integer `domain_id` (default 0) | `200 {"id":6,"provider":"custom","active":true}` |
+| `POST /sites/{id}/ssl/clone` | JSON required integer `certificate_id`, optional integer `domain_id` (default 0) | `201` clone result below |
+| `POST /sites/{id}/ssl/certificates/{certId}/activate` | No body | `200`, empty body |
+| `POST /sites/{id}/ssl/certificates/{certId}/deactivate` | No body | `200`, empty body |
+| `DELETE /sites/{id}/ssl/certificates/{certId}` | No body | `200`, empty body |
+| `POST /sites/{id}/domains/{domain_id}/ssl/certificates/{certId}/activate` | No body | `200`, empty body |
+| `DELETE /sites/{id}/domains/{domain_id}/ssl` | No body | `204`, empty body |
+
+A domain read entry has integer `id`, strings `domain`, `revision`,
+`www_redirect`, `wildcard_ssl_state`; booleans `primary`, `ssl_active`, `wildcard`,
+`wildcard_ssl_active`; optional `ssl_provider` string, `certificate_id` integer,
+`ssl_inherited` and `ssl_disabled` booleans. Do not infer certificate coverage
+from the redirect name alone.
+
+Certificate entries contain integers `id`, `site_id`, `source_certificate_id`;
+strings `domain`, `provider`, `cert_path`, `key_path`, `expires_at`, `created_at`;
+boolean `active`; optional string arrays `active_domains`, `covered_domains`.
+Paths describe managed storage; they are not private key contents. Cloneable
+candidates contain integer `id`, `site_id`; strings `site_domain`, `provider`,
+`expires_at`, `issuer`, `fingerprint`; string array `domains`; boolean `active`.
+A clone result contains integer `id`, `source_certificate_id`, strings `provider`
+(`cloned`), `domain`, `source_site`, and boolean `active`.
+
+Let's Encrypt needs a configured administrator email, working DNS and HTTP
+validation for the selected hostnames. For example,
+`POST /sites/4/ssl/letsencrypt` with no body returns:
+
+```json
+{"id":6,"provider":"letsencrypt","active":true,"activation_error":""}
+```
+
+Issuance can succeed with `active: false` and a nonempty `activation_error` when
+the target changed during issuance; inspect both fields. Custom PEM must parse,
+match its private key, be valid and cover the target hostname set. Cloning accepts
+only an available compatible source. Failures return plain-text `400` for invalid
+IDs/payload or missing admin email, `404` for missing site/domain/certificate,
+`409` for another certificate/network operation or deletion of an active/bound
+certificate, `422` for invalid/incompatible custom/source certificate, and `500`
+for issuance, persistence or Nginx activation/deactivation failure. Primary
+certificate activation wraps lookup/apply errors as `500`. Refresh the
+certificate list after any activation error before retrying.
+
+## General settings, keys and firewall
+
+These are administrator operations. The registered save/password routes are
+`POST /settings` and `POST /settings/password`; do not infer PUT aliases from
+HTTP conventions. Settings reads contain secrets; keep their
+responses out of logs. GitHub account connections and SSH hardening retain their
+separate detailed sections on this page.
+
+| Request | Input | Success | Additional errors |
+|---|---|---|---|
+| `GET /settings` | No body/query | `200 {"github_pat":"","admin_email":"ops@example.com","default_php":"8.4"}` | Read failures fall back to empty settings/default PHP |
+| `POST /settings` | JSON strings `github_pat`, `admin_email`, `default_php` | `204` | `400` malformed JSON, invalid PHP branch or rejected GitHub PAT; `500` save |
+| `POST /settings/password` | JSON required strings `current_password`, `new_password` | `204`; invalidates existing JWTs | `400` malformed/short password; `401 Incorrect current password`; `404` admin; `500` hash/save |
+| `GET /ssh-keys` | No body/query | `200` key array | `500` database |
+| `POST /ssh-keys` | JSON required nonempty trimmed strings `name`, `public_key` | `200` key object | `400` missing/malformed key; `409` already installed; `500` filesystem/database |
+| `DELETE /ssh-keys/{id}` | Integer ID, no body | `200 {"success":true}` | `400` invalid ID; `404` key; `409` final key/changed record; `503` effective access cannot be verified; `500` removal |
+| `GET /firewall` | No body/query | `200` rule array, including managed and external UFW rules | `500` database/UFW inspection |
+| `POST /firewall` | JSON strings `name`, `type`, `port`, `from_ip` | `200` rule object | `400` invalid input; `409` equivalent managed/external rule exists; `500` UFW/persistence/cleanup |
+| `DELETE /firewall/{id}` | Positive managed ID, no body | `200 {"success":true}` | `400` invalid ID; `404` rule; `409` installer-managed rule; `500` UFW/persistence |
+
+Settings POST replaces all three settings. Empty `github_pat` clears the legacy
+PAT, empty `admin_email` clears the email, and omitted/empty `default_php` becomes
+`8.4`; read and resend settings you intend to retain. Nonempty PATs are verified
+against GitHub before saving. For example, send
+`{"github_pat":"","admin_email":"ops@example.com","default_php":"8.4"}`.
+Use the account-connection API for multi-account GitHub integration.
+A new administrator password must be at least 8 bytes; hash failures (including
+bcrypt's maximum input length) return `500`. Sign in again after success.
+
+SSH keys use bare authorized-key format. A key object has integer `id`, strings
+`name`, `public_key`, timestamp `created_at`. Adding it grants SSH access as
+`fluxo`. For example, send `{"name":"Work laptop","public_key":"SSH_PUBLIC_KEY"}`
+with `SSH_PUBLIC_KEY` replaced by your complete public key line. See
+[SSH access security](#ssh-access-security) before deleting the last usable key.
+
+Firewall `name` is required, at most 80 bytes, without control characters;
+`type` is `allow` or `deny`; `port` is a port/service expression accepted by the
+validator (for example `443/tcp`, `8000:8010/tcp`, `http`, `https`, `ssh`);
+`from_ip` is an IP/CIDR or empty/`any` for all sources. For example:
+
+```http
+POST /api/v1/firewall
+Authorization: Bearer YOUR_JWT
+Content-Type: application/json
+
+{"name":"Application HTTPS","type":"allow","port":"443/tcp","from_ip":"any"}
+```
+
+Rule objects contain integer `id`, strings `name`, `type`, `port`, `from_ip`,
+`managed_by`, `created_at`; boolean `active`; optional string `raw_command` for
+external rules. External rules use negative synthetic IDs; remove those through
+UFW, not this API. Installer-owned rules cannot be deleted here. Duplicate
+creation can return `409 This firewall rule is already managed by Fluxo`.
+
+## Metrics, activity and log files
+
+These reads have no body. Log mutation/download uses a query `path`, not a JSON
+body or a `type` selector. Select an allowed path from the log-source list.
+
+| Request | Parameters | Success | Additional errors |
+|---|---|---|---|
+| `GET /system/metrics` | None | `200` metrics object below | Collection may return partially unavailable values |
+| `GET /system/activity` | Optional integer `limit` (1–100, default 50), `offset` (≥0, default 0), `site_id` filter | `200 {"items":[],"total":0,"limit":50,"offset":0}` | Invalid pagination uses defaults; unavailable lookups can return empty data |
+| `GET /system/logs/list` | None | `200` array of readable log sources | Unavailable files are omitted |
+| `GET /sites/{id}/logs/list` | Integer site ID | `200` source array | `400 Invalid ID`; `404 Site not found` |
+| `GET /system/logs` | Optional `path` (default `/var/log/nginx/error.log`), `lines` integer 1–500 (default 50) | `200 {"path":"/var/log/nginx/error.log","lines":[],"total":0}` | `403 Access denied`; `500 Failed to read log: …` |
+| `POST /system/logs/clear` | Required query `path`, no body | `200 {"success":true}` | `400 Missing path`; `403 Access denied`; `500 Failed to clear log: …` |
+| `GET /system/logs/download` | Required query `path` | `200` `text/plain` attachment | `400 Missing path`; `403 Access denied`; `500 Failed to read log: …` |
+
+Log sources have strings `id`, `label`, `path`, boolean `exists`. A metrics
+object contains string `cpu_load`, integer MiB `mem_total`, `mem_used`, string
+`disk_total`, `disk_used`, `disk_usage`, integer `daemon_pid`, strings `platform`,
+`port`, `host_address`, `os_version`, `os_created`, `hostname`, boolean
+`nginx_guard_active`, and optional string `nginx_guard_error`. Activity items have
+integer `id`, `site_id`, strings `type`, `summary`, `username`, `ip_address`,
+`created_at`. Activity is an informational feed, not an authorization or execution
+ledger. Invalid supplied `site_id` yields empty results rather than a global feed.
+
+For example, `GET /system/logs?path=%2Fvar%2Flog%2Fnginx%2Ferror.log&lines=100`
+returns the last 100 lines. To download the same file, use
+`GET /system/logs/download?path=%2Fvar%2Flog%2Fnginx%2Ferror.log`; the response
+includes `Content-Disposition: attachment; filename=error.log`. Log clearing is
+immediate and destructive: retrieve any required copy before issuing it.
+
+## Panel hostname and database tool
+
+Panel hostname operations use JSON and shared Bearer authentication. There are
+no required query parameters except `domain` on the cloneable read.
+
+| Request | Input | Success |
+|---|---|---|
+| `GET /settings/panel-domain` | No body | `200` panel status |
+| `POST /settings/panel-domain/letsencrypt` | JSON required string `domain` | `200` panel status |
+| `POST /settings/panel-domain/custom` | JSON required strings `domain`, PEM `certificate`, matching PEM `private_key` | `200` panel status |
+| `GET /settings/panel-domain/cloneable` | Required query hostname `domain` | `200` cloneable candidate array, same schema as site SSL cloneable candidates |
+| `POST /settings/panel-domain/clone` | JSON required hostname `domain`, integer `certificate_id` | `201` panel status |
+| `DELETE /settings/panel-domain` | No body | `200` panel status after removal; `204` if already absent |
+
+A hostname must be a plain valid dotted domain, without a scheme/path/wildcard,
+and must not conflict with a site. Let's Encrypt requires the saved administrator
+email and HTTP/DNS reachability. Imported/cloned certificates must cover the
+hostname and satisfy the same key, validity and usage checks as site SSL.
+Panel status contains strings `domain`, `url`, `ssl_provider`, `expires_at`,
+`status` (`not_configured`, `active`, `error`), `updated_at`, optional string
+`status_error`, and boolean `direct_access_preserved`. Mutation responses include
+`status_error` even when empty and can add string `warning` for certificate
+cleanup failure after a successful change. For example,
+`POST /settings/panel-domain/letsencrypt` with
+`{"domain":"panel.example.com"}` returns a status with
+`url: "https://panel.example.com"`, `ssl_active: true`, `status: "active"` and
+`direct_access_preserved: true`. `ssl_active` is also a boolean in every status.
+
+Errors are plain-text `400` for malformed input/hostname/missing email,
+`404` for a missing clone source, `409` for hostname ownership, pending network
+recovery or wildcard departure conflicts, `422` for unusable/mismatched PEM or
+clone coverage, and `500` for certificate/Nginx/persistence failure. Activating a
+hostname preserves the direct panel port. A successful response with `warning`
+means the route change succeeded but certificate cleanup needs attention.
+
+phpMyAdmin's management routes accept no body or query parameters:
+
+| Request | Success |
+|---|---|
+| `GET /tools/phpmyadmin` | `200` status object |
+| `POST /tools/phpmyadmin/install` | `200` status after download, verification and installation |
+| `POST /tools/phpmyadmin/enable` | `200` status after enablement |
+| `POST /tools/phpmyadmin/disable` | `200` status; invalidates access sessions |
+| `DELETE /tools/phpmyadmin` | `204`; removes managed installation and invalidates sessions |
+| `POST /tools/phpmyadmin/access` | `200 {"url":"/phpmyadmin/access/OPAQUE_TOKEN"}` |
+
+Status fields are booleans `installed`, `enabled`, `mysql_available` and strings
+`version`, `php_version`, `access_path`. For example:
+
+```json
+{"installed":false,"enabled":false,"version":"","php_version":"","mysql_available":true,"access_path":"/phpmyadmin/"}
+```
+
+Installation uses the saved default PHP branch, falling back to `8.4`, and has a
+six-minute handler timeout. Busy, already installed, or missing-installation
+preconditions return plain-text `409`; other service failures return `500`.
+Access requires installed and enabled state or returns
+`409 phpMyAdmin is not enabled`; random-session creation failure returns `500`.
+Open the returned relative URL on the panel origin within 60 seconds; it is
+one-use and starts a browser session, not a database credential response. The
+browser proxy and its cookies are outside this REST automation contract.
+
+## PHP Laravel feature actions
+
+Native Laravel Go/Rust capabilities and settings use their dedicated sections.
+The following older actions describe **PHP Laravel** behavior. Paths start with
+`/sites/{id}/features/`; no query parameters are required.
+
+| Action | Body | Success | Additional errors |
+|---|---|---|---|
+| `POST nightwatch/enable` | JSON required nonempty string `token`, no control characters | `201`, empty body | `400 Missing token` / `Invalid token`; `404` site; `422` package/capability unavailable; `500` environment/daemon setup |
+| `POST nightwatch/disable` | No body | `204` | `404 Nightwatch not found`; `500` daemon removal |
+| `POST horizon/enable` | No body | `201`, empty body; `204` when resynchronizing existing Horizon | `404` site; `422` missing Horizon/Redis readiness; `500` daemon/deploy-hook setup |
+| `POST horizon/disable` | No body | `204` | `404` site; `500` daemon/deploy-hook removal |
+| `POST maintenance/enable` | No body | `204` | `404` site; `422` Laravel unavailable; `500` command failure |
+| `POST maintenance/disable` | No body | `204` | `404` site; `500` removal failure |
+
+For example, `POST /sites/4/features/nightwatch/enable` with
+`{"token":"NIGHTWATCH_TOKEN"}` creates the managed Nightwatch process. Replace
+`NIGHTWATCH_TOKEN` with the service token; do not log it. Package presence is
+read from the active `composer.lock`; installation is not implicit. Horizon
+enablement checks Redis, replaces the standard queue worker when needed, and
+preserves its deployment hook. Generic daemon deletion is not feature disablement.
+
+`GET /sites/{id}/features` takes no body/query and returns `200` capability/status
+JSON or `404 Site not found`. For PHP sites, boolean fields are
+`composer_lock_found`, `laravel_detected`, `scheduler_enabled`,
+`scheduler_available`, `nightwatch_enabled`, `nightwatch_installed`,
+`nightwatch_available`, `horizon_enabled`, `horizon_installed`,
+`horizon_available`, `queue_worker_enabled`, `queue_worker_available`,
+`octane_enabled`, `octane_installed`, `octane_available`, `maintenance_available`,
+`in_maintenance`. String fields are `laravel_version`, `nightwatch_version`,
+`horizon_version`, `octane_version`, `queue_connection`, `deployment_strategy`,
+`app_type`; integers are `custom_queue_workers`, `next_nightwatch_port`.
+`queue_worker_config` uses the schema under [managed Queue Worker](#managed-laravel-queue-worker).
+An enabled process is not proof that its application's work succeeded. Use
+process logs and application checks after any feature transition.
+
+## GitHub repository discovery
+
+Account connection/recovery mutations retain their detailed
+[GitHub account contracts](#github-account-connections). Repository discovery
+uses the same Bearer header, no body and these query parameters:
+
+| Request | Query | Success |
+|---|---|---|
+| `GET /github/repos` | Optional positive integer `account_id`; omitted uses first connected account. Optional `refresh=1` requests live discovery. | `200` repository array with string `full_name`, `clone_url`, `ssh_url`, boolean `private` |
+| `GET /github/branches` | Required string `repo` (`owner/repository`); same optional `account_id`, `refresh=1` | `200` array such as `[{"name":"main"}]` |
+
+For example, `GET /github/branches?repo=example%2Fapp&account_id=1` lists that
+account's visible branches. Missing `repo` returns plain-text
+`400 Missing repo parameter`. Missing/unresolvable accounts return `200 []`.
+Cached data can be returned while refreshing or after a GitHub failure; without
+usable cache an upstream failure returns `500` text. A successful HTTP response
+does not establish repository access for a later deployment.
 
 ## Traffic analytics
 
@@ -351,7 +1152,7 @@ actions do not initiate policy renewal. For example:
 The service log retains the refusal reason. Do not remove maintenance lock files,
 barriers or Scheduler holds to force a retry.
 
-`POST /sites/{id}/features/scheduler/enable` requires Bearer authentication, a
+For PHP sites, `POST /sites/{id}/features/scheduler/enable` requires Bearer authentication, a
 positive site ID and a Laravel installation in the active `composer.lock`. It
 has no query parameters or request fields. Success is HTTP `201` with an empty
 body. The cron record is committed before guarded trigger publication so an
@@ -360,7 +1161,8 @@ Scheduler returns HTTP `409` text asking you to review that job. A publication
 failure returns HTTP `500` text and preserves the saved job for review in
 **Site > Processes > Scheduler**; it does not discard evidence that an interrupted
 publication may need. Invalid/missing Laravel remains HTTP `422`, and a missing
-site returns HTTP `404`.
+site returns HTTP `404`. Go and Rust use the native Scheduler contracts in their
+language-specific sections; they do not use Composer detection.
 
 ## Database engine installation
 
@@ -673,7 +1475,7 @@ verified successful completion is retained so recovery cannot replay it. Failed,
 unconfirmed or rebooted activation requires review. See
 [custom process maintenance](/operations/runtimes#other-custom-artisan-commands).
 
-A scheduler entry has `id` (cron ID), `site_id`, `identity` (registration UUID), `version` (the actual command interpreter branch), `directory`, `command`, `database` (root-owned registration database path), `enabled`, `ready`, and optional `legacy_boot` (migration boot UUID) and `migration_nonce` (server-generated reload-receipt UUID). These fields are server-generated evidence, not caller-supplied executable overrides. Readiness is checked during installation review, never package discovery. Supported entries use the same admission/cgroup path for scheduled and manual execution. Their ticks are skipped during unresolved PHP maintenance; current tasks and descendants drain naturally, and successful activation restores future ticks. Custom commands/schedules remain unsupported by this automatic workflow. Qualified legacy entries wait for authenticated cron reload receipts, verified old panel admission and natural legacy-work drainage without a VPS reboot; newly registered managed entries are ready immediately. Missing/invalid established state blocks admission rather than clearing recovery evidence.
+A scheduler entry has `id` (cron ID), `site_id`, `identity` (registration UUID), `version` (the actual command interpreter branch), `directory`, `command`, `database` (root-owned registration database path), `enabled`, `ready`, and optional `legacy_boot` (migration boot UUID) and `migration_nonce` (server-generated reload-receipt UUID). These fields are server-generated evidence, not caller-supplied executable overrides. Readiness is checked during installation review, never package discovery. Supported entries use the same admission/cgroup path for scheduled and manual execution. Their ticks are skipped during unresolved PHP maintenance; current tasks and descendants drain naturally, and successful activation restores future ticks. Custom commands/schedules remain unsupported by this automatic workflow. Qualified legacy entries wait for authenticated cron reload receipts, verified old panel admission and natural legacy-work drainage without a VPS reboot; newly registered managed entries are tracked immediately, but execution still requires the current loader acknowledgement. Missing/invalid established state blocks admission rather than clearing recovery evidence.
 
 An OctaneDescriptor contains `backend`, `directory`, `storage`, `vendor`, `app_name`, `fingerprint`, `grace`, `rr_binary`, `rr_worker`, `rr_sha256`, and nullable `extension`. `extension`, when present, contains `name`, `version`, `file`, `sha256`. Backend-specific strings may be empty. These bind the approved application/native runtime and are not caller-supplied overrides. Managed, verified Swoole/RoadRunner consumers can be drained through their native master process; unsupported/custom runtimes and active FrankenPHP controllers are blocked. FrankenPHP’s embedded serving PHP is outside this APT transaction and remains unchanged. An update that changes the running Swoole native extension requires separate qualification and is blocked. Fluxo does not force-kill workers or shorten native deadlines; the application's existing request/task limits remain in effect.
 
@@ -769,6 +1571,10 @@ Octane enablement cleanup remains pending; routing was not changed: Octane servi
 
 ## Environment save preference
 
+Both environment endpoints require `Authorization: Bearer JWT` and an existing
+integer site `id`; no query parameters are needed. POST uses
+`Content-Type: application/json`. A missing or invalid token returns `401`.
+
 `GET /sites/{id}/env` returns `content` and the boolean `cache_config_after_save` preference. `POST /sites/{id}/env` accepts JSON such as `{"content":"APP_ENV=production\n","cache_config_after_save":true}`. The optional boolean defaults to false for new and existing sites; omitting it preserves and uses the saved preference. Enabling it on a site other than PHP Laravel returns `400`. Missing sites return `404`; file or preference persistence failures return `500`.
 
 After saving the file and preference, the endpoint automatically rebuilds Laravel's configuration cache when enabled, using the site's PHP version and active application directory with a two-minute timeout. It returns HTTP `200` with `status: "saved"` and `cache_status: "success"`, `"failed"`, or `"skipped"`. Failure also includes `cache_error` and does not roll back the environment save. No separate command request is needed, and automatic rebuilding does not create command-history entries. Explicit commands submitted through `/commands` retain their normal history behavior.
@@ -777,10 +1583,15 @@ For Laravel Go and Rust, saving returns `200` with `{"status":"saved","cache_sta
 
 ## Managed Laravel Queue Worker
 
-`GET /sites/{id}/features` returns `queue_worker_enabled`, `queue_worker_available`, the saved `queue_worker_config`, the current `queue_connection`, and `custom_queue_workers`. Enable or reconfigure the managed worker with:
+`GET /sites/{id}/features` returns `queue_worker_enabled`, `queue_worker_available`, the saved `queue_worker_config`, the current `queue_connection`, and `custom_queue_workers`. For PHP, enable or reconfigure the managed worker using the existing Bearer
+token, a positive site `id`, no query parameters, and a JSON body. Missing or
+invalid authentication returns `401`; missing sites return `404`, invalid
+configuration returns `400`, and unavailable Laravel support returns `422`.
+For example:
 
 ```http
 POST /api/v1/sites/42/features/queue-worker/enable
+Authorization: Bearer JWT
 Content-Type: application/json
 
 {
@@ -799,7 +1610,7 @@ Content-Type: application/json
 
 Connections and queue names must be shell-safe Laravel configuration keys; `sync` and `null` are rejected. Process count is `1–16`, sleep is `0–60`, tries is `0–100`, timeout is `1–86400`, backoff and maximum runtime are `0–86400`, and memory is `32–4096` MB. A successful enable returns `201 Created`; reconfiguration replaces the existing managed worker only after preserving its prior settings. Horizon conflicts return `409 Conflict`.
 
-For PHP Laravel, saving also sets `QUEUE_CONNECTION` in the site's `.env`, clears the configuration cache and starts the managed worker. The modal states the exact selected value before saving. Go and Rust use the narrower connection-only requests documented in their sections below.
+For PHP Laravel, saving also sets `QUEUE_CONNECTION` in the site's `.env`, clears the configuration cache and starts the managed worker. The modal states the exact selected value before saving. Go and Rust use the native worker request fields documented in [Native queue worker settings and environment restart](#native-queue-worker-settings-and-environment-restart).
 
 `POST /api/v1/sites/{id}/features/queue-worker/disable` stops and removes the managed processes and deploy hook while preserving the saved settings, returning `204 No Content`. It does not remove custom daemons that happen to run `artisan queue:work`.
 
@@ -835,11 +1646,21 @@ Use the toggle to remove its owned cron; generic cron DELETE returns `409`. Whil
 
 ## Site mutation contract
 
-`POST /sites` requires an `app_type` of `laravel`, `laravel-go`, `php`, `wordpress`, `node`, `python`, or `html`. Choose it as a provisioning contract rather than an editable label. After creation, `PUT /sites/{id}` may omit `app_type` or repeat the current value for compatibility with older clients, but a different value returns `409 Conflict`. The deployment strategy follows the same immutable-after-creation rule. Other compatible settings, such as PHP version, repository, branch, web root, and runtime-specific options, remain editable.
+`POST /sites` accepts an `app_type` of `laravel`, `laravel-go`, `laravel-rust`, `php`, `wordpress`, `node`, `python`, or `html`. Omission defaults to `laravel`; choose the type explicitly as a provisioning contract rather than an editable label. After creation, `PUT /sites/{id}` may omit `app_type` or repeat the current value for compatibility with older clients, but a different value returns `409 Conflict`. The deployment strategy follows the same immutable-after-creation rule. Other compatible settings, such as PHP version, repository, branch, web root, and runtime-specific options, remain editable.
 
-Laravel, Laravel Go, PHP, and Python creation requests may omit database fields. WordPress creation requires MySQL/MariaDB. Whenever `database_name` is supplied, `database_user` and `database_password` are also required, the user must not be a `fluxo`, `root`, or `postgres` control-plane identity, and Fluxo verifies that the supplied account can access the selected database before provisioning. PHP and Python site creation rejects database passwords containing a single quote. Laravel Go stores the selected MySQL/MariaDB or PostgreSQL connection in a URL. Omitting a database does not require a database server.
+Laravel PHP, Laravel Go, Laravel Rust, PHP, and Python creation requests may omit database fields. WordPress creation requires MySQL/MariaDB. Whenever `database_name` is supplied, `database_user` and `database_password` are also required, the user must not be a `fluxo`, `root`, or `postgres` control-plane identity, and Fluxo verifies that the supplied account can access the selected database before provisioning. PHP and Python site creation rejects database passwords containing a single quote. Laravel Go stores the selected MySQL/MariaDB or PostgreSQL connection in a URL. Omitting a database does not require a database server.
 
 Python creation accepts `python_preset` (`django`, `flask`, `fastapi`, or `generic`), `python_entrypoint`, a relative `app_directory`, `package_manager` (`pip` or `uv`), `build_command`, `start_command`, and `app_port`. Generic repository-backed applications require an explicit start command. The Python runtime endpoints are `GET /server/python/info`, `POST /server/python/install`, `POST /server/python/restart`, and `POST /server/python/remove`.
+
+Python Runtime endpoints require the existing `Authorization: Bearer <token>` header and have no required query parameters. POST actions do not require a request body. `GET /server/python/info` returns an uncached readiness object, for example:
+
+```json
+{"installed":true,"managed":true,"toolchain_ready":true,"python_compatible":true,"minimum_python_version":"3.10.0","binary":"/usr/bin/python3","version":"3.12.3","venv":true,"pip":"","uv":"0.12.9","missing":[]}
+```
+
+`installed` describes the interpreter; `managed` describes Fluxo's uv tools. They do not imply that a site environment has been created. A blank global `pip` is permitted because applications use their own environments.
+
+`POST /server/python/install` checks existing prerequisites before package work, adds only missing direct packages, and reuses usable externally managed uv. It returns `200` with `status: "ok"`, `message: "Python application support installed successfully"` and `runtime` containing the complete readiness object above. Installation or compatibility failures return `500` with a readable error, such as `Existing uv could not be verified. Repair it before installing Python application support`. The existing lifecycle/package admission still applies. `POST /server/python/remove` returns `409` with `Remove all Python sites before removing Fluxo-managed Python tools` while any Python sites exist; otherwise `200` with `{"status":"ok","message":"Fluxo-managed Python tools removed; Ubuntu's system Python was left unchanged"}`. It removes only Fluxo-owned tools and state, preserving system Python, shared Ubuntu packages and site virtual environments. Restart returns `204` after all managed Python app processes restart; a failed restart returns `500`. Authentication failures return `401`.
 
 Domain creation accepts `www_redirect` as `from_www`, `to_www`, or `none`. When the field is omitted, an ICANN registrable root domain defaults to `from_www`; subdomains, explicit `www.` hostnames, private suffixes, and unknown suffixes default to `none`. `PUT /sites/{id}/domains/{domain_id}` updates that behavior, where `domain_id` `0` identifies the primary domain. The update returns `409 Conflict` when the generated hostname is already owned or when the domain's active certificate does not cover every hostname required by the proposed behavior. Deactivate the domain certificate, apply the behavior change, and then issue or assign a compatible certificate.
 
@@ -1946,7 +2767,7 @@ States are `running`, `starting`, `stopped`, `failed` or `unknown`. The bounded 
 
 HTTP errors retain their status, JSON/text bodies and structured `code`/`details`. Dashboard formatting does not change those API contracts; clients should inspect the returned status and payload for recovery decisions. See [Errors](#errors).
 
-### Laravel Rust
+## Laravel Rust
 
 Laravel Rust sites use the authenticated site and deployment endpoints with
 `app_type: "laravel-rust"`. Send JSON to `POST /sites`. The fields and source

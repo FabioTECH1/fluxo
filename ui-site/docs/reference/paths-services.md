@@ -21,6 +21,8 @@ These paths help with backup and diagnosis. Files described as managed may be re
 | `/var/lib/fluxo/node-toolchain.json` | Fluxo-managed Node toolchain state |
 | `/var/lib/fluxo/python-toolchain.json` | Fluxo-managed uv state |
 | `/opt/fluxo/python-toolchain/` | Verified Fluxo-managed uv releases |
+| `/opt/fluxo/go-toolchain/` | Verified Fluxo-managed Go compilers |
+| `/opt/fluxo/rust/` | Verified Fluxo-managed Rust, Cargo, and standard-library payloads |
 | `/etc/systemd/system/fluxo.service` | Fluxo daemon unit |
 
 In production, Fluxo creates a local SQLite backup approximately every 24 hours after daemon startup and keeps the seven most recent dated files. These local copies do not replace off-server disaster recovery.
@@ -35,6 +37,8 @@ In production, Fluxo creates a local SQLite backup approximately every 24 hours 
 | `/home/fluxo/DOMAIN/current` | Active zero-downtime release symlink |
 | `/home/fluxo/DOMAIN/releases/` | Timestamped release directories |
 | `/home/fluxo/DOMAIN/storage/` | Shared Laravel storage |
+| `/home/fluxo/DOMAIN/.fluxo-go/` | Laravel Go compiled releases, active and accepted Scheduler pointers, and build cache |
+| `/home/fluxo/DOMAIN/.fluxo-rust/` | Laravel Rust compiled releases, active and accepted Scheduler pointers, Cargo cache, and compiler-specific targets |
 | `/home/fluxo/.ssh/` | Fluxo user SSH configuration and keys |
 
 A promoted primary domain can retain the original filesystem path. Trust the path shown in Site Settings rather than reconstructing it from the current hostname.
@@ -67,5 +71,8 @@ A promoted primary domain can retain the original filesystem path. Trust the pat
 | `/var/log/fluxo/cron-ID.log` | Scheduled-job output |
 | `/etc/systemd/system/fluxo-daemon-ID.service` | Managed process unit |
 | `/etc/cron.d/fluxo-cron-ID` | Managed scheduled job |
+
+See [Backups](../operations/backups.md) for which compiled releases and caches
+are included.
 
 Use dashboard deletion actions to remove resources. Deleting only a database row or only a generated file can leave the system and Fluxo's control state inconsistent.

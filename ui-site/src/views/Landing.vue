@@ -34,13 +34,12 @@ const { theme } = useTheme()
 const mobileMenuOpen = ref(false)
 const themeControlsReady = ref(false)
 const activeTab = ref<'install' | 'login' | 'upgrade' | 'recovery'>('install')
-const sshCommand = 'ssh root@YOUR_SERVER_IP'
+const sshCommand = 'ssh root@SERVER_IP'
 const prepareServerCommand = 'sudo apt update && sudo apt upgrade'
-const taggedInstaller = `https://fluxo.fabiotech.dev/releases/v${appVersion}/install.sh`
 const installCommand = 'curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash'
-const automatedInstallCommand = `${installCommand} -s -- --db-engine=mysql --redis --no-node --no-python`
-const loginUrl = 'https://<your-server-ip>:9595'
-const pinnedUpgradeCommand = `curl -fsSL ${taggedInstaller} | sudo env FLUXO_VERSION=v${appVersion} bash`
+const automatedInstallCommand = `${installCommand} -s -- --db-engine=mysql --redis --no-node`
+const loginUrl = 'https://SERVER_IP:9595'
+const pinnedUpgradeCommand = 'curl -fsSL https://fluxo.fabiotech.dev/releases/RELEASE_TAG/install.sh | sudo env FLUXO_VERSION=RELEASE_TAG bash'
 const showAdminUsernameCommand = 'sudo fluxo --show-admin-username'
 const resetTokenCommand = 'sudo fluxo --reset-token'
 const controlPanelPreviewUrl = `/og-image.png?v=${encodeURIComponent(appVersion)}`
@@ -146,15 +145,15 @@ function scrollTo(id: string) {
       <div
         class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 text-sm font-medium mb-6 border border-blue-200 dark:border-blue-800">
         <Rocket class="h-4 w-4" aria-hidden="true" />
-        v{{ appVersion }} - Open Source
+        Open source · AGPLv3
       </div>
       <h1 class="text-4xl sm:text-5xl lg:text-6xl font-extrabold leading-tight">
         The self-hosted control panel
         <span class="block text-blue-600 dark:text-blue-400">for modern web apps</span>
       </h1>
       <p class="mt-6 text-lg sm:text-xl text-gray-600 dark:text-gray-400 max-w-2xl mx-auto leading-relaxed">
-        Deploy Laravel, WordPress, PHP, Django, Flask, FastAPI, Next.js, Nuxt, Node.js, and static sites on your own VPS. Fluxo manages Nginx,
-        SSL, databases, deployments, processes, and backups from one dashboard.
+        Deploy Laravel in PHP, Go, or Rust, alongside WordPress, Python, Node.js, and static sites.
+        Manage deployments, HTTPS, databases, workers, and backups on your own VPS.
       </p>
       <div class="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
         <a href="/demo/sites" target="_blank" rel="noopener noreferrer"
@@ -165,7 +164,7 @@ function scrollTo(id: string) {
         <button @click="scrollTo('install')"
           class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-lg border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 font-semibold text-lg hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors">
           <SquareTerminal class="h-5 w-5" aria-hidden="true" />
-          Install Now
+          Install Fluxo
         </button>
       </div>
       <a href="/docs/" target="_blank" rel="noopener noreferrer"
@@ -179,7 +178,7 @@ function scrollTo(id: string) {
         <div class="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p class="text-xs font-semibold uppercase text-blue-600 dark:text-blue-400">The actual control panel</p>
-            <h2 class="mt-1 text-2xl font-bold">See what you will manage</h2>
+            <h2 class="mt-1 text-2xl font-bold">Your apps, at a glance</h2>
           </div>
           <a href="/demo/sites" target="_blank" rel="noopener noreferrer"
             class="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300">
@@ -210,9 +209,9 @@ function scrollTo(id: string) {
               class="w-10 h-10 rounded-lg bg-blue-100 dark:bg-blue-900/40 flex items-center justify-center text-blue-600 dark:text-blue-400 text-lg mb-4">
               <Layers3 class="h-5 w-5" aria-hidden="true" />
             </div>
-            <h3 class="font-semibold text-lg mb-2">Multiple Application Types</h3>
-            <p class="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">Deploy Laravel, WordPress, custom PHP,
-              Python, Next.js, Nuxt, Node.js, and static sites with app-aware defaults.</p>
+            <h3 class="font-semibold text-lg mb-2">Choose your application stack</h3>
+            <p class="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">Host Laravel PHP, Go, and Rust apps,
+              WordPress, Python services, Node.js apps, and static sites with settings that fit each stack.</p>
           </div>
           <div
             class="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 hover:shadow-lg transition-shadow">
@@ -220,9 +219,9 @@ function scrollTo(id: string) {
               class="w-10 h-10 rounded-lg bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center text-emerald-600 dark:text-emerald-400 text-lg mb-4">
               <Workflow class="h-5 w-5" aria-hidden="true" />
             </div>
-            <h3 class="font-semibold text-lg mb-2">Release-Based Deployments</h3>
-            <p class="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">Build away from live traffic, activate
-              completed releases atomically, trigger from GitHub, and keep failures visible with full output.</p>
+            <h3 class="font-semibold text-lg mb-2">Deploy with a clear history</h3>
+            <p class="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">Deploy from GitHub, follow build output,
+              and review failures or roll back a successful deployment. Each app type uses its managed activation flow.</p>
           </div>
           <div
             class="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 hover:shadow-lg transition-shadow">
@@ -230,9 +229,9 @@ function scrollTo(id: string) {
               class="w-10 h-10 rounded-lg bg-green-100 dark:bg-green-900/40 flex items-center justify-center text-green-600 dark:text-green-400 text-lg mb-4">
               <ShieldCheck class="h-5 w-5" aria-hidden="true" />
             </div>
-            <h3 class="font-semibold text-lg mb-2">Domains and Certificates</h3>
-            <p class="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">Manage application and panel domains,
-              certificates, wildcard cloning, and validated per-site Nginx vhost overrides from the dashboard.</p>
+            <h3 class="font-semibold text-lg mb-2">Connect domains and HTTPS</h3>
+            <p class="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">Connect site and panel domains,
+              issue or upload certificates, and manage redirects and Nginx settings from the dashboard.</p>
           </div>
           <div
             class="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 hover:shadow-lg transition-shadow">
@@ -240,9 +239,9 @@ function scrollTo(id: string) {
               class="w-10 h-10 rounded-lg bg-purple-100 dark:bg-purple-900/40 flex items-center justify-center text-purple-600 dark:text-purple-400 text-lg mb-4">
               <DatabaseBackup class="h-5 w-5" aria-hidden="true" />
             </div>
-            <h3 class="font-semibold text-lg mb-2">Databases and Backups</h3>
-            <p class="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">Manage MySQL, MariaDB, and PostgreSQL,
-              then back up site files and databases to private S3 or R2 storage.</p>
+            <h3 class="font-semibold text-lg mb-2">Keep data and backups together</h3>
+            <p class="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">Connect MySQL, MariaDB, or PostgreSQL
+              to your apps. Schedule site and database backups to private S3 or R2 storage.</p>
           </div>
           <div
             class="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 hover:shadow-lg transition-shadow">
@@ -250,9 +249,9 @@ function scrollTo(id: string) {
               class="w-10 h-10 rounded-lg bg-orange-100 dark:bg-orange-900/40 flex items-center justify-center text-orange-600 dark:text-orange-400 text-lg mb-4">
               <Activity class="h-5 w-5" aria-hidden="true" />
             </div>
-            <h3 class="font-semibold text-lg mb-2">Processes and Automation</h3>
-            <p class="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">Supervise Node.js, Python, and Laravel processes,
-              schedulers, queues, cron jobs, and other systemd daemons.</p>
+            <h3 class="font-semibold text-lg mb-2">Keep workers and schedules running</h3>
+            <p class="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">Run managed app processes, Laravel
+              queue workers, and scheduled jobs. Check their status and logs in the same place.</p>
           </div>
           <div
             class="p-6 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 hover:shadow-lg transition-shadow">
@@ -260,9 +259,9 @@ function scrollTo(id: string) {
               class="w-10 h-10 rounded-lg bg-rose-100 dark:bg-rose-900/40 flex items-center justify-center text-rose-600 dark:text-rose-400 text-lg mb-4">
               <SquareTerminal class="h-5 w-5" aria-hidden="true" />
             </div>
-            <h3 class="font-semibold text-lg mb-2">Operations and Diagnostics</h3>
-            <p class="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">Run commands, inspect deployment output,
-              tail logs, monitor resources, manage SSH keys, and configure UFW.</p>
+            <h3 class="font-semibold text-lg mb-2">Find the cause of a problem</h3>
+            <p class="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">Read app and server logs, inspect
+              deployment output, run commands, and check resource usage without leaving the panel.</p>
           </div>
         </div>
       </div>
@@ -287,13 +286,13 @@ function scrollTo(id: string) {
             <div class="space-y-1 text-xs leading-relaxed">
               <p class="text-blue-400">$ curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash</p>
               <p class="text-gray-500"># System: Ubuntu 24.04 LTS (x86_64)</p>
-              <p class="text-gray-500"># Allocating server dependencies...</p>
-              <p class="text-green-400">✔ Web Server (Nginx v1.24) installed</p>
-              <p class="text-green-400">✔ PHP-FPM (Default PHP 8.4) installed</p>
-              <p class="text-green-400">✔ Database (MariaDB v10.11) installed</p>
-              <p class="text-green-400">✔ SSL Engine (Certbot Let's Encrypt) installed</p>
-              <p class="text-green-400">✔ Security Wrapper (UFW Firewall) configured</p>
-              <p class="text-blue-300">✔ Fluxo panel daemon initialized on port 9595!</p>
+              <p class="text-gray-500"># Preparing server packages...</p>
+              <p class="text-green-400">✔ Nginx installed</p>
+              <p class="text-green-400">✔ PHP-FPM installed</p>
+              <p class="text-green-400">✔ Selected database installed</p>
+              <p class="text-green-400">✔ Certbot installed</p>
+              <p class="text-green-400">✔ Firewall configured</p>
+              <p class="text-blue-300">✔ Fluxo is ready on port 9595</p>
             </div>
 
             <div class="pt-4 border-t border-gray-900 flex flex-wrap gap-2 text-xs">
@@ -325,10 +324,12 @@ function scrollTo(id: string) {
                 <Zap class="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
-                <h3 class="font-bold text-gray-900 dark:text-gray-100 text-base">One-Command Provisioning</h3>
+                <h3 class="font-bold text-gray-900 dark:text-gray-100 text-base">Choose what your server needs</h3>
                 <p class="text-sm text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
-                  Select the database, Redis, Node.js, and Python options you need. Fluxo configures Nginx, PHP, Certbot, UFW,
-                  and systemd services around those choices.
+                  Choose Node.js, a database engine, and Redis during setup. Add Python app support or
+                  the Go and Rust compilers with
+                  <a href="/docs/getting-started/installation#set-up-optional-runtimes"
+                    class="font-medium text-blue-600 hover:underline dark:text-blue-400">installer flags</a> or later from Runtime.
                 </p>
               </div>
             </div>
@@ -339,7 +340,7 @@ function scrollTo(id: string) {
                 <Cloud class="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
-                <h3 class="font-bold text-gray-900 dark:text-gray-100 text-base">Run Anywhere</h3>
+                <h3 class="font-bold text-gray-900 dark:text-gray-100 text-base">Use your own infrastructure</h3>
                 <p class="text-sm text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
                   Deploy on AWS, DigitalOcean, Hetzner Cloud, Google Cloud, Vultr, or your own dedicated bare metal
                   server using a supported operating-system image. Your applications remain on infrastructure you control.
@@ -361,23 +362,36 @@ function scrollTo(id: string) {
             <span class="text-blue-600 dark:text-blue-400">application stacks</span>
           </h2>
           <p class="text-gray-600 dark:text-gray-400 leading-relaxed text-base">
-            Run PHP, Python, Node.js, static sites, databases, and managed processes from one control panel. Fluxo applies the
-            appropriate Nginx and runtime configuration for each site type.
+            Choose the right stack for each app. Install runtimes as you need them and choose PHP, Go, or Rust versions for each site.
+            Fluxo manages the web server and app processes.
           </p>
 
           <div class="grid sm:grid-cols-2 gap-4 pt-2">
             <div class="p-5 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900/40">
               <Code2 class="mb-2 h-5 w-5 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
-              <h4 class="font-bold text-sm text-gray-900 dark:text-gray-100">PHP Runtimes</h4>
+              <h4 class="font-bold text-sm text-gray-900 dark:text-gray-100">PHP and WordPress</h4>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
-                Run Laravel, WordPress, or custom PHP code. Toggle PHP versions and enable Laravel-focused helpers like
-                Scheduler, Queue Workers, Nightwatch, Horizon, maintenance mode, and Octane where it fits.
+                Choose PHP versions for Laravel, WordPress, and custom PHP apps. Manage Laravel features
+                when their packages are installed.
               </p>
             </div>
 
             <div class="p-5 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900/40">
+              <Cpu class="mb-2 h-5 w-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+              <h4 class="font-bold text-sm text-gray-900 dark:text-gray-100">Laravel Go and Rust</h4>
+              <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
+                Choose a compiler, build from your repository, and run a managed app with Scheduler and Queue Worker controls.
+              </p>
+              <a href="/docs/sites/laravel-go" target="_blank" rel="noopener noreferrer"
+                class="mt-2 inline-block text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400">Go setup</a>
+              <span class="mx-2 text-gray-400" aria-hidden="true">·</span>
+              <a href="/docs/sites/laravel-rust" target="_blank" rel="noopener noreferrer"
+                class="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400">Rust setup</a>
+            </div>
+
+            <div class="p-5 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900/40">
               <Server class="mb-2 h-5 w-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              <h4 class="font-bold text-sm text-gray-900 dark:text-gray-100">Node.js Services</h4>
+              <h4 class="font-bold text-sm text-gray-900 dark:text-gray-100">Node.js apps</h4>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
                 Host Next.js, Nuxt, or custom JavaScript and TypeScript servers. Choose npm, pnpm, Yarn, or Bun, then let
                 Fluxo build and supervise the app process.
@@ -386,7 +400,7 @@ function scrollTo(id: string) {
 
             <div class="p-5 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900/40">
               <Code2 class="mb-2 h-5 w-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-              <h4 class="font-bold text-sm text-gray-900 dark:text-gray-100">Python Applications</h4>
+              <h4 class="font-bold text-sm text-gray-900 dark:text-gray-100">Python apps</h4>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
                 Deploy Django, Flask, FastAPI, or generic WSGI and ASGI services with an isolated virtual environment,
                 pip or uv, Nginx proxying, and a supervised systemd process.
@@ -395,16 +409,16 @@ function scrollTo(id: string) {
 
             <div class="p-5 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900/40">
               <DatabaseBackup class="mb-2 h-5 w-5 text-purple-600 dark:text-purple-400" aria-hidden="true" />
-              <h4 class="font-bold text-sm text-gray-900 dark:text-gray-100">Database Services</h4>
+              <h4 class="font-bold text-sm text-gray-900 dark:text-gray-100">Databases and Redis</h4>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
-                Start, stop, and restart database engines (MariaDB, PostgreSQL, or Redis cache) and manage credentials
-                and user grants from the interface.
+                Manage database engines, application accounts, and access. Add Redis for caching
+                and queues when your apps need it.
               </p>
             </div>
 
             <div class="p-5 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900/40">
               <Globe2 class="mb-2 h-5 w-5 text-orange-600 dark:text-orange-400" aria-hidden="true" />
-              <h4 class="font-bold text-sm text-gray-900 dark:text-gray-100">Static Websites</h4>
+              <h4 class="font-bold text-sm text-gray-900 dark:text-gray-100">Static sites</h4>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
                 Serve single-page frontend apps (Vue, React, Vite, or simple HTML/CSS/JS) with optimized virtual host
                 configurations and release-based deployments when connected to Git.
@@ -419,7 +433,7 @@ function scrollTo(id: string) {
             class="w-full max-w-sm bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-800 shadow-xl p-6 space-y-4 text-left">
             <h4
               class="text-xs font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1.5 pb-3 border-b border-gray-100 dark:border-gray-800">
-              <Layers3 class="h-4 w-4 text-blue-600 dark:text-blue-400" aria-hidden="true" /> Create Site Wizard
+              <Layers3 class="h-4 w-4 text-blue-600 dark:text-blue-400" aria-hidden="true" /> Create a Laravel site
             </h4>
 
             <div class="space-y-3">
@@ -435,6 +449,15 @@ function scrollTo(id: string) {
                     class="px-3 py-2 rounded-lg border border-gray-250 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-xs text-gray-600 dark:text-gray-400 font-medium">
                     Node.js
                   </div>
+                </div>
+              </div>
+
+              <div>
+                <p class="block text-xs uppercase text-gray-500 dark:text-gray-400 font-bold mb-1">Language</p>
+                <div class="grid grid-cols-3 gap-2 text-center text-xs">
+                  <span class="rounded-lg border border-blue-200 bg-blue-50 px-2 py-2 text-blue-800 dark:border-blue-900/60 dark:bg-blue-900/20 dark:text-blue-200">PHP</span>
+                  <span class="rounded-lg border border-gray-200 px-2 py-2 text-gray-600 dark:border-gray-800 dark:text-gray-400">Go</span>
+                  <span class="rounded-lg border border-gray-200 px-2 py-2 text-gray-600 dark:border-gray-800 dark:text-gray-400">Rust</span>
                 </div>
               </div>
 
@@ -460,7 +483,7 @@ function scrollTo(id: string) {
 
               <div
                 class="rounded-lg border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-900/20 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200">
-                Node.js and Python apps run behind Nginx with release-aware builds and managed application processes.
+                Fluxo prepares the hosting configuration for your selected language and runtime.
               </div>
 
               <div class="pt-2 space-y-2">
@@ -535,11 +558,11 @@ function scrollTo(id: string) {
     <section id="demo" class="py-20 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto text-center">
       <h2 class="text-3xl sm:text-4xl font-bold mb-4">See it in action</h2>
       <p class="text-lg text-gray-600 dark:text-gray-400 max-w-2xl mx-auto mb-10">Try the live demo to explore the
-        dashboard. No sign-up required. Open it and explore.</p>
+        dashboard with simulated sites and actions. No account or server required.</p>
       <a href="/demo/sites" target="_blank" rel="noopener noreferrer"
         class="inline-flex items-center gap-3 px-8 py-4 rounded-lg bg-blue-600 text-white font-semibold text-lg hover:bg-blue-700 transition-colors shadow-lg">
         <PlayCircle class="h-6 w-6" aria-hidden="true" />
-        Launch Demo
+        Explore the demo
       </a>
     </section>
 
@@ -549,7 +572,7 @@ function scrollTo(id: string) {
         <!-- Text Column -->
         <div class="lg:col-span-5 space-y-6 text-left">
           <h2 class="text-3xl sm:text-4xl font-extrabold">
-            Provision Your <span class="text-blue-600 dark:text-blue-400">Server</span>
+            Set up your <span class="text-blue-600 dark:text-blue-400">server</span>
           </h2>
           <p class="text-gray-600 dark:text-gray-400 text-base leading-relaxed font-sans">
             Installation happens over SSH on the VPS you want Fluxo to manage. Open a terminal, connect to the server
@@ -602,7 +625,7 @@ function scrollTo(id: string) {
                 </button>
                 <button @click="activeTab = 'login'" class="px-2.5 py-1.5 rounded transition-colors cursor-pointer"
                   :class="activeTab === 'login' ? 'bg-gray-850 text-white font-bold' : 'hover:text-gray-200'">
-                  2. Login
+                  2. Sign in
                 </button>
                 <button @click="activeTab = 'upgrade'" class="px-2.5 py-1.5 rounded transition-colors cursor-pointer"
                   :class="activeTab === 'upgrade' ? 'bg-gray-850 text-white font-bold' : 'hover:text-gray-200'">
@@ -610,7 +633,7 @@ function scrollTo(id: string) {
                 </button>
                 <button @click="activeTab = 'recovery'" class="px-2.5 py-1.5 rounded transition-colors cursor-pointer"
                   :class="activeTab === 'recovery' ? 'bg-gray-850 text-white font-bold' : 'hover:text-gray-200'">
-                  4. Account Recovery
+                  4. Recover access
                 </button>
               </div>
             </div>
@@ -621,23 +644,27 @@ function scrollTo(id: string) {
                 class="space-y-3 font-mono text-xs leading-relaxed text-gray-300">
                 <p class="text-gray-500"># 1. Connect to your VPS as root:</p>
                 <CopyCommand :command="sshCommand" />
+                <p class="text-gray-500"># Replace SERVER_IP with your VPS address.</p>
                 <p class="text-gray-500"># 2. Update packages on the fresh server:</p>
                 <CopyCommand :command="prepareServerCommand" />
                 <p class="text-gray-500"># If Ubuntu requests a restart, reboot and reconnect before continuing.</p>
                 <p class="text-gray-500"># 3. Run the installer in the SSH session:</p>
                 <CopyCommand :command="installCommand" />
-                <p class="text-gray-500"># Fluxo version in this release: v{{ appVersion }}</p>
+                <p class="text-gray-500"># This command installs the latest stable release.</p>
                 <div class="space-y-1 text-gray-500">
                   <p># The installer automatically provisions:</p>
                   <p># - Nginx Web Server &amp; default PHP 8.4</p>
                   <p># - Safe UFW defaults &amp; Fail2Ban</p>
                   <p># - Certbot Let's Encrypt engine</p>
                   <p>#</p>
-                  <p># It interactively prompts for Databases, Redis, Node.js, and Python application support.</p>
+                  <p># The installer asks about Node.js, the database engine, and Redis.</p>
                 </div>
                 <p class="text-gray-500"># For automated setups, you can bypass prompts using flags:</p>
                 <CopyCommand :command="automatedInstallCommand" />
-                <p class="text-gray-500"># Installed Fluxo version: v{{ appVersion }}</p>
+                <p class="text-gray-400">Add <code>--python</code> for Python app tools, <code>--go</code> for Laravel Go, or <code>--rust</code> for Laravel Rust.</p>
+                <p class="flex flex-wrap gap-x-4 gap-y-1">
+                  <a href="/docs/getting-started/installation#unattended-installation" class="text-blue-300 underline">See installer flags</a>
+                </p>
               </div>
 
               <div v-else-if="activeTab === 'login'"
@@ -646,6 +673,7 @@ function scrollTo(id: string) {
                   <p># 1. Open the Fluxo Web Panel in your browser:</p>
                 </div>
                 <CopyCommand :command="loginUrl" />
+                <p class="text-gray-500"># Replace SERVER_IP with your VPS address.</p>
                 <p class="text-gray-500"># Ignore the self-signed certificate warning, then click Advanced &amp; Proceed.</p>
                 <p class="text-gray-500"># 2. Use the bootstrap token displayed when provisioning completes.</p>
               </div>
@@ -654,8 +682,9 @@ function scrollTo(id: string) {
                 class="space-y-3 font-mono text-xs leading-relaxed text-gray-300">
                 <p class="text-gray-500"># Re-run the installer script to upgrade the binary:</p>
                 <CopyCommand :command="installCommand" />
-                <p class="text-gray-500"># Or pin to a specific stable release version:</p>
+                <p class="text-gray-500"># Or choose a published release by its tag:</p>
                 <CopyCommand :command="pinnedUpgradeCommand" />
+                <p class="text-gray-500"># Replace both RELEASE_TAG values with the same tag from GitHub Releases.</p>
               </div>
 
               <div v-else class="space-y-3 font-mono text-xs leading-relaxed text-gray-300">

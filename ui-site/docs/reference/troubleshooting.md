@@ -5,6 +5,8 @@ description: Diagnose common Fluxo access, site, deployment, SSL, database, runt
 
 # Troubleshooting
 
+Use this guide to diagnose installation and operational failures on a Fluxo server. Keep root SSH or provider-console access and preserve the first meaningful error and any recovery evidence before retrying.
+
 ## Ubuntu package download fails with 404
 
 An `E: Failed to fetch ... 404 Not Found` message for a `.deb` means the configured
@@ -44,7 +46,7 @@ Read the first APT or installer error above it to identify the actual failure.
 
 ## PHP patch updates
 
-Daily and manual checks refresh APT metadata but never install packages or inspect application-service readiness. A successful check reports package availability independently of installation blockers. Selecting Update performs the separate runtime review; its confirmation explains blockers without stopping anything. Failed checks keep prior candidate information as unavailable/stale; use **Check for updates** after repairing repository access. Package holds, pinning, repository transitions and new dependencies can block package eligibility. Custom PHP extensions and unsupported process wrappers can block installation review. Active deployments can block installation. Fluxo-generated Nightwatch agents now stop/restart automatically; monitoring pauses and buffered telemetry may be lost. For an unsupported/custom process, merely stopping it does not remove the blocker: disable/remove its Fluxo entry before reviewing again and keep it disabled until maintenance finishes. Supported Fluxo-managed Laravel Scheduler entries are held and drained automatically. A supported legacy-entry migration waits for actual cron reload receipts and natural completion of earlier jobs; it does not require a VPS or cron restart. Review again after cron ticks and current work finish. If the manual-panel boundary is unverified, start the compatible panel and rerun the installer with `--reinstall`. Unknown cron/PAM configurations need operator review and manual PHP maintenance over SSH; do not delete the journal to force readiness. Custom or unsupported Scheduler configurations still require operator attention.
+Daily and manual checks refresh APT metadata but never install packages or inspect application-service readiness. A successful check reports package availability independently of installation blockers. Selecting Update performs the separate runtime review; its confirmation explains blockers without stopping anything. Failed checks keep prior candidate information as unavailable/stale; use **Check for updates** after repairing repository access. Package holds, pinning, repository transitions and new dependencies can block package eligibility. Custom PHP extensions and unsupported process wrappers can block installation review. Active deployments can block installation. Fluxo-generated Nightwatch agents now stop/restart automatically; monitoring pauses and buffered telemetry may be lost. For an unsupported process, merely stopping or disabling it does not establish a safe lifecycle contract. Review its full configuration, preserve its settings, and plan manual maintenance or a supported migration. New reviews support qualified direct PHP processes with their recorded shutdown signal and timeout; see [custom background processes](../operations/runtimes.md#other-custom-artisan-commands). Supported Fluxo-managed Laravel Scheduler entries are held and drained automatically. A supported legacy-entry migration waits for actual cron reload receipts and natural completion of earlier jobs; it does not require a VPS or cron restart. Review again after cron ticks and current work finish. If the manual-panel boundary is unverified, start the compatible panel and rerun the installer with `--reinstall`. Unknown cron/PAM configurations need operator review and manual PHP maintenance over SSH; do not delete the journal to force readiness. Custom or unsupported Scheduler configurations still require operator attention.
 
 PHP updates run as `fluxo-php-update-<operation UUID>.service`, independently of the panel service. Closing a page or restarting Fluxo does not cancel the job. Use **Runtime > PHP > View report** for durable progress and error output. A temporarily disconnected browser is not proof that installation failed.
 
@@ -145,7 +147,7 @@ Sites created before a hostname-routing fix may still contain old generated conf
 
 Open the persistent failure alert, then read the complete deployment output. Check repository access, branch, runtime versions, lockfiles, environment values, database connectivity, filesystem permissions, and the first command that exited non-zero.
 
-The deployment limit is ten minutes. Build processes killed without a normal application error may indicate memory exhaustion; inspect `journalctl` and kernel logs.
+Most deployments, including Go, have a ten-minute deadline. Rust has separate checkout, build, and activation limits; see [deployment deadlines](../deployments/index.md#managed-deployment-phases). Build processes killed without a normal application error may indicate memory exhaustion; inspect `journalctl` and kernel logs.
 
 ## Node.js site creation is disabled
 
@@ -229,7 +231,13 @@ ps -ef | grep -E '[a]pt|[d]pkg|[u]nattended-upgrade|[c]loud-init'
 sudo systemctl status apt-daily.service apt-daily-upgrade.service --no-pager
 ```
 
-If no package operation is active, finish any interrupted package configuration and install the prerequisites noninteractively before retrying Fluxo:
+For an older release, first inspect package state when no package operation is active:
+
+```bash
+sudo dpkg --audit
+```
+
+If Fluxo reports pending package recovery, follow its recorded review instead of running broad repair commands. Only after confirming that no Fluxo recovery is pending, review and complete any unrelated Ubuntu package configuration and install the prerequisites:
 
 ```bash
 sudo dpkg --audit

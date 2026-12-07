@@ -15,14 +15,15 @@ Confirm:
 - Private-repository access is configured.
 - The environment file contains production values.
 - The deployment script matches the application.
-- The selected PHP or Node runtime is installed.
+- The selected application runtime and any frontend build tools are installed.
+- For Laravel Go or Rust, the site has a usable selected compiler.
 - The site web directory or static output directory matches the build.
 
 ## Start a deployment
 
 Select **Deploy** from the site header and confirm the action. Fluxo navigates to the site's Deployments page, creates a pending record, and streams output as the queue starts it.
 
-Deployments for one site run one at a time in creation order. Separate sites can deploy independently.
+Deployments for one site run one at a time in creation order. Separate sites can deploy independently, but managed Go and Rust builds share a host build slot.
 
 ## Managed deployment phases
 
@@ -37,7 +38,17 @@ For current managed scripts, Fluxo owns the surrounding lifecycle:
 7. Record commit metadata, status, output, and activity.
 8. Clean older successful releases.
 
-The deployment deadline is ten minutes. Long builds should be optimized or moved to an external build pipeline that produces deployable artifacts.
+Most deployments, including Go, have a ten-minute deadline. Rust has separate
+limits of ten minutes for checkout, 50 minutes for the build, and three minutes
+for activation, within its outer deployment deadline. Recovery has a separate
+bounded allowance. These limits don't guarantee that a particular project fits
+in the server's memory or completes in time.
+
+Laravel Go and Rust use a standard source checkout with separate compiled
+releases and an HTTP health check. Their activation restarts the managed web
+process, so requests can be briefly unavailable. See the
+[Go](../sites/laravel-go.md) and [Rust](../sites/laravel-rust.md) guides for their
+build inputs and assets.
 
 ## Statuses
 
@@ -50,7 +61,7 @@ The deployment deadline is ten minutes. Long builds should be optimized or moved
 
 ## Deployment history
 
-History stores the branch, commit hash, message, author, trigger source, timestamps, and complete output. The list is paginated and remains the audit record after a failure alert has been dismissed or cleared by a later successful deployment.
+History stores the branch, commit hash, message, author, trigger source, timestamps, and retained output. Long command output and live replay are bounded; a truncation marker indicates omitted older output. The list is paginated and remains the audit record after a failure alert has been dismissed or cleared by a later successful deployment.
 
 **Duration** appears between the deployer and relative date, and beside status in deployment output. It measures from the actual start through completion of deployment commands, required hooks, health checks and any rollback/cleanup. Time waiting to start is excluded. A running duration increases until the result is recorded.
 

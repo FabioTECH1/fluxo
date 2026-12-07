@@ -5,9 +5,9 @@ description: The complete guide to installing, configuring, and operating Fluxo.
 
 # Fluxo documentation
 
-Fluxo is an open-source, self-hosted web server control panel licensed under [AGPLv3](./reference/license) for provisioning and operating Laravel, PHP, WordPress, Python, Node.js, and static sites. It manages Nginx, PHP-FPM, deployments, certificates, databases, processes, backups, server logs, and firewall rules from one dashboard.
+Fluxo is an open-source, self-hosted web server control panel licensed under [AGPLv3](./reference/license) for provisioning and operating Laravel PHP, Go, and Rust applications, plus custom PHP, WordPress, Python, Node.js, and static sites. It manages Nginx, PHP-FPM, deployments, certificates, databases, processes, backups, server logs, and firewall rules from one dashboard.
 
-This handbook covers **v0.4.58**. Start with installation, choose a site type, then use the feature guides below. Existing base installations update directly; older installations follow the [legacy upgrade steps](./operations/baseline-bridge).
+Start with [Installation](./getting-started/installation.md), then choose a site type. If Fluxo is already installed, follow [Upgrade Fluxo](./getting-started/upgrade.md). If your installation predates the base release, follow the [legacy upgrade steps](./operations/baseline-bridge).
 
 ![Fluxo sites dashboard showing managed applications and deployment status](/images/dashboard-sites.png)
 
@@ -28,6 +28,8 @@ This handbook covers **v0.4.58**. Start with installation, choose a site type, t
 - Validated per-site Nginx vhost overrides with restoration to generated defaults
 - An optional trusted HTTPS panel domain while retaining direct recovery access
 - PHP versions, PHP-FPM pools, and PHP settings
+- Go and Rust compilers, server defaults, and per-site compiler selection
+- Language-aware Laravel Scheduler and Queue Worker controls
 - The Node.js toolchain, including npm, pnpm, Yarn, Corepack, and Bun
 - Python application support, including isolated virtual environments, pip, and uv
 - GitHub accounts, repositories, branches, deploy keys, and webhooks
@@ -44,7 +46,8 @@ This handbook covers **v0.4.58**. Start with installation, choose a site type, t
 |---|---|
 | Install a new server | [Installation](./getting-started/installation.md) |
 | Sign in for the first time | [First login](./getting-started/first-login.md) |
-| Host a Laravel or PHP application | [Laravel](./sites/laravel.md) or [PHP](./sites/php.md) |
+| Host a Laravel application | [PHP](./sites/laravel.md), [Go](./sites/laravel-go.md), or [Rust](./sites/laravel-rust.md) |
+| Host another PHP framework | [PHP](./sites/php.md) |
 | Install WordPress | [WordPress](./sites/wordpress.md) |
 | Deploy Next.js, Nuxt, or another Node app | [Node.js](./sites/nodejs.md) |
 | Deploy Django, Flask, FastAPI, or another Python app | [Python](./sites/python.md) |

@@ -580,7 +580,9 @@ export class MockApiClient {
   private nodeDiscoveryID = createRequestID()
   private nodeDiscoveryState = this.nodeLegacy ? 'migration_available' : 'available'
   private nodeCheckedAt = Math.floor(Date.now() / 1000)
-  private nodeDismissed = false
+  // Keep the public demo free of the global Node.js update banner, including
+  // fresh browser sessions. Runtime > Node.js still demonstrates updates.
+  private nodeDismissed = true
   private nodeOperations = new Map<string, any>()
   private nodePlans = new Map<string, any>()
   private nodeGeneration: any = null
@@ -1435,12 +1437,29 @@ export class MockApiClient {
         }
       }
       if (pathname.endsWith('/go/info')) {
-        return { enabled: false, toolchain_ready: false, go_version: '', node_version: '', npm_version: '', go_source: 'path' };
+        return {
+          enabled: true, toolchain_ready: true, compiler_ready: true, frontend_ready: true, create_enabled: true,
+          go_version: 'go1.27.4', node_version: `v${this.nodeVersion}`, npm_version: this.nodeNPM, go_source: 'managed',
+          compilers: ['go1.27.4', 'go1.27.3'].map(version => ({ version, source: 'managed', default: version === 'go1.27.4', ready: true })),
+        };
       }
       if (pathname.endsWith('/go/updates')) {
+        const releases = ['go1.27.4', 'go1.27.3'].map(version => ({
+          version, os: 'linux', arch: 'amd64', kind: 'archive', filename: `${version}.linux-amd64.tar.gz`,
+          size: 70680823, sha256: 'a'.repeat(64),
+        }));
+        const checked = Math.floor(Date.now() / 1000);
         return {
-          snapshot: { checked_at: 0, attempted_at: 0, releases: [] },
-          installed: [], sites: [], default_version: '', default_source: 'unconfigured',
+          snapshot: { checked_at: checked, attempted_at: checked, releases },
+          installed: releases.map(release => ({ release, compiler_sha256: 'b'.repeat(64), needs_attention: false })),
+          sites: [], default_version: 'go1.27.4', default_source: 'managed',
+        };
+      }
+      if (pathname.endsWith('/rust/updates')) {
+        return {
+          ready: true, cpus: 2, default_version: '1.100.1', latest_version: '1.100.1',
+          catalog: ['1.100.1', '1.99.0'],
+          installed: [{ version: '1.100.1', cargo_version: '1.100.1', target: 'x86_64-unknown-linux-gnu', default: true, ready: true, in_use: false }],
         };
       }
 

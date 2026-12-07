@@ -1,22 +1,25 @@
 ---
-title: Laravel Sites
-description: Provision, deploy, and operate Laravel applications with Fluxo.
+title: Laravel PHP
+description: Provision, deploy, and operate Laravel PHP applications with Fluxo.
 ---
 
-# Laravel sites
+# Laravel PHP sites
 
-Laravel sites use PHP-FPM, a `/public` web directory, Composer-aware deployments, and Laravel-specific operational features.
+This guide covers Laravel PHP applications. For the compiled framework variants,
+see [Laravel Go](./laravel-go.md) or [Laravel Rust](./laravel-rust.md).
+
+Laravel PHP sites use PHP-FPM, a `/public` web directory, Composer-aware deployments, and Laravel-specific operational features.
 
 ## Create the site
 
-1. Select **Laravel** as the application type.
+1. Select **Laravel** as the application type, then select **PHP**.
 2. Choose an installed PHP version.
 3. Optionally attach a MySQL/MariaDB or PostgreSQL database with a dedicated application username and password.
 4. Select a GitHub repository and branch.
 5. Keep zero-downtime enabled for a conventional PHP-FPM application, or disable it if the application must run in place.
 6. Create the site and run its first deployment.
 
-During provisioning, Fluxo prepares the environment and generates an application key when one is missing. The default deployment installs Composer dependencies when `composer.json` exists, builds frontend assets with npm when `package.json` exists, clears optimized caches, creates the storage link, runs forced migrations, and activates the release.
+During provisioning, Fluxo prepares the environment and generates an application key when one is missing. The default deployment installs Composer dependencies when `composer.json` exists, builds frontend assets with npm when `package.json` exists, clears optimized caches, creates the storage link, runs forced migrations when a database was attached at creation, and activates the release. With SQLite, a remote database, or a database attached later, add any required migration command explicitly.
 
 Fluxo verifies an attached database account before creating the site and writes that least-privilege account to `.env`. The database control-plane account is not available for application use.
 
@@ -35,28 +38,16 @@ Do not commit the production `.env` to Git.
 
 ## Persistent storage
 
-Zero-downtime deployments share `storage/app` between releases and run `artisan storage:link --force`. Application uploads should live in Laravel-managed persistent storage rather than inside a release directory.
+Zero-downtime deployments share the full `storage` tree between releases. The managed application commands run `artisan storage:link`. Application uploads should live in Laravel-managed persistent storage rather than inside a release directory.
 
 If your application writes to another directory, adapt the deployment script to link that directory from the site root before activation.
 
 ## Laravel features
 
-Fluxo inspects the active `composer.lock`. Laravel controls appear only when Laravel and the corresponding packages are detected:
-
-- Scheduler
-- Managed Queue Worker
-- Maintenance mode
-- Laravel Horizon
-- Laravel Nightwatch
-- Laravel Octane
-
-See [Laravel features](../site-management/laravel-features.md) for package and deployment restrictions.
-
-## Octane
-
-Octane is a package-driven feature, not a separate site type. It is available only with a standard in-place deployment because long-lived workers do not fit Fluxo's current release-symlink model. Disable zero-downtime deployment before enabling Octane.
-
-When enabled, Fluxo creates the Octane process and adds an Octane reload hook to the managed deployment workflow.
+The active `composer.lock` determines which PHP framework and package controls
+appear. See [Laravel features](../site-management/laravel-features.md) for the
+support table and procedures for Scheduler, Queue Worker, maintenance mode,
+Horizon, Nightwatch, and Octane. Octane requires standard in-place deployment.
 
 ## Troubleshooting
 

@@ -5,7 +5,9 @@ description: Install Fluxo and select the runtimes, databases and network settin
 
 # Installation
 
-On a fresh Ubuntu server, refresh the package list and install available updates:
+Use this guide to install Fluxo on a fresh supported Ubuntu server with root or sudo access. Review [Requirements](./requirements.md) first. Existing installations use [Upgrade Fluxo](./upgrade.md).
+
+On the server, refresh the package list and install available updates:
 
 ```bash
 sudo apt update && sudo apt upgrade
@@ -22,6 +24,9 @@ sudo-capable SSH account:
 curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash
 ```
 
+To add Python app tools or a Laravel Go or Rust compiler during installation,
+see [Set up optional runtimes](#set-up-optional-runtimes).
+
 Already running Fluxo? Use [Upgrade Fluxo](./upgrade). Installations that have
 not entered the base must first follow [Upgrade an older installation](../operations/baseline-bridge).
 The installer checks existing state before provisioning and reports any recovery
@@ -34,7 +39,7 @@ Start with at least 1 GB of RAM and 20 GB of storage. This minimum supports one 
 The installer:
 
 1. Installs Nginx, PHP 8.4 and common extensions, Certbot, Composer, WP-CLI, Git, UFW, and Fail2Ban.
-2. Optionally installs the Node.js toolchain, Python application support, MariaDB/MySQL, PostgreSQL, and Redis.
+2. Asks whether to set up Node.js and Redis and which database engine to use. Pass [installer flags](#unattended-installation) to supply these choices in advance.
 3. On a fresh server with inactive UFW, allows the detected SSH port, 80, 443, and 9595 before enabling it. The exact rules created by the installer are imported as Fluxo-managed rules. An existing installation's active or inactive UFW policy is preserved unchanged and is not claimed by Fluxo.
 4. Creates and validates the `fluxo` system user. SSH hardening is enabled only when explicitly requested or when maintaining an existing Fluxo hardening file.
 5. Installs the Fluxo binary at `/usr/local/bin/fluxo`.
@@ -51,8 +56,7 @@ Pass flags after `bash -s --` to avoid interactive component prompts:
 curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash -s -- \
   --db-engine=mysql \
   --redis \
-  --node \
-  --python
+  --node
 ```
 
 | Flag | Meaning |
@@ -62,18 +66,40 @@ curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash -s -- \
 | `--db-engine=both` | Install both database engines |
 | `--db-engine=none` | Do not install a database engine |
 | `--redis` | Install Redis |
-| `--no-redis` | Skip Redis |
+| `--no-redis` | Skip Redis setup for this run |
 | `--node` | Add Node.js, npm, pnpm, Yarn, Corepack, and Bun; base updates verify and preserve an existing managed toolchain |
-| `--no-node` | Skip the Node.js toolchain |
-| `--python` | Install Python, venv and build prerequisites, pip support, and verified uv |
-| `--no-python` | Skip Python application support |
+| `--no-node` | Skip Node.js toolchain setup for this run |
+| `--python` | Install the optional Python app tools, including virtual environment support and verified uv |
+| `--no-python` | Skip Python app tool setup for this run, including when a saved choice enables it |
+| `--go` | Install the pinned Laravel Go compiler on a fresh server |
+| `--rust` | Install the pinned Rust compiler, Cargo, native standard library, and GNU linker prerequisites on a fresh server |
 | `--harden-ssh` | Disable root password authentication after validating an authorized key and the staged effective policy |
-| `--no-harden-ssh` | Do not change SSH authentication policy |
+| `--no-harden-ssh` | Skip SSH hardening and preserve the existing SSH configuration |
 | `--management-cidr=<cidr>` | Restrict a newly created port `9595` rule, for example `203.0.113.4/32` |
 | `--skip-release-attestation` | Explicitly trust a custom `FLUXO_BINARY_URL` that cannot carry Fluxo release provenance |
 | `--reinstall` | Reinstall the selected release, including optional component or configuration changes; pin `FLUXO_VERSION` to repair a specific release |
 
+Use the `--no-*` runtime flags to skip setup explicitly. They override saved choices and answer the corresponding prompt when the installer would ask. Existing installations manage runtime removal separately.
+
 If a component is skipped, install it later from the Runtime section of the dashboard. Creating a Node.js or Python site remains disabled until its runtime page reports ready. WordPress site creation requires MariaDB/MySQL.
+
+## Set up optional runtimes
+
+### Python application support
+
+Python app support is opt-in. Add `--python` during installation or add the tools later from **Runtime > Python**. Use `--no-python` to override a saved selection on a retry or upgrade.
+
+System `python3` is a separate prerequisite for Ubuntu and Fluxo's checks. Each site's `.venv` is created at deployment time.
+
+### Laravel Go and Rust
+
+On a fresh server, add `--go` for Laravel Go or `--rust` for Laravel Rust. This example installs both compilers.
+
+```bash
+curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash -s -- --go --rust
+```
+
+After installation, use **Runtime > Go** or **Runtime > Rust** to install or manage compilers. See [Runtimes](../operations/runtimes.md) for more details.
 
 ## Retry an interrupted installation
 
@@ -81,14 +107,10 @@ The installer saves optional component choices before provisioning. A retry reus
 
 Rerun the installer with `--reinstall` after resolving the reported error, so an already installed Fluxo binary does not skip unfinished component/configuration work. A normal run exits early when the selected release is already installed and the dashboard is healthy; see [Upgrade Fluxo](./upgrade.md). The installer prepares the official Sury PHP repository with validation and retained recovery evidence. Dependency download failures identify the URL without its credentials/query parameters, the curl exit code, and the HTTP status. Signature and checksum checks still apply.
 
-The failure output shows flags for reusing your Node.js and Python choices. For example, to select Node.js and skip Python without repeating those prompts:
-
-```bash
-sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.61/install.sh -o /root/fluxo-install-0.4.61.sh &&
-sudo env FLUXO_VERSION=v0.4.61 bash /root/fluxo-install-0.4.61.sh --reinstall --node --no-python
-```
-
-Keep any release selection and other options from your original command. `--reinstall` alone selects the latest release; use an explicit `FLUXO_VERSION` to repair a specific published version. These flags repeat your choices; they do not indicate that the selected components were installed successfully. Do not run two installers simultaneously.
+The failure output shows flags for reusing your choices. Run the
+[installer for the original release](#install-a-specific-release) with
+`--reinstall` and the options you used before. An unpinned `--reinstall`
+selects the latest stable release. Run one installer at a time.
 
 For a fresh setup, use the installer shipped for the selected release. Before
 publishing the panel executable, the current installer verifies that its staged
@@ -106,16 +128,18 @@ A resumed run performs the final daemon, configured panel-domain, and previously
 
 ## Install a specific release
 
-Use the matching tagged installer and `FLUXO_VERSION`. To choose another
-release, change the tag in both the download URL and environment value:
+Use the matching tagged installer and `FLUXO_VERSION` when you need to install or repair an exact release.
 
 ```bash
-sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.61/install.sh -o /root/fluxo-install-0.4.61.sh &&
-sudo env FLUXO_VERSION=v0.4.61 bash /root/fluxo-install-0.4.61.sh
+tag=RELEASE_TAG
+curl -fsSL "https://fluxo.fabiotech.dev/releases/$tag/install.sh" \
+  -o fluxo-install.sh &&
+sudo env FLUXO_VERSION="$tag" bash fluxo-install.sh
 ```
 
-Versioned URLs use `/releases/TAG/install.sh`, with a `v`-prefixed stable or
-prerelease tag (up to 100 ASCII characters). `GET` and `HEAD` return a `302`
+Replace `RELEASE_TAG` with the exact tag from the [release notes](https://github.com/FabioTECH1/fluxo/releases), including the leading `v`.
+
+Versioned URLs use `/releases/TAG/install.sh`. `GET` and `HEAD` return a `302`
 redirect to that tag's original GitHub installer; query parameters are not
 forwarded. Invalid tag syntax returns `404`, unsupported methods `405`, and an
 unpublished tag fails at GitHub. There is no fallback to the latest script.
@@ -124,15 +148,16 @@ Advanced installers can override `FLUXO_GITHUB_REPO`, `FLUXO_BINARY_URL`, and `F
 
 The installer verifies the release checksum and signed GitHub build provenance
 before running the binary. No GitHub account or token is required. For a manual
-download, verify the binary against the same release's attestation bundle:
+download, verify the binary against the same release's attestation bundle. Use
+the same `tag` value as in the installer command.
 
 ```bash
-curl -fsSLO https://github.com/FabioTECH1/fluxo/releases/download/v0.4.61/fluxo-release-attestation.json
+curl -fsSLO "https://github.com/FabioTECH1/fluxo/releases/download/$tag/fluxo-release-attestation.json"
 gh attestation verify fluxo-linux-amd64 \
   --repo FabioTECH1/fluxo \
   --bundle fluxo-release-attestation.json \
   --signer-workflow FabioTECH1/fluxo/.github/workflows/release.yml \
-  --source-ref refs/tags/v0.4.61 \
+  --source-ref "refs/tags/$tag" \
   --deny-self-hosted-runners
 ```
 
@@ -143,10 +168,10 @@ Use `fluxo-linux-arm64` instead when verifying an ARM64 binary.
 After installation, visit:
 
 ```text
-https://YOUR_SERVER_IP:9595
+https://SERVER_IP:9595
 ```
 
-Accept the initial self-signed certificate warning, then follow [First login](./first-login.md).
+Replace `SERVER_IP` with the server address. Accept the initial self-signed certificate warning, then follow [First login](./first-login.md).
 
 After signing in, you can connect a trusted HTTPS hostname from **Settings > General > Panel Domain**. Direct access through the server IP and existing dashboard port remains available as a recovery path.
 
@@ -160,6 +185,8 @@ curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash -s -- \
 This option applies only when the installer creates a new UFW policy. Fluxo refuses to rewrite an existing active policy.
 
 ## Verify the service
+
+Check service status, recent logs, and the local health response:
 
 ```bash
 sudo systemctl status fluxo --no-pager

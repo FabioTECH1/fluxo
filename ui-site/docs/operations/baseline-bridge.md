@@ -1,13 +1,12 @@
 ---
 title: Upgrade an older installation
-description: Move an older Fluxo installation through v0.4.59 to the current release.
+description: Move an older Fluxo installation through the v0.4.59 bridge to the v0.4.61 base.
 ---
 
 # Upgrade an older installation
 
 Use this guide only for installations that have not entered the base release.
-**New servers and existing base installations, including v0.4.58 and base-test
-releases, install or update directly to v0.4.61.** See [Installation](../getting-started/installation)
+**New servers and existing base installations use the stable installer directly.** See [Installation](../getting-started/installation)
 or [Upgrade Fluxo](../getting-started/upgrade).
 
 ## 1. Complete v0.4.59
@@ -42,6 +41,8 @@ unreviewed revision supported.
 sudo curl -fsSL https://fluxo.fabiotech.dev/releases/v0.4.61/install.sh -o /root/fluxo-install-0.4.61.sh &&
 sudo env FLUXO_VERSION=v0.4.61 bash /root/fluxo-install-0.4.61.sh
 ```
+
+After installation, follow [Verify the upgrade](../getting-started/upgrade.md#verify-the-upgrade) and test hosted applications.
 
 The installer verifies the completed bridge, installation identity, credentials
 and retained execution state before making changes. After this handoff, future

@@ -116,7 +116,9 @@ export default defineConfig({
         text: 'Sites',
         items: [
           { text: 'Create a site', link: '/sites/' },
-          { text: 'Laravel', link: '/sites/laravel' },
+          { text: 'Laravel PHP', link: '/sites/laravel' },
+          { text: 'Laravel Go', link: '/sites/laravel-go' },
+          { text: 'Laravel Rust', link: '/sites/laravel-rust' },
           { text: 'PHP', link: '/sites/php' },
           { text: 'WordPress', link: '/sites/wordpress' },
           { text: 'Node.js', link: '/sites/nodejs' },

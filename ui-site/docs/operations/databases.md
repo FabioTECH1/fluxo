@@ -38,11 +38,11 @@ Open **Storage > Databases**, open the database row's **⋯** menu, and choose *
 
 Downloads include the selected database, not application files or server users and passwords. PostgreSQL exports omit ownership and privileges. No S3 or R2 destination is required.
 
-Exports have a **256 MB file limit** and a **30-minute preparation timeout**. Fluxo prepares one export at a time and retains up to four exports. If another export is preparing or the retained-export limit is reached, wait before trying again. For larger databases or scheduled off-server copies, use [Backups](./backups).
+Exports have a **256 MiB file limit** and a **30-minute preparation timeout**. Fluxo prepares one export at a time and retains up to four exports. If another export is preparing or the retained-export limit is reached, wait before trying again. For larger databases or scheduled off-server copies, use [Backups](./backups).
 
 Completed exports expire after **10 minutes** and temporary files are cleaned up automatically. Download requests require your signed-in session. Reloading the page does not cancel preparation, but a new download must be requested if the result is lost or Fluxo restarts. Failed preparation does not offer a partial file for download.
 
-Live exports use server CPU, disk space, and I/O. Fluxo preserves at least 512 MB of free disk space during export. Avoid schema changes during MySQL/MariaDB exports; transaction-based consistency applies to transactional tables. Keep downloaded database files secure and continue using scheduled backups for recovery.
+Live exports use server CPU, disk space, and I/O. Fluxo preserves at least 512 MiB of free disk space during export. Avoid schema changes during MySQL/MariaDB exports; transaction-based consistency applies to transactional tables. Keep downloaded database files secure and continue using scheduled backups for recovery.
 
 ## Delete a database
 

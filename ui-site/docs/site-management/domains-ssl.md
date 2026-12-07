@@ -170,3 +170,7 @@ material removes only unreferenced copies, preserving shared and Certbot-owned f
 
 With Cloudflare, use **Full (strict)** and valid origin coverage. Flexible mode
 can cause redirect loops and leaves the Cloudflare-to-origin connection unencrypted.
+
+## Verify the result
+
+After activation, open every required hostname over HTTPS and inspect its certificate coverage and redirect destination. Test wildcard names separately from the apex; working root SSL does not establish wildcard coverage.

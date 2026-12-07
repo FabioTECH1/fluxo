@@ -1479,9 +1479,6 @@ preflight_host() {
     if [ -z "$INSTALL_NODE" ] && ! command -v node >/dev/null 2>&1; then
         needs_tty=true
     fi
-    if [ -z "$INSTALL_PYTHON" ] && ! sudo test -f /var/lib/fluxo/python-toolchain.json; then
-        needs_tty=true
-    fi
     if [ -z "$INSTALL_MYSQL" ] && [ "$MYSQL_EXISTS" != true ] && [ "$POSTGRES_EXISTS" != true ]; then
         needs_tty=true
     fi
@@ -1490,7 +1487,7 @@ preflight_host() {
     fi
     if [ "$needs_tty" = true ] && ! ( : </dev/tty >/dev/tty ) 2>/dev/null; then
         fluxo_message error "ERROR: This installation needs interactive choices, but no terminal is available."
-        echo "Use --db-engine, --redis/--no-redis, --node/--no-node, and --python/--no-python for unattended installation."
+        echo "Use --db-engine, --redis/--no-redis, and --node/--no-node for unattended installation. Add --python to install Python application support."
         exit 1
     fi
 
@@ -1728,12 +1725,8 @@ select_optional_components() {
         INSTALL_PYTHON=true
         echo "Existing Fluxo-managed Python application support detected; it will be verified and updated."
     else
-        read -r -p "Install Python application support (venv, build tools, pip, and uv)? It can also be installed later via Runtime > Python. (y/n): " INSTALL_PYTHON < /dev/tty
-        if [ "$INSTALL_PYTHON" = "y" ] || [ "$INSTALL_PYTHON" = "Y" ]; then
-            INSTALL_PYTHON=true
-        else
-            INSTALL_PYTHON=false
-        fi
+        INSTALL_PYTHON=false
+        echo "Python application support is optional. Use --python or install it later from Runtime > Python."
     fi
 
     echo ""
@@ -1865,7 +1858,7 @@ while [ $# -gt 0 ]; do
             echo "  --db-engine=mysql|postgres|both|none"
             echo "  --redis / --no-redis"
             echo "  --node  / --no-node  Install or skip the complete Node.js toolchain"
-            echo "  --python / --no-python  Install or skip Python application support"
+            echo "  --python / --no-python  Install or skip optional Python app tools (skipped by default)"
             echo "  --harden-ssh / --no-harden-ssh"
             echo "  --management-cidr=CIDR  Restrict a newly configured port 9595 rule"
             echo "  --go                      Install the pinned Laravel Go compiler on a fresh installation"
@@ -2331,9 +2324,10 @@ load_release_installer_tool_versions() {
             embedded_composer_sha256="$DEFAULT_COMPOSER_SHA256"
             echo "Candidate predates embedded Composer hashes; using the installer's exact compatibility hash."
         fi
+        # Older signed Fluxo releases still embed WP-CLI 2.x.
         if ! [[ "$embedded_composer" =~ ^2\.[0-9]+\.[0-9]+$ ]] ||
            ! [[ "$embedded_composer_sha256" =~ ^[0-9a-f]{64}$ ]] ||
-           ! [[ "$embedded_wp_cli" =~ ^2\.[0-9]+\.[0-9]+$ ]]; then
+           ! [[ "$embedded_wp_cli" =~ ^[23]\.[0-9]+\.[0-9]+$ ]]; then
             fluxo_message error "ERROR: The candidate returned invalid or unsupported installer tool versions."
             exit 1
         fi

@@ -185,14 +185,18 @@ const managedHooks = computed(() => {
 });
 
 const deployPlaceholder = computed(() => {
-  if (isLaravelRust.value) return String.raw`fluxo_build_frontend
+  if (isLaravelRust.value) return String.raw`# export CARGO_BUILD_JOBS=2
+
+fluxo_build_frontend
 
 fluxo_compile Rust "$FLUXO_RUST_BIN/cargo" build --release --locked --quiet \
   --target "$FLUXO_RUST_TARGET" --target-dir "$CARGO_TARGET_DIR" \
   --package "$FLUXO_RUST_PACKAGE" --bin "$FLUXO_RUST_BINARY"
 
 fluxo_stage_release`;
-  if (isLaravelGo.value) return String.raw`"$FLUXO_GO_COMPILER" mod download
+  if (isLaravelGo.value) return String.raw`# export GOMAXPROCS=2
+
+"$FLUXO_GO_COMPILER" mod download
 fluxo_build_frontend
 
 fluxo_compile Go "$FLUXO_GO_COMPILER" build -mod=readonly -p=1 \
