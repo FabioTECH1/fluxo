@@ -189,8 +189,8 @@
               <option value="uv">uv</option>
             </select>
           </FormGroup>
-          <FormGroup label="Application Port" for-attr="create-site-app-port" :error="applicationPortError" hint="App listening port.">
-            <input id="create-site-app-port" v-model.number="form.app_port" type="number" min="1" max="65535" :aria-invalid="!!applicationPortError" :aria-describedby="applicationPortError ? 'create-site-app-port-error' : 'create-site-app-port-hint'" class="w-full rounded-lg border border-gray-200 px-3 py-2 transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800" placeholder="8000">
+          <FormGroup label="Application Port" for-attr="create-site-app-port" :error="applicationPortError" :hint="applicationPortHint">
+            <input id="create-site-app-port" v-model.number="applicationPort" type="number" min="1" max="65535" :aria-invalid="!!applicationPortError" :aria-describedby="applicationPortError ? 'create-site-app-port-error' : 'create-site-app-port-hint'" class="w-full rounded-lg border border-gray-200 px-3 py-2 transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800">
           </FormGroup>
         </div>
 
@@ -213,8 +213,8 @@
       </div>
 
       <div class="mb-5" v-if="(form.app_type === 'node' && form.node_mode === 'server') || ['laravel-go', 'laravel-rust'].includes(form.app_type)">
-        <FormGroup label="Application Port" for-attr="create-site-app-port" :error="applicationPortError" hint="App listening port.">
-          <input id="create-site-app-port" v-model.number="form.app_port" type="number" min="1" max="65535" :aria-invalid="!!applicationPortError" :aria-describedby="applicationPortError ? 'create-site-app-port-error' : 'create-site-app-port-hint'" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow" placeholder="3000">
+        <FormGroup label="Application Port" for-attr="create-site-app-port" :error="applicationPortError" :hint="applicationPortHint">
+          <input id="create-site-app-port" v-model.number="applicationPort" type="number" min="1" max="65535" :aria-invalid="!!applicationPortError" :aria-describedby="applicationPortError ? 'create-site-app-port-error' : 'create-site-app-port-hint'" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
         </FormGroup>
       </div>
 
@@ -437,7 +437,7 @@ const initialSiteForm = () => ({
   branch: 'main',
   deployment_strategy: 'zero-downtime',
   app_type: 'laravel',
-  app_port: 3000 as number | null,
+  app_port: null as number | null,
   node_preset: 'next',
   node_mode: 'server',
   python_preset: 'django',
@@ -698,40 +698,69 @@ const databaseSelectionIncomplete = computed(() => {
     || !selectedDbCredentials.value.password;
 });
 
-// Read the existing site list once when port-based creation opens. Comparing
-// locally keeps typing responsive and avoids a request for each keystroke.
+// Read once per opening so a suggestion is ready when an app type is selected.
+// Keep manual choices and compare locally without fetching on each keystroke.
 const requiresApplicationPort = computed(() => form.value.app_type === 'python' || ['laravel-go', 'laravel-rust'].includes(form.value.app_type) ||
   (form.value.app_type === 'node' && form.value.node_mode === 'server'));
-const portSites = ref<{ app_port: number }[] | null>(null);
-const portSitesLoading = ref(false);
+const preferredApplicationPort = computed(() => form.value.app_type === 'python' ? 8000 :
+  ['laravel-go', 'laravel-rust'].includes(form.value.app_type) ? 8080 : 3000);
+let applicationPortChosen = false;
+const applicationPort = computed({
+  get: () => form.value.app_port,
+  set: (value) => {
+    applicationPortChosen = true;
+    form.value.app_port = value;
+  },
+});
+const assignedApplicationPorts = ref<Set<number> | null>(null);
 const portSitesError = ref('');
 let portSitesRequest = 0;
+const applicationPortHint = computed(() => assignedApplicationPorts.value === null && !portSitesError.value
+  ? 'Checking for an available port…' : 'App listening port.');
+watch([visible, requiresApplicationPort, preferredApplicationPort, assignedApplicationPorts], ([open, required, preferred, assignedPorts]) => {
+  if (!open || !required || applicationPortChosen || assignedPorts === null) return;
+  for (let port = preferred; port <= 65535; port++) {
+    if (!assignedPorts.has(port)) {
+      form.value.app_port = port;
+      return;
+    }
+  }
+  for (let port = 1024; port < preferred; port++) {
+    if (!assignedPorts.has(port)) {
+      form.value.app_port = port;
+      return;
+    }
+  }
+  form.value.app_port = null;
+}, { immediate: true });
 const validApplicationPort = computed(() => typeof form.value.app_port === 'number' &&
   Number.isInteger(form.value.app_port) && form.value.app_port >= 1 && form.value.app_port <= 65535);
 const applicationPortError = computed(() => {
   if (!requiresApplicationPort.value) return '';
-  if (!validApplicationPort.value) return 'Enter a port between 1 and 65535.';
   if (portSitesError.value) return portSitesError.value;
-  return portSites.value?.some(site => Number(site.app_port) === form.value.app_port)
+  const assignedPorts = assignedApplicationPorts.value;
+  if (!applicationPortChosen && form.value.app_port === null) {
+    return assignedPorts === null ? '' : 'No unassigned port was found. Free a port on another site, then reopen this form.';
+  }
+  if (!validApplicationPort.value) return 'Enter a port between 1 and 65535.';
+  return assignedPorts?.has(form.value.app_port as number)
     ? 'This port is already in use by another site.' : '';
 });
 const applicationPortBlocked = computed(() => requiresApplicationPort.value &&
-  (!validApplicationPort.value || portSitesLoading.value || portSites.value === null || !!applicationPortError.value));
-watch([visible, requiresApplicationPort], async ([open, required]) => {
+  (assignedApplicationPorts.value === null || !!applicationPortError.value));
+watch(visible, async (open) => {
   const request = ++portSitesRequest;
-  portSites.value = null;
+  assignedApplicationPorts.value = null;
   portSitesError.value = '';
-  portSitesLoading.value = !!(open && required);
-  if (!open || !required) return;
+  if (!open) return;
   try {
     const sites = await apiClient.getSites(true);
     if (request !== portSitesRequest || !visible.value) return;
     if (!Array.isArray(sites)) throw new Error('Invalid site list');
-    portSites.value = sites;
+    assignedApplicationPorts.value = new Set(sites.map(site => Number(site.app_port))
+      .filter(port => Number.isInteger(port) && port >= 1 && port <= 65535));
   } catch {
     if (request === portSitesRequest && visible.value) portSitesError.value = 'Couldn’t check this port. Reopen this form to try again.';
-  } finally {
-    if (request === portSitesRequest) portSitesLoading.value = false;
   }
 }, { immediate: true });
 
@@ -944,17 +973,14 @@ watch(() => form.value.app_type, (newType, oldType) => {
     selectedDbCredentials.value = { database: '', user: '', password: '' };
     clearDatabaseSecrets();
     form.value.db_engine = dbEngines.value[0] || '';
-    form.value.app_port = 8080;
   } else if (newType === 'laravel-go') {
     setZddEnabled(false);
     connectDb.value = false;
     form.value.db_engine = dbEngines.value[0] || '';
-    form.value.app_port = 8080;
   } else if (oldType === 'laravel-go' || oldType === 'laravel-rust') {
     setZddEnabled(true);
     connectDb.value = false;
     form.value.db_engine = dbEngines.value[0] || '';
-    form.value.app_port = 3000;
     form.value.php_version = preferredPHPVersion.value;
   }
   if (newType === 'wordpress') {
@@ -974,13 +1000,11 @@ watch(() => form.value.app_type, (newType, oldType) => {
     form.value.web_root = '/public';
   } else if (newType === 'node') {
     form.value.web_root = '/';
-    form.value.app_port = form.value.app_port || 3000;
     form.value.package_manager = 'npm';
     applyNodeDefaults();
     void refreshNodeRuntime();
   } else if (newType === 'python') {
     form.value.web_root = '/';
-    form.value.app_port = 8000;
     form.value.package_manager = 'pip';
     form.value.app_directory = '.';
     applyPythonDefaults();
@@ -1005,12 +1029,6 @@ watch(() => [form.value.node_preset, form.value.package_manager], () => {
 
 watch(() => form.value.python_preset, () => {
   if (form.value.app_type === 'python') applyPythonDefaults();
-});
-
-watch(() => form.value.node_mode, (mode) => {
-  if (mode === 'server') {
-    form.value.app_port = form.value.app_port || 3000;
-  }
 });
 
 watch(() => form.value.db_engine, () => {
@@ -1048,6 +1066,7 @@ const clearDatabaseSecrets = () => {
 };
 
 const resetSiteCreationForm = () => {
+  applicationPortChosen = false;
   domainClassificationRequest++;
   nodeRuntimeRequest++;
   nodeRuntimeRefreshQueued = false;
