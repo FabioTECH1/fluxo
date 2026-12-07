@@ -1711,22 +1711,9 @@ select_optional_components() {
         fi
     fi
 
-    echo ""
-    echo "========================================="
-    echo "  PYTHON APPLICATION SUPPORT"
-    echo "========================================="
-    if [ -n "$INSTALL_PYTHON" ]; then
-        if [ "$INSTALL_PYTHON" = true ]; then
-            echo "Python application support and the pinned uv release will be installed."
-        else
-            echo "Skipping Python application support."
-        fi
-    elif sudo test -f /var/lib/fluxo/python-toolchain.json; then
-        INSTALL_PYTHON=true
-        echo "Existing Fluxo-managed Python application support detected; it will be verified and updated."
-    else
+    if [ -z "$INSTALL_PYTHON" ]; then
         INSTALL_PYTHON=false
-        echo "Python application support is optional. Use --python or install it later from Runtime > Python."
+        if sudo test -f /var/lib/fluxo/python-toolchain.json; then INSTALL_PYTHON=true; fi
     fi
 
     echo ""

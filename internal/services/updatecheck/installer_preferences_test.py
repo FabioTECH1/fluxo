@@ -122,14 +122,16 @@ installer_preferences() {
         flags = 'INSTALL_NODE=false; INSTALL_MYSQL=false; INSTALL_POSTGRES=false; INSTALL_REDIS=false'
         output = self.selection('- - - - -', False, flags)
         self.assertIn('write false false false false false', output)
-        self.assertIn('Use --python or install it later from Runtime > Python', output)
+        self.assertNotIn('python', output.lower())
         output = self.selection('- - - - -', False, flags + '; INSTALL_PYTHON=true')
         self.assertIn('write false true false false false', output)
 
     def test_python_retry_and_explicit_skip_preserve_recorded_choices(self):
         flags = 'INSTALL_NODE=false; INSTALL_MYSQL=false; INSTALL_POSTGRES=false; INSTALL_REDIS=false'
         self.assertIn('write false true false false false', self.selection('- true - - -', False, flags))
-        self.assertIn('write false false false false false', self.selection('- true - - -', False, flags + '; INSTALL_PYTHON=false'))
+        output = self.selection('- true - - -', False, flags + '; INSTALL_PYTHON=false')
+        self.assertIn('write false false false false false', output)
+        self.assertNotIn('python', output.lower())
         self.assertIn('write false true false false false', self.selection('- - - - -', False, flags, installed=True))
 
     def test_python_does_not_require_tty_when_the_three_questions_are_answered(self):
