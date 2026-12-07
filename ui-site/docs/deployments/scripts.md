@@ -11,7 +11,7 @@ Open **Site > Settings > Deployments** to edit the commands that prepare the app
 
 Write commands as though the current directory is the code being deployed. Fluxo sets that directory before executing the editor content.
 
-For example, Laravel defaults include:
+For example, Laravel PHP defaults include:
 
 ```bash
 if [ -f composer.json ]; then
@@ -55,6 +55,25 @@ Node sites additionally receive package-manager, install, build, start, preset, 
 
 Python sites receive `FLUXO_PYTHON_PRESET`, `FLUXO_PYTHON_ENTRYPOINT`, `FLUXO_APP_DIRECTORY`, `FLUXO_PACKAGE_MANAGER`, `FLUXO_PYTHON_INSTALL_COMMAND`, `FLUXO_PYTHON_BUILD_COMMAND`, and `FLUXO_PYTHON_START_COMMAND`. Managed application commands change into `FLUXO_APP_DIRECTORY` before installing dependencies or running the build command.
 
+## Laravel Go and Rust build helpers
+
+The default application commands for new Laravel Go and Rust sites use three
+Bash functions. Keep the compiler command and its flags editable by passing
+them to `fluxo_compile`.
+
+| Helper | What it does |
+|---|---|
+| `fluxo_build_frontend` | Installs dependencies with `npm ci` when an npm lockfile exists and `npm install` otherwise. Runs the regular build or `build:ssr` according to the site’s SSR settings. Skips npm for a backend-only site. |
+| `fluxo_compile Go` or `fluxo_compile Rust` | Runs the compiler command you pass in. Prints when compilation starts and reports completion after the command succeeds. |
+| `fluxo_stage_release` | Stages the binary and release files. For Laravel Go with local SSR, also installs production Node.js dependencies in the candidate release. |
+
+The frontend and staging helpers print a short message when they start work.
+Open **Site > Settings > Deployments > Show helper commands** to inspect the
+functions. To customize one, copy its definition into the editor before the line
+that calls it, then edit the function. You can also replace a helper call with
+your own shell commands. Fluxo preserves saved scripts during upgrades and
+validates the candidate before activation.
+
 ## Laravel Go application commands
 
 Fluxo runs one editable script in the checkout. `FLUXO_GO_COMPILER` points to
@@ -64,10 +83,21 @@ the build. Export a different `GOMAXPROCS` in the editor to change CPU
 parallelism for that build. Compiler package parallelism is independently
 editable through `-p=1` in the default build command.
 
-The default script builds frontend assets only when `package.json` exists,
-compiles the binary, and copies release files. If a database was attached
-when the site was created, the default runs `./app migrate --force` from
-the candidate release. Fluxo sets `APP_BASE_PATH` to that candidate and
+The default Go build uses these commands.
+
+```bash
+"$FLUXO_GO_COMPILER" mod download
+fluxo_build_frontend
+
+fluxo_compile Go "$FLUXO_GO_COMPILER" build -mod=readonly -p=1 \
+  -o "$FLUXO_ARTIFACT_PATH/app" .
+
+fluxo_stage_release
+```
+
+If a database was attached when the site was created, the default runs
+`./app migrate --force` from the candidate release after staging. Fluxo sets
+`APP_BASE_PATH` to that candidate and
 links the site's saved `.env` and storage. The copied `go.mod` lets Laravel
 locate the candidate root when it loads `.env`. To add migrations for SQLite
 or a remote database, configure the connection in Environment and add:
@@ -79,9 +109,6 @@ or a remote database, configure the connection in Environment and add:
 )
 ```
 
-Existing saved scripts stay as written. Fluxo verifies the candidate and restarts
-managed processes only after the application commands succeed.
-
 ## Laravel Rust application commands
 
 Fluxo prepares the checkout and candidate before it runs the single application
@@ -91,8 +118,19 @@ the checked-in Cargo workspace and lockfile. Set `package.default-run` or
 Use a compatible stable compiler in `rust-toolchain.toml` and meet the
 project’s Cargo `rust-version`.
 
-The default runs npm only for a project with `package.json`, using `npm ci`
-with a lockfile. It runs Cargo’s locked release build and copies `public/`,
+The default Rust build uses these commands.
+
+```bash
+fluxo_build_frontend
+
+fluxo_compile Rust "$FLUXO_RUST_BIN/cargo" build --release --locked --quiet \
+  --target "$FLUXO_RUST_TARGET" --target-dir "$CARGO_TARGET_DIR" \
+  --package "$FLUXO_RUST_PACKAGE" --bin "$FLUXO_RUST_BINARY"
+
+fluxo_stage_release
+```
+
+The default runs Cargo’s locked release build and copies `public/`,
 `resources/views/` and any enabled Inertia SSR build beside the executable.
 The candidate links the saved environment and storage. Rust’s filesystem
 router serves the configured public disk. The shared private disk remains

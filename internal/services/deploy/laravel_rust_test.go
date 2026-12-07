@@ -17,6 +17,101 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestDefaultRustCommandsFromManagedShell(t *testing.T) {
+	for _, scenario := range []struct {
+		name        string
+		ssr         bool
+		frontend    bool
+		compileFail bool
+		wantExit    int
+	}{
+		{name: "backend only"},
+		{name: "workspace frontend with SSR", ssr: true, frontend: true},
+		{name: "SSR without frontend", ssr: true, wantExit: 1},
+		{name: "failed compiler", compileFail: true, wantExit: 23},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "site checkout")
+			project := filepath.Join(root, "web member")
+			bin := filepath.Join(root, "bin")
+			for _, dir := range []string{project, bin} {
+				if err := os.MkdirAll(dir, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write := func(path, body string, mode os.FileMode) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(body), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario.frontend {
+				write(filepath.Join(project, "package.json"), "{}", 0644)
+				write(filepath.Join(project, "package-lock.json"), "{}", 0644)
+			}
+			write(filepath.Join(root, ".env"), "", 0600)
+			commands := filepath.Join(root, "commands.sh")
+			write(commands, GenerateApplicationCommands(laravelrust.AppType, true), 0600)
+			write(filepath.Join(bin, "npm"), `#!/bin/bash
+set -eu
+test "$PWD" = "$FLUXO_RUST_PROJECT"
+printf 'npm %s\n' "$*"
+`, 0700)
+			write(filepath.Join(bin, "cargo"), `#!/bin/bash
+set -eu
+test "$PWD" = "$FLUXO_SITE_PATH"
+case "$1" in
+  tree) echo fixture ;;
+  build)
+    test "$2 $3 $4" = '--release --locked --quiet'
+    if [ "$FAIL_COMPILE" = true ]; then echo 'fixture compiler failed' >&2; exit 23; fi
+    target="$CARGO_TARGET_DIR/$FLUXO_RUST_TARGET/release"
+    mkdir -p "$target"
+    printf '#!/bin/sh\nprintf "app %%s\\n" "$*"\n' > "$target/$FLUXO_RUST_BINARY" ;;
+  *) exit 90 ;;
+esac
+`, 0700)
+			write(filepath.Join(bin, "helper"), `#!/bin/bash
+set -eu
+case "$1" in
+  laravel-rust-build-plan) printf 'web\nweb\n0.2.0\n%s\nfixture\n' "$FLUXO_SITE_PATH/web member" ;;
+  laravel-rust-validate-features) grep -Fxq fixture ;;
+  laravel-rust-prepare-assets) test "$PWD" = "$FLUXO_RUST_PROJECT"; echo 'prepare SSR' ;;
+  laravel-rust-copy-assets) test -x "$3/app"; test -d "$3/public"; echo 'copy assets' ;;
+  laravel-rust-verify-assets) test -x "$3/app" ;;
+  *) exit 91 ;;
+esac
+`, 0700)
+			phase := compiledApplicationPhase(laravelrust.PrepareRelease, laravelrust.ApplicationHelpers, laravelrust.CaptureCommands)
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", phase)
+			cmd.Env = append(os.Environ(), "FLUXO_SITE_PATH="+root, "FLUXO_DEPLOY_PATH="+root,
+				"FLUXO_APPLICATION_SCRIPT="+commands, "FLUXO_RELEASE_ID=candidate", "FLUXO_RUST_BIN="+bin,
+				"FLUXO_RUST_HELPER="+filepath.Join(bin, "helper"), "FLUXO_RUST_VERSION=1.100.1",
+				"FLUXO_RUST_TARGET=native", "FLUXO_RUST_DATABASE_FEATURE=", "FLUXO_RUST_SSR="+strconv.FormatBool(scenario.ssr),
+				"FAIL_COMPILE="+strconv.FormatBool(scenario.compileFail))
+			output, err := cmd.CombinedOutput()
+			log := string(output)
+			if scenario.wantExit != 0 {
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || exit.ExitCode() != scenario.wantExit ||
+					strings.Contains(log, "Rust compilation completed.") || strings.Contains(log, "Staging release files...") {
+					t.Fatalf("managed script did not stop: %v\n%s", err, log)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("managed script failed: %v\n%s", err, log)
+			}
+			if got := strings.Contains(log, "Building frontend...\nnpm ci --no-audit --no-fund\nprepare SSR\nnpm run build:ssr\n"); got != scenario.frontend {
+				t.Fatalf("unexpected frontend commands:\n%s", log)
+			}
+			if !strings.Contains(log, "Compiling Rust application...\nRust compilation completed.\n\nStaging release files...\ncopy assets\napp migrate --force\n") {
+				t.Fatalf("compile, stage or migration out of order:\n%s", log)
+			}
+		})
+	}
+}
+
 func TestRustSchedulerRetainsTheAcceptedReleaseDuringFailedActivation(t *testing.T) {
 	path := t.TempDir()
 	managed := filepath.Join(path, ".fluxo-rust")

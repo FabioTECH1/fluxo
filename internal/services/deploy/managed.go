@@ -221,6 +221,13 @@ export FLUXO_DEPLOY_PATH="$FLUXO_SITE_PATH"
 `
 }
 
+func compiledApplicationPhase(preparation, helpers, finish string) string {
+	// The managed wrapper runs the site's application commands in a child Bash.
+	preparation = "set -Eeuo pipefail\ncd \"$FLUXO_SITE_PATH\"\n" + preparation + "\n" +
+		laravelgo.CompileHelper + "\n" + helpers + "\nexport -f fluxo_build_frontend fluxo_compile fluxo_stage_release\n"
+	return managedApplicationPhase(preparation, finish)
+}
+
 func managedApplicationPhase(preparation, finish string) string {
 	return preparation + `
 echo "Running application commands..."

@@ -3,6 +3,7 @@ package laravelgo
 
 import (
 	"debug/buildinfo"
+	_ "embed"
 	"fmt"
 	"path/filepath"
 	"runtime/debug"
@@ -70,53 +71,21 @@ func artifactBuildInfo(path string) *debug.BuildInfo {
 	return info
 }
 
+//go:embed compile.sh
+var CompileHelper string
+
+//go:embed application_helpers.sh
+var ApplicationHelpers string
+
 // These commands operate on build outputs only. Git, persistence and activation
 // belong to Fluxo's managed lifecycle and runtime hook.
-const ApplicationBuildCommands = `# export GOMAXPROCS=2 # Optional: change build CPU parallelism.
+const ApplicationBuildCommands = `"$FLUXO_GO_COMPILER" mod download
+fluxo_build_frontend
 
-"$FLUXO_GO_COMPILER" mod download
-
-if [ -f package.json ]; then
-  if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
-    npm ci --no-audit --no-fund
-  else
-    npm install --no-audit --no-fund
-  fi
-  if [ "${FLUXO_GO_SSR_MODE:-disabled}" = local ]; then
-    "$FLUXO_GO_HELPER" laravel-go-prepare-ssr "$FLUXO_SITE_PATH"
-    npm run build:ssr
-  else
-    npm run --if-present build
-  fi
-fi
-
-printf '\nCompiling Go application...\n'
-"$FLUXO_GO_COMPILER" build -mod=readonly -p=1 \
+fluxo_compile Go "$FLUXO_GO_COMPILER" build -mod=readonly -p=1 \
   -o "$FLUXO_ARTIFACT_PATH/app" .
-printf 'Go compilation completed.\n'
 
-printf '\nCopying release files...\n'
-mkdir -p "$FLUXO_ARTIFACT_PATH/public"
-
-if [ -d public ]; then
-  cp -a public/. "$FLUXO_ARTIFACT_PATH/public/"
-fi
-
-cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"
-
-if [ -n "${FLUXO_GO_HELPER:-}" ]; then
-  "$FLUXO_GO_HELPER" laravel-go-stage-ssr "$FLUXO_SITE_PATH" "$FLUXO_ARTIFACT_PATH"
-  if [ "${FLUXO_GO_SSR_MODE:-disabled}" = local ]; then
-    (
-      cd "$FLUXO_ARTIFACT_PATH"
-      if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
-        npm ci --omit=dev --no-audit --no-fund
-      else
-        npm install --omit=dev --no-audit --no-fund
-      fi
-    )
-  fi
-fi`
+fluxo_stage_release`
 
 // Sites without an attached database can configure SQLite or another connection
 // in Environment and add migrations to their editable deployment commands.

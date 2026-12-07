@@ -136,7 +136,7 @@ func buildLaravelRust(ctx context.Context, siteID int, deploymentID int64, path,
 	env["FLUXO_RUST_SSR"] = strconv.FormatBool(enabled)
 	buildCtx, cancel := context.WithTimeout(ctx, rustBuildDeadline)
 	defer cancel()
-	stage := "set -Eeuo pipefail\ncd \"$FLUXO_SITE_PATH\"\n" + managedApplicationPhase(laravelrust.PrepareRelease, laravelrust.CaptureCommands)
+	stage := compiledApplicationPhase(laravelrust.PrepareRelease, laravelrust.ApplicationHelpers, laravelrust.CaptureCommands)
 	staged, err := build(buildCtx, siteID, deploymentID, stage, commands, key, env, Broadcaster)
 	return output + staged, err
 }

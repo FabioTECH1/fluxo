@@ -53,7 +53,7 @@ async function fixture(t, initial = core()) {
 const control = (f, id) => f.flow.controls.value.find(row => row.id === id);
 
 test('Go edits application commands and shows its managed lifecycle alongside PHP and Node', async t => {
-  const siteTypes = { 7: 'laravel-go', 8: 'laravel', 9: 'node' };
+  const siteTypes = { 7: 'laravel-go', 8: 'laravel', 9: 'node', 10: 'laravel-rust' };
   const saved = [];
   const api = {
     getSite: async id => ({ app_type: siteTypes[id], deploy_script_mode: 'managed', node_mode: 'server', db_engine: 'postgres' }),
@@ -69,6 +69,12 @@ test('Go edits application commands and shows its managed lifecycle alongside PH
     }),
   };
   const Deployments = await component('views/site/SiteSettingsDeployments.vue', {
+    ...Object.fromEntries(await Promise.all([
+      'laravelgo/compile.sh', 'laravelgo/application_helpers.sh', 'laravelrust/application_helpers.sh',
+    ].map(async file => [
+      `../../../../internal/services/${file}?raw`,
+      await readFile(new URL(`../../internal/services/${file}`, import.meta.url), 'utf8'),
+    ]))),
     '../../api/client': { apiClient: api },
     '../../composables/useToast': { useToast: () => ({ addToast() {}, showToast() {}, updateToast() {} }) },
     '../../composables/useConfirm': { useConfirm: () => ({ confirm: async () => true }) },
@@ -88,6 +94,8 @@ test('Go edits application commands and shows its managed lifecycle alongside PH
 
   const textarea = () => h.find(node => node.type === 'textarea');
   assert.match(textarea().props.placeholder, /FLUXO_GO_COMPILER.* build/);
+  assert.match(textarea().props.placeholder, /fluxo_build_frontend[\s\S]*fluxo_compile Go[\s\S]*fluxo_stage_release/);
+  assert.match(h.text(), /Show helper commands[\s\S]*npm ci --omit=dev/);
   assert.doesNotMatch(textarea().props.placeholder, /composer|artisan/i);
   assert.match(h.text(), /Deployments are limited to 10 minutes/);
   assert.match(h.text(), /Check and activate artifact/);
@@ -104,10 +112,15 @@ test('Go edits application commands and shows its managed lifecycle alongside PH
   await settle();
   assert.match(textarea().props.placeholder, /artisan migrate --force/);
   assert.match(h.text(), /artisan queue:restart/);
+  assert.doesNotMatch(h.text(), /Show helper commands/);
   await router.push('/sites/9/deployments');
   await settle();
   assert.match(textarea().props.placeholder, /FLUXO_NODE_BUILD_COMMAND/);
   assert.match(h.text(), /Restart managed Node.js service/);
+  await router.push('/sites/10/deployments');
+  await settle();
+  assert.match(textarea().props.placeholder, /fluxo_compile Rust.*--release --locked --quiet/);
+  assert.match(h.text(), /Show helper commands[\s\S]*laravel-rust-copy-assets/);
 });
 
 test('PHP core and optional package visibility retain their existing contract', async t => {

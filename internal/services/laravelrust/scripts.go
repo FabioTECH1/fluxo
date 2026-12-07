@@ -1,8 +1,10 @@
 package laravelrust
 
 import (
-	"fluxo/internal/services/laravelgo"
+	_ "embed"
 	"strings"
+
+	"fluxo/internal/services/laravelgo"
 )
 
 func VerifyCheckout() string {
@@ -52,38 +54,16 @@ if [ -f "$FLUXO_RUST_PROJECT/package.json" ]; then
 fi
 `
 
-const ApplicationBuildCommands = `# export CARGO_BUILD_JOBS=2 # Optional: change build CPU parallelism.
+//go:embed application_helpers.sh
+var ApplicationHelpers string
 
-if [ "$FLUXO_RUST_SSR" = true ] && [ ! -f "$FLUXO_RUST_FRONTEND/package.json" ]; then
-  echo "Inertia SSR requires a frontend package with a build:ssr command" >&2
-  exit 1
-fi
-if [ -f "$FLUXO_RUST_FRONTEND/package.json" ]; then
-  cd "$FLUXO_RUST_FRONTEND"
-  if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
-    npm ci --no-audit --no-fund
-  else
-    npm install --no-audit --no-fund
-  fi
-  if [ "$FLUXO_RUST_SSR" = true ]; then
-    "$FLUXO_RUST_HELPER" laravel-rust-prepare-assets "$FLUXO_SITE_PATH" "$FLUXO_RUST_FRONTEND"
-    npm run build:ssr
-  else
-    npm run --if-present build
-  fi
-  cd "$FLUXO_SITE_PATH"
-fi
+const ApplicationBuildCommands = `fluxo_build_frontend
 
-printf '\nCompiling Rust application...\n'
-"$FLUXO_RUST_BIN/cargo" build --release --locked --quiet \
+fluxo_compile Rust "$FLUXO_RUST_BIN/cargo" build --release --locked --quiet \
   --target "$FLUXO_RUST_TARGET" --target-dir "$CARGO_TARGET_DIR" \
   --package "$FLUXO_RUST_PACKAGE" --bin "$FLUXO_RUST_BINARY"
-printf 'Rust compilation completed.\n'
 
-printf '\nCopying release files...\n'
-install -m 0755 "$CARGO_TARGET_DIR/$FLUXO_RUST_TARGET/release/$FLUXO_RUST_BINARY" "$FLUXO_ARTIFACT_PATH/app"
-mkdir -p "$FLUXO_ARTIFACT_PATH/public"
-"$FLUXO_RUST_HELPER" laravel-rust-copy-assets "$FLUXO_SITE_PATH" "$FLUXO_ARTIFACT_PATH"   "$FLUXO_RUST_PROJECT" "$FLUXO_RUST_FRONTEND" "$FLUXO_RUST_SSR"`
+fluxo_stage_release`
 
 const ApplicationCommands = ApplicationBuildCommands + `
 

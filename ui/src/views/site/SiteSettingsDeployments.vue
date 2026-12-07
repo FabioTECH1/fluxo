@@ -69,6 +69,14 @@
             :busy="saving || converting"
             @keydown="handleKeyDown"
           />
+          <details v-if="helperCommands" :key="siteId" class="mt-3 text-sm text-gray-600 dark:text-gray-400">
+            <summary class="cursor-pointer font-medium">Show helper commands</summary>
+            <p class="mt-2 text-xs">To customize a helper, copy its function into the editor above the line that calls it.</p>
+            <button type="button" class="mt-2 text-xs font-semibold text-blue-700 hover:underline dark:text-blue-300" @click="copyHelperCommands">
+              Copy helper commands
+            </button>
+            <pre class="mt-2 max-h-72 overflow-auto rounded-lg bg-gray-50 p-3 text-xs text-gray-800 dark:bg-gray-950 dark:text-gray-200" tabindex="0"><code>{{ helperCommands }}</code></pre>
+          </details>
         </div>
 
         <ToggleSwitch v-if="!isLaravelRust" :model-value="form.expose_env" label="Expose .env to deployment script" label-position="left"
@@ -99,6 +107,9 @@ import ScriptEditor from '../../components/ScriptEditor.vue';
 import StatusBadge from '../../components/StatusBadge.vue';
 import ToggleSwitch from '../../components/ToggleSwitch.vue';
 import { useSiteStore } from '../../stores/site';
+import compileHelper from '../../../../internal/services/laravelgo/compile.sh?raw';
+import goHelpers from '../../../../internal/services/laravelgo/application_helpers.sh?raw';
+import rustHelpers from '../../../../internal/services/laravelrust/application_helpers.sh?raw';
 
 const route = useRoute();
 let siteId = route.params.id as string;
@@ -121,6 +132,20 @@ const isZeroDowntime = computed(() => site.value?.deployment_strategy === 'zero-
 const isManaged = computed(() => site.value?.deploy_script_mode === 'managed');
 const isLaravelGo = computed(() => site.value?.app_type === 'laravel-go');
 const isLaravelRust = computed(() => site.value?.app_type === 'laravel-rust');
+const helperCommands = computed(() => {
+  if (!isManaged.value || (!isLaravelGo.value && !isLaravelRust.value)) return '';
+  return [isLaravelRust.value ? rustHelpers : goHelpers, compileHelper].map(script => script.trim()).join('\n\n');
+});
+
+const copyHelperCommands = async () => {
+  try {
+    await navigator.clipboard.writeText(helperCommands.value);
+    addToast('Helper commands copied', 'success');
+  } catch {
+    addToast('Select the commands below to copy them.', 'error');
+  }
+};
+
 const deploymentStrategyDescription = computed(() => {
   if (isLaravelGo.value || isLaravelRust.value) return 'Fluxo builds a new artifact while the current app runs, then restarts the app to activate it.';
   return isZeroDowntime.value
@@ -160,33 +185,20 @@ const managedHooks = computed(() => {
 });
 
 const deployPlaceholder = computed(() => {
-  if (isLaravelRust.value) return '$FLUXO_RUST_BIN/cargo build --release --locked --quiet';
-  if (isLaravelGo.value) return String.raw`# export GOMAXPROCS=2 # Optional: change build CPU parallelism.
+  if (isLaravelRust.value) return String.raw`fluxo_build_frontend
 
-"$FLUXO_GO_COMPILER" mod download
+fluxo_compile Rust "$FLUXO_RUST_BIN/cargo" build --release --locked --quiet \
+  --target "$FLUXO_RUST_TARGET" --target-dir "$CARGO_TARGET_DIR" \
+  --package "$FLUXO_RUST_PACKAGE" --bin "$FLUXO_RUST_BINARY"
 
-if [ -f package.json ]; then
-  if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
-    npm ci --no-audit --no-fund
-  else
-    npm install --no-audit --no-fund
-  fi
-  npm run --if-present build
-fi
+fluxo_stage_release`;
+  if (isLaravelGo.value) return String.raw`"$FLUXO_GO_COMPILER" mod download
+fluxo_build_frontend
 
-printf '\nCompiling Go application...\n'
-"$FLUXO_GO_COMPILER" build -mod=readonly -p=1 \
+fluxo_compile Go "$FLUXO_GO_COMPILER" build -mod=readonly -p=1 \
   -o "$FLUXO_ARTIFACT_PATH/app" .
-printf 'Go compilation completed.\n'
 
-printf '\nCopying release files...\n'
-mkdir -p "$FLUXO_ARTIFACT_PATH/public"
-
-if [ -d public ]; then
-  cp -a public/. "$FLUXO_ARTIFACT_PATH/public/"
-fi
-
-cp go.mod "$FLUXO_ARTIFACT_PATH/go.mod"`;
+fluxo_stage_release`;
   if (site.value?.app_type === 'wordpress') return 'wp core update --path="$FLUXO_WEB_ROOT"\nwp plugin update --all --path="$FLUXO_WEB_ROOT"';
   if (site.value?.app_type === 'node') return 'if [ -f package.json ]; then\n  if [ -n "$FLUXO_NODE_INSTALL_COMMAND" ]; then\n    bash -lc "$FLUXO_NODE_INSTALL_COMMAND"\n  fi\n\n  if [ -n "$FLUXO_NODE_BUILD_COMMAND" ]; then\n    bash -lc "$FLUXO_NODE_BUILD_COMMAND"\n  fi\nfi';
   if (site.value?.app_type === 'python') return 'cd "$FLUXO_APP_DIRECTORY"\nif [ -n "$FLUXO_PYTHON_INSTALL_COMMAND" ]; then\n  bash -lc "$FLUXO_PYTHON_INSTALL_COMMAND"\nfi\n\nif [ -n "$FLUXO_PYTHON_BUILD_COMMAND" ]; then\n  bash -lc "$FLUXO_PYTHON_BUILD_COMMAND"\nfi';
