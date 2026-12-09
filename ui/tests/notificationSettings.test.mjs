@@ -125,9 +125,9 @@ test('notification rows turn alerts on and off without changing saved destinatio
 
 test('notification setup shows webhook examples and reveals only newly entered passwords or tokens', async t => {
   const { byLabel, byID, close, screen, choose } = await fixture(t);
-  for (const [channel, example] of [
-    ['Slack', 'https://hooks.slack.com/services/'],
-    ['Discord', 'https://discord.com/api/webhooks/'],
+  for (const [channel, example, setupURL] of [
+    ['Slack', 'https://hooks.slack.com/services/', 'https://api.slack.com/apps'],
+    ['Discord', 'https://discord.com/api/webhooks/', 'https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks'],
   ]) {
     if (channel === 'Slack') {
       await choose(channel, 'Edit settings');
@@ -139,6 +139,7 @@ test('notification setup shows webhook examples and reveals only newly entered p
     assert.equal(input.props.type, 'url');
     assert.ok(input.props.placeholder.startsWith(example));
     assert.equal(input.value, '');
+    assert.equal(screen.find(node => node.type === 'a' && node.props.href === setupURL).props.target, '_blank');
     assert.equal(screen.find(node => node.props.role === 'switch'), undefined);
     await close();
   }
@@ -183,6 +184,62 @@ test('saving a destination leaves alerts off and makes the send test action avai
   assert.equal(byLabel('Manage Discord').props.disabled, false);
   await choose('Discord', 'Send test');
   assert.deepEqual(testDeliveries, ['discord']);
+});
+
+test('SMTP presets fill connection details and keep addresses editable', async t => {
+  const { screen, updates, byID, choose } = await fixture(t);
+  await choose('Email', 'Edit settings');
+  const provider = byID('notification-smtp-provider');
+  const select = (id, value) => byID(id).props.onChange({ target: { value } });
+  assert.equal(provider.value, 'custom');
+  assert.deepEqual(provider.options.map(option => option.text), [
+    'Resend', 'Postmark', 'SendGrid', 'Gmail (app password)', 'Mailgun', 'Elastic Email', 'Brevo',
+    'Amazon SES', 'SMTP2GO', 'MailerSend', 'Mailjet', 'Zoho Mail', 'Custom SMTP',
+  ]);
+  assert.equal(byID('notification-smtp-host').value, 'smtp.example.test');
+  assert.equal(byID('notification-secret').props.required, false);
+
+  select('notification-smtp-provider', 'resend');
+  await settle();
+  assert.equal(byID('notification-smtp-host').value, 'smtp.resend.com');
+  assert.equal(byID('notification-smtp-port').value, 465);
+  assert.equal(byID('notification-smtp-tls').value, 'tls');
+  assert.equal(byID('notification-smtp-username').value, 'resend');
+  assert.equal(byID('notification-secret').props.placeholder, 'Paste your Resend API key');
+  assert.equal(byID('notification-secret').props.required, true);
+  screen.find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  await settle();
+  assert.equal(updates.length, 0, 'a different SMTP server must require a password');
+
+  select('notification-smtp-provider', 'elasticemail');
+  await settle();
+  assert.equal(byID('notification-smtp-port').value, 2525);
+  select('notification-smtp-tls', 'tls');
+  await settle();
+  assert.equal(byID('notification-smtp-port').value, 465);
+
+  select('notification-smtp-provider', 'mailgun');
+  await settle();
+  assert.equal(byID('notification-smtp-host').value, '');
+  select('notification-smtp-region', 'smtp.eu.mailgun.org');
+  await settle();
+  assert.equal(byID('notification-smtp-host').value, 'smtp.eu.mailgun.org');
+  assert.equal(byID('notification-email-from').value, 'sender@example.test');
+  assert.equal(byID('notification-recipients').value, 'ops@example.test\nadmin@example.test');
+  byID('notification-smtp-username').props['onUpdate:modelValue']('postmaster@example.test');
+  byID('notification-secret').props['onUpdate:modelValue']('sample SMTP password');
+  screen.find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  await settle();
+  assert.deepEqual(updates[0], {
+    channel: 'email', revision: 3, enabled: true, smtp_host: 'smtp.eu.mailgun.org', smtp_port: 587,
+    smtp_tls: 'starttls', username: 'postmaster@example.test', secret: 'sample SMTP password',
+    from: 'sender@example.test', recipients: ['ops@example.test', 'admin@example.test'],
+  });
+  await choose('Email', 'Edit settings');
+  assert.equal(byID('notification-smtp-provider').value, 'mailgun');
+  assert.equal(byID('notification-smtp-region').value, 'smtp.eu.mailgun.org');
+  assert.equal(byID('notification-secret').value, '');
+  assert.equal(byID('notification-secret').props.required, false);
 });
 
 test('Telegram setup connects a private chat without entering an ID', async t => {

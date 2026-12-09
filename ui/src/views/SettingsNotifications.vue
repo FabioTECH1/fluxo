@@ -52,10 +52,23 @@
       <form v-if="draft" ref="formRef" class="space-y-4" @submit.prevent="saveChannel">
         <ErrorAlert v-if="saveError" :message="saveError" />
         <template v-if="draft.channel === 'email'">
+          <FormGroup label="SMTP provider" for-attr="notification-smtp-provider">
+            <select id="notification-smtp-provider" :value="smtpProvider" :class="fieldClass" :disabled="savingChannel"
+              @change="selectSMTPProvider(($event.target as HTMLSelectElement).value as SMTPProvider)">
+              <option v-for="(preset, provider) in smtpPresets" :key="provider" :value="provider">{{ preset.label }}</option>
+            </select>
+          </FormGroup>
+          <FormGroup v-if="smtpPreset.regions" label="Region" for-attr="notification-smtp-region">
+            <select id="notification-smtp-region" :value="draft.smtp_host" :class="fieldClass" :disabled="savingChannel"
+              @change="selectSMTPRegion(($event.target as HTMLSelectElement).value)">
+              <option value="">Choose your sending region</option>
+              <option v-for="region in smtpPreset.regions" :key="region.host" :value="region.host">{{ region.label }}</option>
+            </select>
+          </FormGroup>
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <FormGroup class="sm:col-span-2" label="SMTP host" for-attr="notification-smtp-host">
               <input id="notification-smtp-host" v-model.trim="draft.smtp_host" required maxlength="253" :class="fieldClass"
-                placeholder="smtp.example.com" :disabled="savingChannel">
+                :placeholder="smtpPreset.hostPlaceholder ?? 'smtp.example.com'" :disabled="savingChannel">
             </FormGroup>
             <FormGroup label="SMTP port" for-attr="notification-smtp-port">
               <input id="notification-smtp-port" v-model.number="draft.smtp_port" required type="number"
@@ -72,30 +85,41 @@
             </FormGroup>
             <FormGroup label="SMTP username" for-attr="notification-smtp-username">
               <input id="notification-smtp-username" v-model.trim="draft.username" required maxlength="320"
-                :class="fieldClass" autocomplete="off" :disabled="savingChannel">
+                :class="fieldClass" :placeholder="smtpPreset.usernamePlaceholder" autocomplete="off" :disabled="savingChannel">
             </FormGroup>
           </div>
-          <FormGroup label="Sender email" for-attr="notification-email-from">
+          <FormGroup :label="secretLabel.email" for-attr="notification-secret" :hint="secretHint">
+            <PasswordInput id="notification-secret" v-model="draft.secret" :allow-generate="false" :minlength="0"
+              :required="smtpPasswordRequired" :maxlength="4096" :disabled="savingChannel"
+              :placeholder="smtpPreset.passwordPlaceholder"
+              :described-by="secretHint ? 'notification-secret-hint' : undefined" />
+          </FormGroup>
+          <FormGroup label="Sender email" for-attr="notification-email-from" :hint="smtpPreset.senderHint">
             <input id="notification-email-from" v-model.trim="draft.from" required maxlength="254"
-              type="email" :class="fieldClass" :disabled="savingChannel">
+              type="email" :class="fieldClass" :disabled="savingChannel"
+              :aria-describedby="smtpPreset.senderHint ? 'notification-email-from-hint' : undefined">
           </FormGroup>
           <FormGroup label="Recipient emails" for-attr="notification-recipients" hint="Separate addresses with a comma or a new line.">
             <textarea id="notification-recipients" v-model="draft.recipientText" rows="3" required maxlength="6400"
               :class="fieldClass" :disabled="savingChannel" aria-describedby="notification-recipients-hint" />
           </FormGroup>
         </template>
-        <FormGroup :label="secretLabel[draft.channel]" for-attr="notification-secret"
-          :hint="draft.secret_set ? 'Leave empty to keep the saved value.' : undefined">
+        <FormGroup v-else :label="secretLabel[draft.channel]" for-attr="notification-secret" :hint="secretHint">
           <input v-if="draft.channel === 'slack' || draft.channel === 'discord'" id="notification-secret"
             v-model.trim="draft.secret" type="url" autocomplete="off" spellcheck="false" maxlength="512"
             :placeholder="webhookPlaceholder[draft.channel]" :required="!draft.secret_set" :class="fieldClass"
-            :disabled="savingChannel" :aria-describedby="draft.secret_set ? 'notification-secret-hint' : undefined">
+            :disabled="savingChannel" aria-describedby="notification-secret-hint">
           <PasswordInput v-else id="notification-secret" v-model="draft.secret" :allow-generate="false" :minlength="0"
-            :required="!draft.secret_set" :maxlength="draft.channel === 'email' ? 4096 : 512" :disabled="savingChannel"
-            :secret-name="draft.channel === 'telegram' ? 'bot token' : 'password'"
-            :placeholder="draft.channel === 'telegram' ? 'Paste your bot token' : 'Enter your SMTP password'"
-            :described-by="draft.secret_set ? 'notification-secret-hint' : undefined"
+            :required="!draft.secret_set" :maxlength="512" :disabled="savingChannel"
+            secret-name="bot token" placeholder="Paste your bot token"
+            :described-by="secretHint ? 'notification-secret-hint' : undefined"
             @update:model-value="telegramTokenEdited" />
+          <template v-if="draft.channel === 'slack' || draft.channel === 'discord'" #hint>
+            <span v-if="secretHint" class="block">{{ secretHint }}</span>
+            <a :href="webhookSetup[draft.channel].url" target="_blank" rel="noopener noreferrer"
+              class="font-medium text-blue-700 underline dark:text-blue-300">{{ webhookSetup[draft.channel].label }}</a>.
+            {{ webhookSetup[draft.channel].instruction }}
+          </template>
         </FormGroup>
         <template v-if="draft.channel === 'telegram'">
           <FormGroup v-if="telegramManual" label="Chat ID or channel username" for-attr="notification-chat"
@@ -168,12 +192,23 @@ import TableActionMenu from '../components/TableActionMenu.vue';
 import { useToast } from '../composables/useToast';
 import type { NotificationChannel, NotificationChannelUpdate, NotificationDestination, NotificationSettings, TelegramConnection } from '../types/deploymentNotifications';
 import { apiErrorMessage } from '../utils/apiError';
+import { getSMTPProvider, smtpPresets, type SMTPProvider } from '../utils/smtpPresets';
 
 const labels = { email: 'Email', telegram: 'Telegram', slack: 'Slack', discord: 'Discord' };
 const secretLabel = { telegram: 'Bot token', slack: 'Webhook URL', discord: 'Webhook URL', email: 'SMTP password' };
 const webhookPlaceholder = {
   slack: 'https://hooks.slack.com/services/T…/B…/…',
   discord: 'https://discord.com/api/webhooks/123…/…',
+};
+const webhookSetup = {
+  slack: {
+    label: 'Open Slack apps', url: 'https://api.slack.com/apps',
+    instruction: 'Enable Incoming Webhooks for your app and choose a channel.',
+  },
+  discord: {
+    label: 'Discord webhook guide', url: 'https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks',
+    instruction: 'In Discord, go to Server Settings → Integrations → Webhooks.',
+  },
 };
 const smtpPorts = { starttls: 587, tls: 465 };
 const fieldClass = 'w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100';
@@ -184,6 +219,18 @@ const orderedChannels = computed(() => {
   return (Object.keys(labels) as NotificationChannel[]).flatMap(name => channels.find(channel => channel.channel === name) ?? []);
 });
 const draft = ref<(NotificationDestination & { secret: string; recipientText: string }) | null>(null);
+const smtpProvider = ref<SMTPProvider>('custom');
+const smtpPreset = computed(() => smtpPresets[smtpProvider.value]);
+const smtpPasswordRequired = computed(() => {
+  const edit = draft.value;
+  if (edit?.channel !== 'email') return false;
+  const saved = settings.value?.channels.find(channel => channel.channel === 'email');
+  return !edit.secret_set || edit.smtp_host?.toLowerCase() !== saved?.smtp_host?.toLowerCase() || edit.username !== saved?.username;
+});
+const secretHint = computed(() => {
+  if (!draft.value?.secret_set) return undefined;
+  return smtpPasswordRequired.value ? 'Enter the password for these SMTP settings.' : 'Leave empty to keep the saved value.';
+});
 const formRef = ref<HTMLFormElement>();
 const loading = ref(true);
 const savingChannel = ref(false);
@@ -222,6 +269,7 @@ async function load() {
 function openChannel(channel: NotificationDestination) {
   resetTelegramConnection();
   telegramManual.value = channel.secret_set;
+  smtpProvider.value = getSMTPProvider(channel.smtp_host);
   saveError.value = '';
   draft.value = {
     smtp_port: smtpPorts.starttls, smtp_tls: 'starttls', ...channel,
@@ -331,8 +379,34 @@ async function copyTelegramLink() {
 function setEncryption(value: string) {
   const edit = draft.value;
   if (!edit || (value !== 'starttls' && value !== 'tls')) return;
-  if (edit.smtp_port === smtpPorts[edit.smtp_tls ?? 'starttls']) edit.smtp_port = smtpPorts[value];
+  const preset = smtpPreset.value;
+  if (edit.smtp_port === smtpPorts[edit.smtp_tls ?? 'starttls'] ||
+    (edit.smtp_tls === preset.encryption && edit.smtp_port === preset.port)) {
+    edit.smtp_port = value === preset.encryption ? preset.port : smtpPorts[value];
+  }
   edit.smtp_tls = value;
+}
+
+function selectSMTPProvider(provider: SMTPProvider) {
+  const edit = draft.value;
+  if (edit?.channel !== 'email') return;
+  smtpProvider.value = provider;
+  if (provider === 'custom') return;
+  const preset = smtpPreset.value;
+  edit.smtp_host = preset.host ?? '';
+  edit.smtp_port = preset.port;
+  edit.smtp_tls = preset.encryption;
+  edit.username = preset.username ?? '';
+  edit.secret = '';
+  saveError.value = '';
+}
+
+function selectSMTPRegion(host: string) {
+  const edit = draft.value;
+  if (edit?.channel !== 'email' || edit.smtp_host === host) return;
+  edit.smtp_host = host;
+  edit.secret = '';
+  saveError.value = '';
 }
 
 function channelUpdate(channel: NotificationDestination): NotificationChannelUpdate {
@@ -376,6 +450,10 @@ async function toggleChannel(channel: NotificationDestination) {
 async function saveChannel() {
   const edit = draft.value;
   if (!edit || !settings.value || savingChannel.value || telegramNeedsConnection.value) return;
+  if (smtpPasswordRequired.value && !edit.secret) {
+    saveError.value = 'Enter the SMTP password for this account.';
+    return;
+  }
   savingChannel.value = true;
   saveError.value = '';
   const update = channelUpdate(edit);
