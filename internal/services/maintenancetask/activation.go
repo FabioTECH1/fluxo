@@ -94,19 +94,11 @@ func planTaskActivationWithBackend(ctx context.Context, imageSHA, operation stri
 		// The new exact trigger receives its own loader acknowledgement after
 		// commit; old acknowledgement does not substitute for the new nonce.
 		if !imagePlanned {
-			if err = trustedDatabaseDirectory(filepath.Dir(imagePath)); err != nil {
+			image, err := taskHelperImage(imageSHA)
+			if err != nil {
 				return nil, err
 			}
-			before := "absent"
-			if data, e := readRegular(imagePath, 128<<20); e == nil {
-				before = digest(data)
-				if before != imageSHA {
-					return nil, errors.New("activation helper image changed")
-				}
-			} else if !os.IsNotExist(e) {
-				return nil, e
-			}
-			changes = append(changes, executiondomain.ActivationFile{Path: imagePath, Before: before, Image: true, Mode: 0700})
+			changes = append(changes, image)
 			imagePlanned = true
 		}
 		oldTrigger, e := readRegular(cronPath(id), 1<<20)
@@ -163,6 +155,25 @@ func planTaskActivationWithBackend(ctx context.Context, imageSHA, operation stri
 	// consume authority while the prepared floor blocks ordinary entrypoints.
 	state := executiondomain.ActivationFile{Path: path, Before: digest(original), Data: converted, Mode: 0600}
 	return append([]executiondomain.ActivationFile{state}, changes...), nil
+}
+
+// taskHelperImage plans publication of the exact executing image. Existing
+// helpers remain immutable, and a matching image can be reused by a retry.
+func taskHelperImage(imageSHA string) (executiondomain.ActivationFile, error) {
+	path := filepath.Join(stateRoot, "helpers", imageSHA)
+	if err := trustedDatabaseDirectory(filepath.Dir(path)); err != nil {
+		return executiondomain.ActivationFile{}, err
+	}
+	before := "absent"
+	if data, err := readRegular(path, 128<<20); err == nil {
+		before = digest(data)
+		if before != imageSHA {
+			return executiondomain.ActivationFile{}, errors.New("activation helper image changed")
+		}
+	} else if !os.IsNotExist(err) {
+		return executiondomain.ActivationFile{}, err
+	}
+	return executiondomain.ActivationFile{Path: path, Before: before, Image: true, Mode: 0700}, nil
 }
 
 // First conversion retains the old registration in its exact source archive

@@ -67,7 +67,7 @@ func validateActivationFilePlan(p executionActivation) error {
 				return errors.New("task helper refresh cannot initialize execution infrastructure")
 			}
 			if change.Image {
-				if taskBackendTransitionKind(p.Kind) {
+				if p.Kind == activationTaskBackendRequalification {
 					return errors.New("task backend requalification cannot refresh helpers")
 				}
 				if change.Path != "/var/lib/fluxo-system-tasks/helpers/"+p.BinarySHA256 {

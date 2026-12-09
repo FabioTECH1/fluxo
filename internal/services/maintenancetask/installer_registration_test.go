@@ -123,3 +123,47 @@ func TestInstallerRegistrationRenewalRefusesUnrelatedAuthorityChanges(t *testing
 		})
 	}
 }
+
+func TestInstallerRegistrationRenewalBindsAcknowledgementToNewImage(t *testing.T) {
+	original, _, _, _ := registrationRequalificationFixture(t)
+	var next journal
+	if err := json.Unmarshal(original, &next); err != nil {
+		t.Fatal(err)
+	}
+	imageSHA := strings.Repeat("c", 64)
+	helperPath := filepath.Join(stateRoot, "helpers", imageSHA)
+	r := next.Entries[9]
+	r.RefreshFrom = &helperRefresh{Helper: r.Helper, Nonce: r.Nonce}
+	r.Helper = helperPath
+	r.Backend.PID++
+	r.Backend.Start = "900"
+	r.Backend.GroupInode++
+	r.Nonce, r.Received = uuid.NewString(), false
+	next.Entries[9] = r
+	intended, sha, files := installerRenewalProjection(t, original, next)
+	withImage := append(files, executiondomain.ActivationFile{Path: helperPath, Before: "absent", Image: true, Mode: 0700})
+	if err := ValidateInstallerRefreshedRegistrationRenewalPlan(original, intended, sha, imageSHA, withImage); err != nil {
+		t.Fatal(err)
+	}
+	if ValidateInstallerRegistrationRenewalPlan(original, intended, sha, withImage) == nil ||
+		ValidateRegistrationRequalificationPlan(original, intended, sha, withImage) == nil {
+		t.Fatal("older task transition accepted a helper replacement")
+	}
+	if ValidateInstallerRefreshedRegistrationRenewalPlan(original, intended, sha, imageSHA, files) == nil ||
+		ValidateInstallerRefreshedRegistrationRenewalPlan(original, intended, sha, strings.Repeat("d", 64), withImage) == nil {
+		t.Fatal("renewal accepted a missing or foreign image")
+	}
+	for _, mutate := range []func(*registration){
+		func(r *registration) { r.RefreshFrom = nil },
+		func(r *registration) { r.Received = true },
+	} {
+		changed := r
+		mutate(&changed)
+		next.Entries[9] = changed
+		invalid, sha, files := installerRenewalProjection(t, original, next)
+		files = append(files, withImage[len(withImage)-1])
+		if ValidateInstallerRefreshedRegistrationRenewalPlan(original, invalid, sha, imageSHA, files) == nil {
+			t.Fatal("renewal accepted missing lineage or an invented acknowledgement")
+		}
+	}
+}

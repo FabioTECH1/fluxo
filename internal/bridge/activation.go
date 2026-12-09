@@ -340,7 +340,7 @@ func activateExecutionFormats(ctx context.Context, dataDir, version string, requ
 		var taskRetirements []scheduler.CronBackendRetirement
 		if taskBackend {
 			if request.InstallerTaskRenewal {
-				two, err = maintenancetask.PlanInstallerRegistrationRenewalLocked(ctx, expectedTaskCore, request.TaskBackendSHA256)
+				two, err = maintenancetask.PlanInstallerRegistrationRenewalLocked(ctx, expectedTaskCore, request.TaskBackendSHA256, imageSHA)
 			} else {
 				two, err = maintenancetask.PlanRegistrationRequalificationLocked(ctx, expectedTaskCore, request.TaskBackendSHA256)
 			}
@@ -615,7 +615,13 @@ func activateExecutionFormats(ctx context.Context, dataDir, version string, requ
 			return err
 		}
 		return prepareTaskRequalificationFloor(plan.Kind, prepareFloor, func() error {
-			return maintenancetask.VerifyRegistrationRequalificationTargetLocked(ctx, taskRequalificationIntended(plan))
+			imagePath := ""
+			for _, file := range plan.Files {
+				if file.Image {
+					imagePath = file.Path
+				}
+			}
+			return maintenancetask.VerifyRegistrationRenewalBeforePublicationLocked(ctx, taskRequalificationIntended(plan), imagePath)
 		})
 	}, func() error { return validateActivationTargets(plan, imageSHA) }); err != nil {
 		return report, err
@@ -1068,6 +1074,11 @@ func validateActivationSources(operation string, p executionActivation) error {
 	if tasksPlanned {
 		if taskBackendTransitionKind(p.Kind) {
 			if p.Kind == activationInstallerTaskBackendRenewal {
+				for _, file := range p.Files {
+					if file.Image {
+						return maintenancetask.ValidateInstallerRefreshedRegistrationRenewalPlan(tasksOriginal, tasksIntended, p.TaskBackendSHA256, p.BinarySHA256, p.Files)
+					}
+				}
 				return maintenancetask.ValidateInstallerRegistrationRenewalPlan(tasksOriginal, tasksIntended, p.TaskBackendSHA256, p.Files)
 			}
 			return maintenancetask.ValidateRegistrationRequalificationPlan(tasksOriginal, tasksIntended, p.TaskBackendSHA256, p.Files)

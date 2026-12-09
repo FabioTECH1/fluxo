@@ -135,14 +135,14 @@ func registrationRequalificationDomainsEmpty(ctx context.Context, j journal) err
 }
 
 func PlanRegistrationRequalificationLocked(ctx context.Context, coreSHA, backendSHA string) ([]executiondomain.ActivationFile, error) {
-	return planRegistrationBackendChangeLocked(ctx, coreSHA, backendSHA, false)
+	return planRegistrationBackendChangeLocked(ctx, coreSHA, backendSHA, false, "")
 }
 
-func PlanInstallerRegistrationRenewalLocked(ctx context.Context, coreSHA, backendSHA string) ([]executiondomain.ActivationFile, error) {
-	return planRegistrationBackendChangeLocked(ctx, coreSHA, backendSHA, true)
+func PlanInstallerRegistrationRenewalLocked(ctx context.Context, coreSHA, backendSHA, imageSHA string) ([]executiondomain.ActivationFile, error) {
+	return planRegistrationBackendChangeLocked(ctx, coreSHA, backendSHA, true, imageSHA)
 }
 
-func planRegistrationBackendChangeLocked(ctx context.Context, coreSHA, backendSHA string, installer bool) ([]executiondomain.ActivationFile, error) {
+func planRegistrationBackendChangeLocked(ctx context.Context, coreSHA, backendSHA string, installer bool, imageSHA string) ([]executiondomain.ActivationFile, error) {
 	j, err := read()
 	if err != nil {
 		return nil, err
@@ -172,11 +172,22 @@ func planRegistrationBackendChangeLocked(ctx context.Context, coreSHA, backendSH
 		}
 	}
 	changes := []executiondomain.ActivationFile{}
+	if imageSHA != "" {
+		image, err := taskHelperImage(imageSHA)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, image)
+	}
 	for _, id := range review.AffectedIDs {
 		r := j.Entries[id]
 		before, e := readRegular(cronPath(id), 1<<20)
 		if e != nil {
 			return nil, e
+		}
+		if imageSHA != "" {
+			r.RefreshFrom = &helperRefresh{Helper: r.Helper, Nonce: r.Nonce}
+			r.Helper = filepath.Join(stateRoot, "helpers", imageSHA)
 		}
 		r.Backend, r.Nonce, r.Received = review.Current[id], uuid.NewString(), false
 		if installer {
@@ -190,7 +201,7 @@ func planRegistrationBackendChangeLocked(ctx context.Context, coreSHA, backendSH
 		return nil, err
 	}
 	changes = append([]executiondomain.ActivationFile{{Path: filepath.Join(stateRoot, "state.json"), Before: coreSHA, Data: intended, Mode: 0600}}, changes...)
-	if err = validateRegistrationBackendChangePlan(original, intended, backendSHA, changes, installer); err != nil {
+	if err = validateRegistrationBackendChangePlan(original, intended, backendSHA, changes, installer, imageSHA); err != nil {
 		return nil, err
 	}
 	return changes, nil
@@ -200,14 +211,23 @@ func planRegistrationBackendChangeLocked(ctx context.Context, coreSHA, backendSH
 // Nonce and Received on the affected entries. Historical receipt/contract,
 // helper, invocation and registration evidence remain byte-preserved by merge.
 func ValidateRegistrationRequalificationPlan(original, intended []byte, backendSHA string, changes []executiondomain.ActivationFile) error {
-	return validateRegistrationBackendChangePlan(original, intended, backendSHA, changes, false)
+	return validateRegistrationBackendChangePlan(original, intended, backendSHA, changes, false, "")
 }
 
 func ValidateInstallerRegistrationRenewalPlan(original, intended []byte, backendSHA string, changes []executiondomain.ActivationFile) error {
-	return validateRegistrationBackendChangePlan(original, intended, backendSHA, changes, true)
+	return validateRegistrationBackendChangePlan(original, intended, backendSHA, changes, true, "")
 }
 
-func validateRegistrationBackendChangePlan(original, intended []byte, backendSHA string, changes []executiondomain.ActivationFile, installer bool) error {
+// Refreshed installer renewals bind the replacement helper to the exact
+// activation image. Earlier sealed renewals retain their original validation.
+func ValidateInstallerRefreshedRegistrationRenewalPlan(original, intended []byte, backendSHA, imageSHA string, changes []executiondomain.ActivationFile) error {
+	if imageSHA == "" {
+		return errors.New("installer renewal helper image is missing")
+	}
+	return validateRegistrationBackendChangePlan(original, intended, backendSHA, changes, true, imageSHA)
+}
+
+func validateRegistrationBackendChangePlan(original, intended []byte, backendSHA string, changes []executiondomain.ActivationFile, installer bool, imageSHA string) error {
 	var old, next journal
 	if len(original) == 0 || json.Unmarshal(original, &old) != nil || json.Unmarshal(intended, &next) != nil || old.Schema != 3 || next.Schema != 3 {
 		return errors.New("task requalification cannot initialize or convert journal formats")
@@ -240,6 +260,10 @@ func validateRegistrationBackendChangePlan(original, intended []byte, backendSHA
 			return errors.New("task requalification lacks a fresh unacknowledged nonce")
 		}
 		predecessors[cronPath(id)] = digest([]byte(cronContent(r)))
+		if imageSHA != "" {
+			r.RefreshFrom = &helperRefresh{Helper: r.Helper, Nonce: r.Nonce}
+			r.Helper = filepath.Join(stateRoot, "helpers", imageSHA)
+		}
 		r.Backend, r.Nonce, r.Received = target.Backend, target.Nonce, false
 		if installer {
 			r.Boot = target.Boot
@@ -259,13 +283,26 @@ func validateRegistrationBackendChangePlan(original, intended []byte, backendSHA
 	if !bytes.Equal(expected, intended) {
 		return errors.New("task requalification changed unrecognized retained history")
 	}
-	if len(changes) != changed+1 {
+	want := changed + 1
+	imageNeeded := imageSHA != ""
+	if imageNeeded {
+		want++
+	}
+	if len(changes) != want {
 		return errors.New("task requalification has an incomplete or extra target set")
 	}
 	coreFound := false
 	for _, f := range changes {
-		if f.Image || f.Directory || f.Lock || len(f.Fence) != 0 {
-			return errors.New("task requalification cannot change helpers or infrastructure")
+		if f.Directory || f.Lock || len(f.Fence) != 0 {
+			return errors.New("task requalification cannot change infrastructure")
+		}
+		if f.Image {
+			if !imageNeeded || f.Path != filepath.Join(stateRoot, "helpers", imageSHA) || f.Mode != 0700 ||
+				f.Cron || len(f.Data) != 0 || f.Before != "absent" && f.Before != imageSHA {
+				return errors.New("installer renewal has an unexpected helper image")
+			}
+			imageNeeded = false
+			continue
 		}
 		if f.Path == filepath.Join(stateRoot, "state.json") {
 			if coreFound || f.Before != digest(original) || !bytes.Equal(f.Data, intended) || f.Mode != 0600 || f.Cron {
@@ -280,7 +317,7 @@ func validateRegistrationBackendChangePlan(original, intended []byte, backendSHA
 		}
 		delete(triggers, f.Path)
 	}
-	if !coreFound || len(triggers) != 0 {
+	if !coreFound || imageNeeded || len(triggers) != 0 {
 		return errors.New("task requalification lost its core or trigger")
 	}
 	return nil
@@ -290,6 +327,16 @@ func validateRegistrationBackendChangePlan(original, intended []byte, backendSHA
 // target from today's host. Prepared-floor recovery may observe original or
 // exact intended trigger bytes; identity continuity remains mandatory.
 func VerifyRegistrationRequalificationTargetLocked(ctx context.Context, intended []byte) error {
+	return verifyRegistrationRequalificationTargetLocked(ctx, intended, "")
+}
+
+// Before the prepared-floor fence, the exact executing image may not be
+// published at its helper path yet. Backend and domain checks still apply.
+func VerifyRegistrationRenewalBeforePublicationLocked(ctx context.Context, intended []byte, imagePath string) error {
+	return verifyRegistrationRequalificationTargetLocked(ctx, intended, imagePath)
+}
+
+func verifyRegistrationRequalificationTargetLocked(ctx context.Context, intended []byte, pendingImage string) error {
 	var j journal
 	if err := json.Unmarshal(intended, &j); err != nil {
 		return err
@@ -310,6 +357,9 @@ func VerifyRegistrationRequalificationTargetLocked(ctx context.Context, intended
 				return err
 			}
 			seenBackends[r.Backend] = true
+		}
+		if r.Helper == pendingImage && pendingImage != "" {
+			continue
 		}
 		if err := verifyRequalificationHelperFloor(ctx, r.Helper); err != nil {
 			return err
