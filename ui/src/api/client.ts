@@ -1,4 +1,4 @@
-import type { NotificationChannel, NotificationChannelUpdate, NotificationDestination, NotificationSettings } from '../types/deploymentNotifications';
+import type { NotificationChannel, NotificationChannelUpdate, NotificationDestination, NotificationSettings, TelegramConnection } from '../types/deploymentNotifications';
 import { APIError } from '../utils/apiError';
 import type { SiteNetworkState, SiteRedirect } from '../types/siteNetwork';
 import { router } from '../router';
@@ -311,6 +311,10 @@ export const apiClient = {
         cachedFetch(`/api/v1/settings/notifications/${channel}`, { method: 'PUT', body: JSON.stringify(update) }),
     testNotificationChannel: (channel: NotificationChannel) =>
         cachedFetch(`/api/v1/settings/notifications/${channel}/test`, { method: 'POST', signal: AbortSignal.timeout(17000) }),
+    connectTelegram: (secret: string, id: string | undefined, signal: AbortSignal): Promise<TelegramConnection> =>
+        cachedFetch('/api/v1/settings/notifications/telegram/connect', {
+            method: 'POST', body: JSON.stringify({ secret, id }), signal,
+        }),
     async getPanelDomain(bypassCache = false) {
         return cachedFetch('/api/v1/settings/panel-domain', { bypassCache, useCache: true });
     },

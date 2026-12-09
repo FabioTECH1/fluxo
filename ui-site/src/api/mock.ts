@@ -1638,6 +1638,9 @@ export class MockApiClient {
     }
 
     if (pathname === '/api/v1/settings/notifications' && method === 'GET') return mockNotifications
+    if (pathname === '/api/v1/settings/notifications/telegram/connect' && method === 'POST') {
+      return body?.id === 'demo-telegram-connection' ? { chat_id: '123456789' } : { id: 'demo-telegram-connection' }
+    }
     const notificationRoute = pathname.match(/^\/api\/v1\/settings\/notifications\/(telegram|slack|discord|email)(\/test)?$/)
     if (notificationRoute) {
       const current = mockNotifications.channels.find(channel => channel.channel === notificationRoute[1])!

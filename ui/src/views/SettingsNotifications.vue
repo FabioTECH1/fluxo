@@ -14,7 +14,7 @@
         </p>
 
         <ul class="mt-4 divide-y divide-gray-200 dark:divide-gray-800">
-          <li v-for="channel in settings.channels" :key="channel.channel"
+          <li v-for="channel in orderedChannels" :key="channel.channel"
             class="flex items-center justify-between gap-4 py-3 first:pt-2 last:pb-0">
             <div class="min-w-0 space-y-1">
               <h3 class="text-sm font-semibold">{{ labels[channel.channel] }}</h3>
@@ -46,15 +46,11 @@
     </template>
 
     <BaseModal :model-value="draft !== null" :title="draft ? `${labels[draft.channel]} notifications` : ''"
-      confirm-text="Save settings" :loading="savingChannel" @submit="formRef?.requestSubmit()"
+      confirm-text="Save settings" :loading="savingChannel" :confirm-disabled="telegramNeedsConnection"
+      @submit="formRef?.requestSubmit()"
       @update:model-value="closeChannel">
       <form v-if="draft" ref="formRef" class="space-y-4" @submit.prevent="saveChannel">
         <ErrorAlert v-if="saveError" :message="saveError" />
-        <FormGroup v-if="draft.channel === 'telegram'" label="Chat ID or channel username" for-attr="notification-chat"
-          hint="Start a chat with your bot or add it to the group or channel first.">
-          <input id="notification-chat" v-model.trim="draft.chat_id" required maxlength="32" :class="fieldClass"
-            :disabled="savingChannel" aria-describedby="notification-chat-hint">
-        </FormGroup>
         <template v-if="draft.channel === 'email'">
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <FormGroup class="sm:col-span-2" label="SMTP host" for-attr="notification-smtp-host">
@@ -98,8 +94,51 @@
             :required="!draft.secret_set" :maxlength="draft.channel === 'email' ? 4096 : 512" :disabled="savingChannel"
             :secret-name="draft.channel === 'telegram' ? 'bot token' : 'password'"
             :placeholder="draft.channel === 'telegram' ? 'Paste your bot token' : 'Enter your SMTP password'"
-            :described-by="draft.secret_set ? 'notification-secret-hint' : undefined" />
+            :described-by="draft.secret_set ? 'notification-secret-hint' : undefined"
+            @update:model-value="telegramTokenEdited" />
         </FormGroup>
+        <template v-if="draft.channel === 'telegram'">
+          <FormGroup v-if="telegramManual" label="Chat ID or channel username" for-attr="notification-chat"
+            hint="Add your bot to the group or channel before sending a test.">
+            <input id="notification-chat" v-model.trim="draft.chat_id" required maxlength="32" :class="fieldClass"
+              :disabled="savingChannel" aria-describedby="notification-chat-hint">
+          </FormGroup>
+          <div v-else class="space-y-3">
+            <p v-if="telegramChat" role="status" class="text-sm text-green-700 dark:text-green-400">
+              Telegram chat connected. Save settings to send a test.
+            </p>
+            <template v-else-if="telegramLink?.id">
+              <p role="status" class="text-sm text-gray-600 dark:text-gray-400">
+                {{ telegramWaiting ? 'Waiting for you to tap Start in Telegram.'
+                  : telegramLink.url ? 'Tap Start in Telegram, then return here.' : 'Check the connection to try this in the demo.' }}
+              </p>
+              <div class="flex flex-wrap items-center gap-3">
+                <a v-if="telegramLink.url" :href="telegramLink.url" target="_blank" rel="noopener noreferrer"
+                  class="text-sm font-medium text-blue-700 hover:underline dark:text-blue-300" @click="telegramOpened = true">
+                  Open in Telegram
+                </a>
+                <AppButton size="sm" variant="secondary" :loading="connectingTelegram" @click="connectTelegram(true)">
+                  Check connection
+                </AppButton>
+              </div>
+            </template>
+            <template v-else>
+              <p class="text-sm text-gray-600 dark:text-gray-400">
+                Get a bot token from
+                <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer"
+                  class="text-blue-700 underline dark:text-blue-300">BotFather</a>, then paste it above.
+              </p>
+              <AppButton size="sm" variant="secondary" :loading="connectingTelegram"
+                :disabled="!draft.secret.trim() && !draft.secret_set" @click="connectTelegram()">
+                Get connection link
+              </AppButton>
+            </template>
+          </div>
+          <button type="button" :disabled="savingChannel" class="text-sm font-medium text-blue-700 hover:underline dark:text-blue-300"
+            @click="switchTelegramMode">
+            {{ telegramManual ? 'Connect a private chat' : 'Enter a chat manually' }}
+          </button>
+        </template>
         <button type="submit" class="hidden" aria-hidden="true" tabindex="-1"></button>
       </form>
     </BaseModal>
@@ -107,7 +146,7 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, ref } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue';
 import { apiClient } from '../api/client';
 import AppButton from '../components/AppButton.vue';
 import BaseModal from '../components/BaseModal.vue';
@@ -118,10 +157,10 @@ import SkeletonLoader from '../components/SkeletonLoader.vue';
 import PasswordInput from '../components/PasswordInput.vue';
 import TableActionMenu from '../components/TableActionMenu.vue';
 import { useToast } from '../composables/useToast';
-import type { NotificationChannel, NotificationChannelUpdate, NotificationDestination, NotificationSettings } from '../types/deploymentNotifications';
+import type { NotificationChannel, NotificationChannelUpdate, NotificationDestination, NotificationSettings, TelegramConnection } from '../types/deploymentNotifications';
 import { apiErrorMessage } from '../utils/apiError';
 
-const labels = { telegram: 'Telegram', slack: 'Slack', discord: 'Discord', email: 'Email' };
+const labels = { email: 'Email', telegram: 'Telegram', slack: 'Slack', discord: 'Discord' };
 const secretLabel = { telegram: 'Bot token', slack: 'Webhook URL', discord: 'Webhook URL', email: 'SMTP password' };
 const webhookPlaceholder = {
   slack: 'https://hooks.slack.com/services/T…/B…/…',
@@ -131,6 +170,10 @@ const smtpPorts = { starttls: 587, tls: 465 };
 const fieldClass = 'w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100';
 
 const settings = ref<NotificationSettings>();
+const orderedChannels = computed(() => {
+  const channels = settings.value?.channels ?? [];
+  return (Object.keys(labels) as NotificationChannel[]).flatMap(name => channels.find(channel => channel.channel === name) ?? []);
+});
 const draft = ref<(NotificationDestination & { secret: string; recipientText: string }) | null>(null);
 const formRef = ref<HTMLFormElement>();
 const loading = ref(true);
@@ -139,6 +182,14 @@ const testing = ref<NotificationChannel | null>(null);
 const toggling = ref<NotificationChannel | null>(null);
 const loadError = ref('');
 const saveError = ref('');
+const telegramManual = ref(false);
+const telegramChat = ref('');
+const telegramLink = ref<TelegramConnection>();
+const telegramOpened = ref(false);
+const telegramWaiting = ref(false);
+const connectingTelegram = ref(false);
+const telegramNeedsConnection = computed(() => draft.value?.channel === 'telegram' && !telegramManual.value && !telegramChat.value);
+let telegramRequest: AbortController | undefined;
 const { addToast } = useToast();
 let requestID = 0;
 
@@ -157,6 +208,8 @@ async function load() {
 }
 
 function openChannel(channel: NotificationDestination) {
+  resetTelegramConnection();
+  telegramManual.value = channel.secret_set;
   saveError.value = '';
   draft.value = {
     smtp_port: smtpPorts.starttls, smtp_tls: 'starttls', ...channel,
@@ -165,7 +218,65 @@ function openChannel(channel: NotificationDestination) {
 }
 
 function closeChannel(open: boolean) {
-  if (!open) draft.value = null;
+  if (!open) {
+    resetTelegramConnection();
+    draft.value = null;
+  }
+}
+
+function resetTelegramConnection() {
+  telegramRequest?.abort();
+  telegramRequest = undefined;
+  connectingTelegram.value = false;
+  telegramLink.value = undefined;
+  telegramChat.value = '';
+  telegramOpened.value = false;
+  telegramWaiting.value = false;
+}
+
+function telegramTokenEdited() {
+  if (draft.value?.channel === 'telegram') {
+    resetTelegramConnection();
+    saveError.value = '';
+  }
+}
+
+function switchTelegramMode() {
+  resetTelegramConnection();
+  saveError.value = '';
+  telegramManual.value = !telegramManual.value;
+}
+
+async function connectTelegram(check = false) {
+  const edit = draft.value;
+  const id = check ? telegramLink.value?.id : undefined;
+  if (edit?.channel !== 'telegram' || telegramManual.value || telegramRequest || (check && !id)) return;
+  const request = new AbortController();
+  telegramRequest = request;
+  connectingTelegram.value = true;
+  telegramWaiting.value = false;
+  saveError.value = '';
+  try {
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15000)]);
+    const result = await apiClient.connectTelegram(edit.secret.trim(), id, signal);
+    if (telegramRequest !== request) return;
+    if (!check) telegramLink.value = result;
+    else if (result.chat_id) telegramChat.value = result.chat_id;
+    else telegramWaiting.value = true;
+  } catch (error) {
+    if (telegramRequest !== request) return;
+    resetTelegramConnection();
+    saveError.value = apiErrorMessage(error, 'Could not connect to Telegram. Try again.');
+  } finally {
+    if (telegramRequest === request) {
+      telegramRequest = undefined;
+      connectingTelegram.value = false;
+    }
+  }
+}
+
+function checkTelegramOnReturn() {
+  if (telegramOpened.value && !telegramChat.value) void connectTelegram(true);
 }
 
 function setEncryption(value: string) {
@@ -215,17 +326,18 @@ async function toggleChannel(channel: NotificationDestination) {
 
 async function saveChannel() {
   const edit = draft.value;
-  if (!edit || !settings.value || savingChannel.value) return;
+  if (!edit || !settings.value || savingChannel.value || telegramNeedsConnection.value) return;
   savingChannel.value = true;
   saveError.value = '';
   const update = channelUpdate(edit);
+  if (edit.channel === 'telegram' && !telegramManual.value) update.chat_id = telegramChat.value;
   if (edit.secret) update.secret = edit.channel === 'email' ? edit.secret : edit.secret.trim();
   if (edit.channel === 'email') {
     update.recipients = edit.recipientText.split(/[,\n]/).map(value => value.trim()).filter(Boolean);
   }
   try {
     const saved = await updateChannel(edit.channel, update);
-    draft.value = null;
+    closeChannel(false);
     addToast(`${labels[saved.channel]} settings saved.`, 'success');
   } catch (error) {
     saveError.value = apiErrorMessage(error, 'Could not save the channel settings.');
@@ -247,5 +359,13 @@ async function sendTest(channel: NotificationChannel) {
   }
 }
 
+onMounted(() => window.addEventListener('focus', checkTelegramOnReturn));
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', checkTelegramOnReturn);
+  resetTelegramConnection();
+});
+onDeactivated(() => {
+  if (draft.value?.channel === 'telegram') closeChannel(false);
+});
 onActivated(load);
 </script>

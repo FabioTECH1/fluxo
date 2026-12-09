@@ -3,17 +3,19 @@ import assert from 'node:assert/strict';
 import * as vue from 'vue';
 import { box, component, host, modal, settle } from './helpers/componentHarness.mjs';
 
-async function fixture(t) {
+async function fixture(t, { newTelegram = false } = {}) {
   const channels = [
     { channel: 'slack', secret_set: true, enabled: false, revision: 4 },
     { channel: 'discord', secret_set: false, enabled: false, revision: 0 },
-    { channel: 'telegram', secret_set: true, enabled: false, revision: 2, chat_id: '-123456' },
+    newTelegram ? { channel: 'telegram', secret_set: false, enabled: false, revision: 0 }
+      : { channel: 'telegram', secret_set: true, enabled: false, revision: 2, chat_id: '-123456' },
     { channel: 'email', secret_set: true, enabled: true, revision: 3, smtp_host: 'smtp.example.test',
       smtp_port: 587, smtp_tls: 'starttls', username: 'sender', from: 'sender@example.test',
       recipients: ['ops@example.test', 'admin@example.test'] },
   ];
   const updates = [];
   const testDeliveries = [];
+  const telegramChecks = [];
   const appButton = await component('components/AppButton.vue');
   const notifications = await component('views/SettingsNotifications.vue', {
     '../api/client': { apiClient: {
@@ -21,6 +23,12 @@ async function fixture(t) {
       testNotificationChannel: async channel => {
         testDeliveries.push(channel);
         return { simulated: true };
+      },
+      connectTelegram: async (secret, id) => {
+        telegramChecks.push({ secret, id });
+        if (!id) return { id: 'connection', url: 'https://t.me/demo_bot?start=fluxo_connection' };
+        if (telegramChecks.length === 2) return {};
+        return { chat_id: '123456789' };
       },
       saveNotificationChannel: async (channel, change) => {
         updates.push({ channel, ...change });
@@ -44,7 +52,11 @@ async function fixture(t) {
   const oldWindow = globalThis.window;
   const oldDocument = globalThis.document;
   const events = { addEventListener() {}, removeEventListener() {} };
-  globalThis.window = { innerWidth: 1024, innerHeight: 768, ...events };
+  const listeners = new Map();
+  globalThis.window = { innerWidth: 1024, innerHeight: 768,
+    addEventListener(type, listener) { listeners.set(type, listener); },
+    removeEventListener(type) { listeners.delete(type); },
+  };
   globalThis.document = events;
   const screen = host();
   const app = screen.renderer.createApp({
@@ -77,11 +89,14 @@ async function fixture(t) {
     screen.find(node => node.props.role === 'dialog').props.onClose();
     await settle();
   };
-  return { screen, updates, testDeliveries, byLabel, byID, close, alertStatus, choose };
+  const focusWindow = () => listeners.get('focus')?.();
+  return { screen, updates, testDeliveries, telegramChecks, byLabel, byID, close, alertStatus, choose, focusWindow };
 }
 
 test('notification rows turn alerts on and off without changing saved destinations', async t => {
   const { screen, updates, byLabel, alertStatus, choose } = await fixture(t);
+  assert.deepEqual(screen.all().filter(node => node.type === 'h3').map(node => node.text),
+    ['Email', 'Telegram', 'Slack', 'Discord']);
   assert.equal(alertStatus('Discord'), undefined);
   assert.equal(byLabel('Manage Discord'), undefined);
   assert.match(byLabel('Set up Discord').props.class, /\bw-20\b/);
@@ -168,4 +183,55 @@ test('saving a destination leaves alerts off and makes the send test action avai
   assert.equal(byLabel('Manage Discord').props.disabled, false);
   await choose('Discord', 'Send test');
   assert.deepEqual(testDeliveries, ['discord']);
+});
+
+test('Telegram setup connects a private chat without entering an ID', async t => {
+  const { screen, updates, telegramChecks, byLabel, byID, choose, testDeliveries, focusWindow } = await fixture(t, { newTelegram: true });
+  byLabel('Set up Telegram').props.onClick();
+  await settle();
+  assert.equal(byID('notification-chat'), undefined);
+  assert.equal(screen.button('Get connection link').props.disabled, true);
+  const form = screen.find(node => node.type === 'form');
+  const submit = () => form.props.onSubmit({ preventDefault() {} });
+  submit();
+  assert.equal(updates.length, 0);
+
+  const token = '123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  byID('notification-secret').props['onUpdate:modelValue'](token);
+  await settle();
+  screen.button('Get connection link').props.onClick();
+  await settle();
+  const link = screen.find(node => node.type === 'a' && node.props.href?.startsWith('https://t.me/'));
+  assert.equal(link.props.href, 'https://t.me/demo_bot?start=fluxo_connection');
+  assert.deepEqual(telegramChecks[0], { secret: token, id: undefined });
+
+  link.props.onClick();
+  focusWindow();
+  await settle();
+  assert.ok(screen.find(node => node.props.role === 'status' && node.text.includes('Waiting for you')));
+  submit();
+  assert.equal(updates.length, 0);
+
+  screen.button('Check connection').props.onClick();
+  await settle();
+  assert.ok(screen.find(node => node.props.role === 'status' && node.text.includes('Telegram chat connected')));
+  submit();
+  await settle();
+  assert.deepEqual(updates[0], { channel: 'telegram', revision: 0, enabled: false, chat_id: '123456789', secret: token });
+  await choose('Telegram', 'Send test');
+  assert.deepEqual(testDeliveries, ['telegram']);
+});
+
+test('Telegram setup still accepts a manually selected channel', async t => {
+  const { screen, updates, telegramChecks, byLabel, byID } = await fixture(t, { newTelegram: true });
+  byLabel('Set up Telegram').props.onClick();
+  await settle();
+  screen.button('Enter a chat manually').props.onClick();
+  await settle();
+  byID('notification-chat').props['onUpdate:modelValue']('@public_channel');
+  byID('notification-secret').props['onUpdate:modelValue']('123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+  screen.find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  await settle();
+  assert.equal(updates[0].chat_id, '@public_channel');
+  assert.deepEqual(telegramChecks, []);
 });

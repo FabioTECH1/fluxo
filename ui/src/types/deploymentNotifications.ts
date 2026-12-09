@@ -1,5 +1,11 @@
 export type NotificationChannel = 'telegram' | 'slack' | 'discord' | 'email';
 
+export interface TelegramConnection {
+  id?: string;
+  url?: string;
+  chat_id?: string;
+}
+
 export interface NotificationAddress {
   chat_id?: string;
   smtp_host?: string;

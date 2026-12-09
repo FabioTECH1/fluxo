@@ -13,6 +13,38 @@ func (s *Server) notificationRoutes() {
 	s.mux.HandleFunc("GET /api/v1/settings/notifications", s.handleNotificationSettings)
 	s.mux.HandleFunc("PUT /api/v1/settings/notifications/{channel}", s.handleNotificationChannel)
 	s.mux.HandleFunc("POST /api/v1/settings/notifications/{channel}/test", s.handleNotificationTest)
+	s.mux.HandleFunc("POST /api/v1/settings/notifications/telegram/connect", s.handleTelegramConnection)
+}
+
+func (s *Server) handleTelegramConnection(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var request *struct {
+		Secret string `json:"secret"`
+		ID     string `json:"id"`
+	}
+	if !readNotificationSettings(w, r, &request) {
+		return
+	}
+	if request == nil {
+		http.Error(w, "Enter the Telegram settings.", http.StatusBadRequest)
+		return
+	}
+	connection, err := s.notifications.ConnectTelegram(r.Context(), usernameFromContext(r.Context()), request.Secret, request.ID)
+	if err != nil {
+		var invalid notifications.ValidationError
+		switch {
+		case errors.As(err, &invalid):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		case errors.Is(err, notifications.ErrTelegramLinkExpired):
+			http.Error(w, err.Error(), http.StatusGone)
+		case errors.Is(err, notifications.ErrTelegramLinkBusy):
+			http.Error(w, err.Error(), http.StatusTooManyRequests)
+		default:
+			http.Error(w, "Could not connect to Telegram. Try again in a moment.", http.StatusBadGateway)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, connection)
 }
 
 func (s *Server) handleNotificationSettings(w http.ResponseWriter, r *http.Request) {

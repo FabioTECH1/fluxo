@@ -25,7 +25,7 @@ func TestNotificationRoutesRequireAuthenticationAndHideSavedSecrets(t *testing.T
 	}
 	s := NewServer(nil, root, false)
 	const route = "/api/v1/settings/notifications"
-	for _, tc := range [][2]string{{"GET", route}, {"PUT", route + "/email"}, {"POST", route + "/email/test"}} {
+	for _, tc := range [][2]string{{"GET", route}, {"PUT", route + "/email"}, {"POST", route + "/email/test"}, {"POST", route + "/telegram/connect"}} {
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, httptest.NewRequest(tc[0], tc[1], nil))
 		if w.Code != http.StatusUnauthorized {

@@ -14,12 +14,17 @@ import (
 )
 
 type Manager struct {
-	db   *sql.DB
-	send func(context.Context, Channel, AddressSettings, string, message) error
+	db       *sql.DB
+	send     func(context.Context, Channel, AddressSettings, string, message) error
+	telegram telegramConnections
 }
 
 func New(db *sql.DB) *Manager {
-	return &Manager{db: db, send: newSender().send}
+	sender := newSender()
+	return &Manager{
+		db: db, send: sender.send,
+		telegram: telegramConnections{http: sender.http, pending: make(map[string]telegramAttempt)},
+	}
 }
 
 var ErrChannelNotConfigured = errors.New("Save the channel settings before sending a test.")

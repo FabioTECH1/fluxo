@@ -127,7 +127,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       || (method === 'POST' && url === '/api/v1/server/system/reboots');
     const isNginxAction = method === 'POST' && /^\/api\/v1\/server\/nginx\/(?:updates\/check|updates\/notices\/dismiss|restart)$/.test(url);
     const isNotificationAction = (method === 'PUT' && /^\/api\/v1\/settings\/notifications\/(telegram|slack|discord|email)$/.test(url))
-      || (method === 'POST' && /^\/api\/v1\/settings\/notifications\/(telegram|slack|discord|email)\/test$/.test(url));
+      || (method === 'POST' && (/^\/api\/v1\/settings\/notifications\/(telegram|slack|discord|email)\/test$/.test(url)
+        || url === '/api/v1/settings/notifications/telegram/connect'));
     const isSimulatedAction = isNotificationAction || isNginxAction || isPanelDomainAction || isVhostAction || isTrafficAction || isNetworkAction || isDomainAction || isSiteSSLAction || isSystemAction || method === 'POST' && (
       /^\/api\/v1\/server\/node\/updates\/(?:check|apply|plans\/[a-zA-Z0-9-]+\/review|recovery\/apply|notices\/dismiss|operations\/[a-zA-Z0-9-]+\/recovery-plan)$/.test(url) ||
       /^\/api\/v1\/server\/php\/updates\/(?:check|apply|repository\/(?:review|apply)|plans\/[a-zA-Z0-9-]+\/review|recovery\/apply|notices\/dismiss|operations\/[a-zA-Z0-9-]+\/(?:verify|recovery-plan))$/.test(url) ||
