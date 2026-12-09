@@ -18,6 +18,7 @@ import (
 	"net/mail"
 	"net/netip"
 	"net/textproto"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -148,6 +149,98 @@ func TestNotificationSettingsAndDeliveryRetry(t *testing.T) {
 	}
 	if worked, err := resumed.deliverNext(ctx); worked || err != nil {
 		t.Fatal("an alert queued for previous settings was delivered", worked, err)
+	}
+}
+
+func TestEmailUsesCurrentAdminWhenRecipientsAreEmpty(t *testing.T) {
+	m := testManager(t)
+	ctx := t.Context()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := m.db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setAdminEmail := func(address string) {
+		t.Helper()
+		exec("UPDATE users SET admin_email=? WHERE id=1", address)
+	}
+	request := ChannelUpdate{
+		AddressSettings: AddressSettings{
+			SMTPHost: "smtp.example.test", SMTPPort: 587, SMTPTLS: "starttls",
+			Username: "sender", From: "sender@example.test",
+		},
+		Secret: "test-password",
+	}
+	exec("INSERT INTO users(id,username,token_hash) VALUES(1,'admin','test')")
+	if _, err := m.SaveChannel(ctx, Email, request, ""); !errors.Is(err, errEmailRecipientRequired) {
+		t.Fatalf("saving without any recipient returned %v", err)
+	}
+	setAdminEmail(" first@example.test ")
+	saved, err := m.SaveChannel(ctx, Email, request, "")
+	if err != nil || len(saved.Recipients) != 0 {
+		t.Fatal("default recipient should not be copied into the saved settings", saved, err)
+	}
+	request.Revision = saved.Revision
+	request.Secret = ""
+	request.Enabled = true
+	saved, err = m.SaveChannel(ctx, Email, request, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var delivered [][]string
+	m.send = func(_ context.Context, channel Channel, address AddressSettings, _ string, _ message) error {
+		if channel != Email || address.From != request.From {
+			t.Fatal("the fallback changed the channel or sender", channel, address)
+		}
+		delivered = append(delivered, address.Recipients)
+		return nil
+	}
+	if err := m.SendTest(ctx, Email); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO notification_deliveries(channel,event_key,revision,title,site,detail,path)
+		VALUES('email','deployment:1',?,'Deployment failed','example.test','main','/sites/1/deployments')`, saved.Revision)
+	setAdminEmail("updated@example.test")
+	if worked, err := m.deliverNext(ctx); err != nil || !worked {
+		t.Fatalf("queued alert delivery = %t, %v", worked, err)
+	}
+
+	request.Revision = saved.Revision
+	request.Recipients = []string{"ops@example.test", "other@example.test"}
+	setAdminEmail("invalid address")
+	saved, err = m.SaveChannel(ctx, Email, request, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SendTest(ctx, Email); err != nil {
+		t.Fatal(err)
+	}
+	if len(delivered) != 3 ||
+		!slices.Equal(delivered[0], []string{"first@example.test"}) ||
+		!slices.Equal(delivered[1], []string{"updated@example.test"}) ||
+		!slices.Equal(delivered[2], request.Recipients) {
+		t.Fatal("unexpected recipients for the test, queued alert, or override", delivered)
+	}
+
+	request.Revision = saved.Revision
+	request.Recipients = nil
+	if _, err := m.SaveChannel(ctx, Email, request, ""); !errors.Is(err, errEmailRecipientRequired) {
+		t.Fatalf("an invalid admin email should not permit an empty list: %v", err)
+	}
+	setAdminEmail("updated@example.test")
+	saved, err = m.SaveChannel(ctx, Email, request, "")
+	if err != nil || len(saved.Recipients) != 0 {
+		t.Fatal("clearing explicit recipients should restore the fallback", saved, err)
+	}
+	setAdminEmail("")
+	if err := m.SendTest(ctx, Email); !errors.Is(err, errEmailRecipientRequired) || len(delivered) != 3 {
+		t.Fatalf("test notification with no recipient was sent or returned the wrong error: %v", err)
+	}
+	request.Revision = saved.Revision
+	request.Enabled = false
+	if saved, err := m.SaveChannel(ctx, Email, request, ""); err != nil || saved.Enabled {
+		t.Fatal("missing fallback should still allow turning off alerts", saved, err)
 	}
 }
 

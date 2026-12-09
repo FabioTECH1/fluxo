@@ -22,8 +22,9 @@
                 :class="channel.enabled ? 'text-green-700 dark:text-green-400' : 'text-gray-600 dark:text-gray-400'">
                 {{ channel.enabled ? 'Alerts on' : 'Alerts off' }}
               </p>
-              <p v-if="channel.channel === 'email' && channel.recipients?.length"
-                class="break-words text-sm text-gray-600 dark:text-gray-400">{{ channel.recipients.join(', ') }}</p>
+              <p v-if="channel.channel === 'email' && channel.secret_set" class="break-words text-sm text-gray-600 dark:text-gray-400">
+                {{ channel.recipients?.length ? channel.recipients.join(', ') : 'Uses the admin email' }}
+              </p>
               <p v-if="channel.last_error && channel.enabled" class="text-sm text-red-700 dark:text-red-400">
                 {{ channel.last_error }}
               </p>
@@ -99,8 +100,9 @@
               type="email" :class="fieldClass" :disabled="savingChannel"
               :aria-describedby="smtpPreset.senderHint ? 'notification-email-from-hint' : undefined">
           </FormGroup>
-          <FormGroup label="Recipient emails" for-attr="notification-recipients" hint="Separate addresses with a comma or a new line.">
-            <textarea id="notification-recipients" v-model="draft.recipientText" rows="3" required maxlength="6400"
+          <FormGroup label="Recipient emails" for-attr="notification-recipients"
+            hint="Leave blank to use the admin email from General settings. Separate multiple addresses with commas or new lines.">
+            <textarea id="notification-recipients" v-model="draft.recipientText" rows="3" maxlength="6400"
               :class="fieldClass" :disabled="savingChannel" aria-describedby="notification-recipients-hint" />
           </FormGroup>
         </template>

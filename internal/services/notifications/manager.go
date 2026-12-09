@@ -41,10 +41,18 @@ func (m *Manager) SendTest(ctx context.Context, channel Channel) error {
 	if err != nil {
 		return errors.New("Could not read the saved password or token. Update the channel settings.")
 	}
-	return m.send(ctx, channel, c.AddressSettings, secret, message{
+	return m.sendNotification(ctx, channel, c.AddressSettings, secret, message{
 		title: "Fluxo test notification",
 		body:  "This channel is ready to receive alerts from Fluxo.",
 	})
+}
+
+func (m *Manager) sendNotification(ctx context.Context, channel Channel, address AddressSettings, secret string, msg message) error {
+	address, err := m.resolveRecipients(ctx, channel, address)
+	if err != nil {
+		return err
+	}
+	return m.send(ctx, channel, address, secret, msg)
 }
 
 // Run delivers saved alerts on a single background worker. A transport failure
@@ -124,7 +132,7 @@ func (m *Manager) deliverNext(ctx context.Context) (bool, error) {
 	secret, err := config.DecryptSecret(c.secret)
 	if err != nil {
 		lastError = "Could not read the saved password or token. Update the channel settings."
-	} else if err := m.send(ctx, d.channel, c.AddressSettings, secret, formatDelivery(d, panel)); err != nil {
+	} else if err := m.sendNotification(ctx, d.channel, c.AddressSettings, secret, formatDelivery(d, panel)); err != nil {
 		lastError = err.Error()
 	}
 	if ctx.Err() != nil {

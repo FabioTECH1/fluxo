@@ -242,6 +242,22 @@ test('SMTP presets fill connection details and keep addresses editable', async t
   assert.equal(byID('notification-secret').props.required, false);
 });
 
+test('clearing email recipients saves the admin email fallback', async t => {
+  const { screen, updates, byID, choose } = await fixture(t);
+  await choose('Email', 'Edit settings');
+  const field = byID('notification-recipients');
+  assert.equal(field.props.required, undefined);
+  assert.equal(field.props['aria-describedby'], 'notification-recipients-hint');
+  assert.match(screen.text(), /Leave blank to use the admin email/);
+  field.props['onUpdate:modelValue']('');
+  screen.find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  await settle();
+  assert.deepEqual(updates[0].recipients, []);
+  assert.match(screen.text(), /Uses the admin email/);
+  await choose('Email', 'Edit settings');
+  assert.equal(byID('notification-recipients').value, '');
+});
+
 test('Telegram setup connects a private chat without entering an ID', async t => {
   const { screen, updates, telegramChecks, byLabel, byID, choose, testDeliveries, focusWindow } = await fixture(t, { newTelegram: true });
   byLabel('Set up Telegram').props.onClick();

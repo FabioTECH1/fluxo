@@ -32,6 +32,8 @@ type ValidationError string
 
 func (e ValidationError) Error() string { return string(e) }
 
+const errEmailRecipientRequired = ValidationError("Add a recipient email or set an admin email in General settings.")
+
 func ValidChannel(channel Channel) bool {
 	switch channel {
 	case Telegram, Slack, Discord, Email:
@@ -141,6 +143,12 @@ func (m *Manager) SaveChannel(ctx context.Context, channel Channel, request Chan
 	if err != nil {
 		return ChannelSettings{}, err
 	}
+	// Turning off an existing channel must still work if its admin email was removed.
+	if request.Enabled || current.Revision == 0 {
+		if _, err := m.resolveRecipients(ctx, channel, address); err != nil {
+			return ChannelSettings{}, err
+		}
+	}
 	secret := current.secret
 	if request.Secret != "" {
 		secret, err = config.EncryptSecret(clear)
@@ -211,6 +219,23 @@ func (m *Manager) panelOrigin(ctx context.Context) (string, error) {
 	return validPanelOrigin(observed), nil
 }
 
+func (m *Manager) resolveRecipients(ctx context.Context, channel Channel, address AddressSettings) (AddressSettings, error) {
+	if channel != Email || len(address.Recipients) > 0 {
+		return address, nil
+	}
+	var adminEmail sql.NullString
+	err := m.db.QueryRowContext(ctx, "SELECT admin_email FROM users ORDER BY id ASC LIMIT 1").Scan(&adminEmail)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return address, errors.New("Could not read the admin email. Try again.")
+	}
+	recipient, ok := emailAddress(adminEmail.String)
+	if !ok {
+		return address, errEmailRecipientRequired
+	}
+	address.Recipients = []string{recipient}
+	return address, nil
+}
+
 var (
 	telegramToken  = regexp.MustCompile(`^[0-9]{1,20}:[A-Za-z0-9_-]{20,100}$`)
 	telegramChat   = regexp.MustCompile(`^-?[1-9][0-9]{0,19}$|^@[A-Za-z0-9_]{5,32}$`)
@@ -261,8 +286,8 @@ func validateEmail(a AddressSettings, secret string) (AddressSettings, error) {
 	if !ok {
 		return AddressSettings{}, ValidationError("Enter a valid sender email address.")
 	}
-	if len(a.Recipients) == 0 || len(a.Recipients) > 25 {
-		return AddressSettings{}, ValidationError("Enter between 1 and 25 recipient email addresses.")
+	if len(a.Recipients) > 25 {
+		return AddressSettings{}, ValidationError("Enter up to 25 recipient email addresses.")
 	}
 	recipients := make([]string, 0, len(a.Recipients))
 	seen := make(map[string]bool)

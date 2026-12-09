@@ -94,6 +94,9 @@ func (s sender) post(ctx context.Context, endpoint string, data any, checkTelegr
 }
 
 func (s sender) email(ctx context.Context, address AddressSettings, secret string, msg message) error {
+	if len(address.Recipients) == 0 {
+		return errEmailRecipientRequired
+	}
 	raw, err := composeEmail(address.From, msg)
 	if err != nil {
 		return errors.New("Could not format the email notification.")
