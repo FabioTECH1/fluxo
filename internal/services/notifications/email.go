@@ -25,6 +25,7 @@ var emailTemplate = template.Must(template.New("notification").Parse(emailHTML))
 
 type message struct {
 	title         string
+	chatIcons     string
 	site          string
 	body          string
 	commit        string

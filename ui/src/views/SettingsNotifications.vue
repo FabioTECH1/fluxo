@@ -22,9 +22,6 @@
                 :class="channel.enabled ? 'text-green-700 dark:text-green-400' : 'text-gray-600 dark:text-gray-400'">
                 {{ channel.enabled ? 'Alerts on' : 'Alerts off' }}
               </p>
-              <p v-if="channel.channel === 'email' && channel.secret_set" class="break-words text-sm text-gray-600 dark:text-gray-400">
-                {{ channel.recipients?.length ? channel.recipients.join(', ') : 'Uses the admin email' }}
-              </p>
               <p v-if="channel.last_error && channel.enabled" class="text-sm text-red-700 dark:text-red-400">
                 {{ channel.last_error }}
               </p>

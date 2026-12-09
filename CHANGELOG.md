@@ -1,5 +1,22 @@
 # Release notes
 
+## [v0.4.65](https://github.com/FabioTECH1/fluxo/compare/v0.4.63...v0.4.65) — 2026-12-10
+
+### Added
+
+- Receive alerts for failed deployments, scheduled backups, and Let's Encrypt renewals through email, Telegram, Slack, or Discord. Set up channels and send a test under **Settings > Notifications**. See [Failure notifications](ui-site/docs/operations/notifications.md).
+- Choose an SMTP provider preset or enter custom settings. Leave recipients blank to use the admin email from **Settings > General**, or enter your own list.
+- Connect a private Telegram chat by opening a link or copying it to another device. Telegram, Slack, and Discord use event icons to identify each type of failure.
+
+### Changed
+
+- Configure Laravel queue workers from **Processes**. Site feature controls focus on turning features on or off.
+
+### Fixed
+
+- Update the Laravel Go maintenance badge when you turn maintenance mode on or off.
+- Complete the Ubuntu 24.04 upgrade lease when supported Scheduler dependencies receive updates from authenticated Ubuntu archives. Refresh the retained maintenance helpers when the installer renews the Scheduler backend.
+
 ## [v0.4.63](https://github.com/FabioTECH1/fluxo/compare/v0.4.61...v0.4.63) — 2026-12-07
 
 ### Added

@@ -56,6 +56,7 @@ Start with [Installation](./getting-started/installation.md), then choose a site
 | Customize a site's Nginx vhost | [Nginx vhost editor](./site-management/vhost.md) |
 | Connect a panel hostname | [Settings and access](./operations/settings.md) |
 | Protect site files and databases | [Backups](./operations/backups.md) |
+| Receive alerts when an operation fails | [Failure notifications](./operations/notifications.md) |
 | Understand site request traffic | [Traffic analytics](./operations/traffic-analytics.md) |
 
 ## Product boundaries

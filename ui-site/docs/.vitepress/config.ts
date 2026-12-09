@@ -157,6 +157,7 @@ export default defineConfig({
           { text: 'Runtimes', link: '/operations/runtimes' },
           { text: 'Databases', link: '/operations/databases' },
           { text: 'Backups', link: '/operations/backups' },
+          { text: 'Failure notifications', link: '/operations/notifications' },
           { text: 'Monitoring and logs', link: '/operations/monitoring' },
           { text: 'Traffic analytics', link: '/operations/traffic-analytics' },
           { text: 'Settings and access', link: '/operations/settings' },

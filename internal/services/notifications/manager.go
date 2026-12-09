@@ -42,8 +42,9 @@ func (m *Manager) SendTest(ctx context.Context, channel Channel) error {
 		return errors.New("Could not read the saved password or token. Update the channel settings.")
 	}
 	return m.sendNotification(ctx, channel, c.AddressSettings, secret, message{
-		title: "Fluxo test notification",
-		body:  "This channel is ready to receive alerts from Fluxo.",
+		title:     "Fluxo test notification",
+		chatIcons: "🔔",
+		body:      "This channel is ready to receive alerts from Fluxo.",
 	})
 }
 
@@ -143,7 +144,7 @@ func (m *Manager) deliverNext(ctx context.Context) (bool, error) {
 
 func formatDelivery(d delivery, panel string) message {
 	var lines []string
-	msg := message{title: d.title}
+	msg := message{title: d.title, chatIcons: "❌"}
 	site := "your site"
 	if safeinput.ValidateDomain(d.site) {
 		msg.site = d.site
@@ -151,6 +152,7 @@ func formatDelivery(d delivery, panel string) message {
 	}
 	switch {
 	case strings.HasPrefix(d.key, "deployment:"):
+		msg.chatIcons += " 🚀"
 		if safeinput.ValidateGitRef(d.detail) {
 			lines = append(lines, "Branch: "+d.detail)
 		}
@@ -165,10 +167,12 @@ func formatDelivery(d delivery, panel string) message {
 			}
 		}
 	case strings.HasPrefix(d.key, "backup:"):
+		msg.chatIcons += " 💾"
 		msg.emailSummary = "Your scheduled backup for " + site + " didn’t complete."
 		msg.emailNextStep = "Check the failed run in Fluxo’s backup history to see what went wrong."
 		msg.emailAction = "View backups"
 	case strings.HasPrefix(d.key, "ssl:"):
+		msg.chatIcons += " 🔒"
 		msg.emailSummary = "Fluxo couldn’t renew the Let’s Encrypt certificate for " + site + "."
 		msg.emailNextStep = "Review the certificate settings in Fluxo and resolve the renewal issue before you retry."
 		msg.emailAction = "View SSL settings"

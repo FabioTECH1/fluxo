@@ -259,9 +259,9 @@ func TestChatProviderRequests(t *testing.T) {
 		{Discord, "discord.com", "https://discord.com/api/webhooks/123/demo-token", AddressSettings{}},
 	} {
 		t.Run(string(tc.channel), func(t *testing.T) {
-			calls := 0
+			var wantTitle string
+			var reject bool
 			s := sender{http: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
-				calls++
 				if request.Method != "POST" || request.URL.Scheme != "https" || request.URL.Host != tc.target {
 					t.Fatal("wrong provider destination", request.URL.Host)
 				}
@@ -269,23 +269,47 @@ func TestChatProviderRequests(t *testing.T) {
 				if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 					t.Fatal(err)
 				}
+				textField := "text"
 				if tc.channel == Discord {
+					textField = "content"
 					if string(body["allowed_mentions"]) != `{"parse":[]}` || request.URL.Query().Get("wait") != "true" {
 						t.Fatal("Discord confirmation or mention settings missing")
 					}
-				} else if !strings.Contains(string(body["text"]), "Deployment failed") {
-					t.Fatal("missing notification message")
+				}
+				var text string
+				if err := json.Unmarshal(body[textField], &text); err != nil || !strings.HasPrefix(text, wantTitle+"\n") {
+					t.Fatalf("notification text = %q, want title %q: %v", text, wantTitle, err)
 				}
 				status := 200
-				if calls == 2 {
+				if reject {
 					status = 400
 				}
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"ok":true,"description":"` + tc.secret + `"}`))}, nil
 			})}}
-			if err := s.send(t.Context(), tc.channel, tc.address, tc.secret, message{title: "Deployment failed", body: "example.test"}); err != nil {
+			for _, alert := range []struct {
+				key, title, icon string
+			}{
+				{"deployment:1", "Deployment failed", "🚀"},
+				{"backup:1", "Scheduled backup failed", "💾"},
+				{"ssl:1:42", "SSL renewal failed", "🔒"},
+			} {
+				wantTitle = "❌ " + alert.icon + " " + alert.title
+				msg := formatDelivery(delivery{key: alert.key, title: alert.title, site: "example.test"}, "")
+				if err := s.send(t.Context(), tc.channel, tc.address, tc.secret, msg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m := testManager(t)
+			m.send = s.send
+			if _, err := m.SaveChannel(t.Context(), tc.channel, ChannelUpdate{AddressSettings: tc.address, Secret: tc.secret}, ""); err != nil {
 				t.Fatal(err)
 			}
-			err := s.send(t.Context(), tc.channel, tc.address, tc.secret, message{title: "Deployment failed", body: "example.test"})
+			wantTitle = "🔔 Fluxo test notification"
+			if err := m.SendTest(t.Context(), tc.channel); err != nil {
+				t.Fatal(err)
+			}
+			reject = true
+			err := m.SendTest(t.Context(), tc.channel)
 			if err == nil || strings.Contains(err.Error(), tc.secret) {
 				t.Fatal("remote response was not safely handled")
 			}

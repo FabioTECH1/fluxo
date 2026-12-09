@@ -42,6 +42,9 @@ func (s sender) send(ctx context.Context, channel Channel, address AddressSettin
 		return err
 	}
 	text := msg.title + "\n" + msg.textBody()
+	if msg.chatIcons != "" {
+		text = msg.chatIcons + " " + text
+	}
 	switch channel {
 	case Email:
 		return s.email(ctx, address, secret, msg)

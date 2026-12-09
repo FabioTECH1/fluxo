@@ -15,6 +15,11 @@ Changing the administrator password updates the signing secret used for sessions
 
 Account recovery is intentionally available only from a root shell. See [First login and recovery](../getting-started/first-login.md).
 
+## Notifications
+
+Use **Settings > Notifications** to send failure alerts to your chosen channels.
+See [Set up failure notifications](./notifications.md).
+
 ## Source control
 
 **Settings > Source Control** connects one or more GitHub accounts using classic personal access tokens. Fluxo uses them for repository discovery and lifecycle operations such as deploy keys and webhooks.

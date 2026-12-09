@@ -97,6 +97,7 @@ test('notification rows turn alerts on and off without changing saved destinatio
   const { screen, updates, byLabel, alertStatus, choose } = await fixture(t);
   assert.deepEqual(screen.all().filter(node => node.type === 'h3').map(node => node.text),
     ['Email', 'Telegram', 'Slack', 'Discord']);
+  assert.doesNotMatch(screen.text(), /ops@example\.test|admin@example\.test/);
   assert.equal(alertStatus('Discord'), undefined);
   assert.equal(byLabel('Manage Discord'), undefined);
   assert.match(byLabel('Set up Discord').props.class, /\bw-20\b/);
@@ -253,7 +254,6 @@ test('clearing email recipients saves the admin email fallback', async t => {
   screen.find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
   await settle();
   assert.deepEqual(updates[0].recipients, []);
-  assert.match(screen.text(), /Uses the admin email/);
   await choose('Email', 'Edit settings');
   assert.equal(byID('notification-recipients').value, '');
 });
