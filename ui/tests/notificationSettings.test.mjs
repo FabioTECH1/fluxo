@@ -205,6 +205,17 @@ test('Telegram setup connects a private chat without entering an ID', async t =>
   assert.equal(link.props.href, 'https://t.me/demo_bot?start=fluxo_connection');
   assert.deepEqual(telegramChecks[0], { secret: token, id: undefined });
 
+  const clipboard = [];
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    clipboard: { writeText: async text => clipboard.push(text) },
+  } });
+  t.after(() => Object.defineProperty(globalThis, 'navigator', navigatorDescriptor));
+  screen.button('Copy link').props.onClick();
+  await settle();
+  assert.deepEqual(clipboard, [link.props.href]);
+  assert.ok(screen.button('Copied'));
+
   link.props.onClick();
   focusWindow();
   await settle();

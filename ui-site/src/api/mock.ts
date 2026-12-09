@@ -1639,7 +1639,9 @@ export class MockApiClient {
 
     if (pathname === '/api/v1/settings/notifications' && method === 'GET') return mockNotifications
     if (pathname === '/api/v1/settings/notifications/telegram/connect' && method === 'POST') {
-      return body?.id === 'demo-telegram-connection' ? { chat_id: '123456789' } : { id: 'demo-telegram-connection' }
+      return body?.id === 'demo-telegram-connection' ? { chat_id: '123456789' } : {
+        id: 'demo-telegram-connection', url: new URL('/demo/settings/notifications', window.location.origin).href, simulated: true,
+      }
     }
     const notificationRoute = pathname.match(/^\/api\/v1\/settings\/notifications\/(telegram|slack|discord|email)(\/test)?$/)
     if (notificationRoute) {

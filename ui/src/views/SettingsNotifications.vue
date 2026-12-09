@@ -110,17 +110,26 @@
             <template v-else-if="telegramLink?.id">
               <p role="status" class="text-sm text-gray-600 dark:text-gray-400">
                 {{ telegramWaiting ? 'Waiting for you to tap Start in Telegram.'
-                  : telegramLink.url ? 'Tap Start in Telegram, then return here.' : 'Check the connection to try this in the demo.' }}
+                  : telegramLink.simulated ? 'The demo simulates Telegram. Try opening or copying the link.'
+                  : 'Open the link on either device and tap Start in Telegram.' }}
               </p>
               <div class="flex flex-wrap items-center gap-3">
                 <a v-if="telegramLink.url" :href="telegramLink.url" target="_blank" rel="noopener noreferrer"
-                  class="text-sm font-medium text-blue-700 hover:underline dark:text-blue-300" @click="telegramOpened = true">
+                  class="text-sm font-medium text-blue-700 hover:underline dark:text-blue-300" @click="openTelegram">
                   Open in Telegram
                 </a>
+                <AppButton v-if="telegramLink.url" size="sm" variant="secondary" aria-live="polite" @click="copyTelegramLink">
+                  {{ telegramCopyStatus === 'copied' ? 'Copied' : 'Copy link' }}
+                </AppButton>
                 <AppButton size="sm" variant="secondary" :loading="connectingTelegram" @click="connectTelegram(true)">
                   Check connection
                 </AppButton>
               </div>
+              <FormGroup v-if="telegramCopyStatus === 'manual'" label="Connection link" for-attr="telegram-connection-url"
+                hint="Select and copy this link to open it on your phone.">
+                <input id="telegram-connection-url" ref="telegramCopyField" :value="telegramLink.url" readonly
+                  :class="fieldClass" aria-describedby="telegram-connection-url-hint" @focus="telegramCopyField?.select()">
+              </FormGroup>
             </template>
             <template v-else>
               <p class="text-sm text-gray-600 dark:text-gray-400">
@@ -146,7 +155,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue';
 import { apiClient } from '../api/client';
 import AppButton from '../components/AppButton.vue';
 import BaseModal from '../components/BaseModal.vue';
@@ -187,6 +196,9 @@ const telegramChat = ref('');
 const telegramLink = ref<TelegramConnection>();
 const telegramOpened = ref(false);
 const telegramWaiting = ref(false);
+const telegramCopyStatus = ref<'idle' | 'copied' | 'manual'>('idle');
+const telegramCopyField = ref<HTMLInputElement>();
+let telegramCopyTimer: ReturnType<typeof setTimeout> | undefined;
 const connectingTelegram = ref(false);
 const telegramNeedsConnection = computed(() => draft.value?.channel === 'telegram' && !telegramManual.value && !telegramChat.value);
 let telegramRequest: AbortController | undefined;
@@ -232,6 +244,8 @@ function resetTelegramConnection() {
   telegramChat.value = '';
   telegramOpened.value = false;
   telegramWaiting.value = false;
+  telegramCopyStatus.value = 'idle';
+  clearTimeout(telegramCopyTimer);
 }
 
 function telegramTokenEdited() {
@@ -277,6 +291,41 @@ async function connectTelegram(check = false) {
 
 function checkTelegramOnReturn() {
   if (telegramOpened.value && !telegramChat.value) void connectTelegram(true);
+}
+
+function openTelegram(event: MouseEvent) {
+  if (telegramLink.value?.simulated) {
+    event.preventDefault();
+    void connectTelegram(true);
+    return;
+  }
+  telegramOpened.value = true;
+}
+
+async function copyTelegramLink() {
+  const link = telegramLink.value;
+  if (!link?.url) return;
+  const focused = document.activeElement as HTMLElement | null;
+  clearTimeout(telegramCopyTimer);
+  try {
+    await navigator.clipboard.writeText(link.url);
+  } catch {
+    if (telegramLink.value !== link) return;
+    telegramCopyStatus.value = 'manual';
+    await nextTick();
+    if (telegramLink.value !== link) return;
+    telegramCopyField.value?.focus();
+    telegramCopyField.value?.select();
+    try {
+      if (!document.execCommand('copy')) return;
+    } catch {
+      return;
+    }
+    focused?.focus();
+  }
+  if (telegramLink.value !== link) return;
+  telegramCopyStatus.value = 'copied';
+  telegramCopyTimer = setTimeout(() => { telegramCopyStatus.value = 'idle'; }, 2000);
 }
 
 function setEncryption(value: string) {

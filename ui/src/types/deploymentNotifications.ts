@@ -4,6 +4,7 @@ export interface TelegramConnection {
   id?: string;
   url?: string;
   chat_id?: string;
+  simulated?: boolean;
 }
 
 export interface NotificationAddress {
