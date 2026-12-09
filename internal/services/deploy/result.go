@@ -2,7 +2,10 @@ package deploy
 
 import (
 	"database/sql"
+	"strconv"
 	"time"
+
+	"fluxo/internal/database"
 )
 
 type deploymentResult struct {
@@ -21,6 +24,24 @@ type deploymentResultExecutor interface {
 // persistDeploymentResult receives an already observed terminal time. Retrying
 // the write must never include persistence delay in the execution duration.
 func persistDeploymentResult(db deploymentResultExecutor, deployID int64, result deploymentResult, finishedAt time.Time) error {
+	_, err := writeDeploymentResult(db, deployID, result, finishedAt)
+	return err
+}
+
+func recordDeploymentResult(deployID int64, result deploymentResult, finishedAt time.Time) error {
+	if result.status != "failed" {
+		return persistDeploymentResult(database.DB, deployID, result, finishedAt)
+	}
+	return database.RecordFailureWithAlerts(database.DB, func(tx *sql.Tx) ([]string, error) {
+		changed, err := writeDeploymentResult(tx, deployID, result, finishedAt)
+		if err != nil || !changed {
+			return nil, err
+		}
+		return []string{strconv.FormatInt(deployID, 10)}, nil
+	}, database.QueueDeploymentFailure)
+}
+
+func writeDeploymentResult(db deploymentResultExecutor, deployID int64, result deploymentResult, finishedAt time.Time) (bool, error) {
 	query := `UPDATE deployments SET status = ?, output = ?, failure_reason = ?,
 		finished_at = CASE WHEN status = 'running' AND started_at IS NOT NULL THEN ? ELSE NULL END,
 		updated_at = CURRENT_TIMESTAMP`
@@ -38,9 +59,12 @@ func persistDeploymentResult(db deploymentResultExecutor, deployID int64, result
 		if attempt > 0 {
 			time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
 		}
-		if _, err = db.Exec(query, args...); err == nil {
-			return nil
+		written, writeErr := db.Exec(query, args...)
+		if writeErr == nil {
+			n, err := written.RowsAffected()
+			return n == 1, err
 		}
+		err = writeErr
 	}
-	return err
+	return false, err
 }

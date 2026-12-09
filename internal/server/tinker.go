@@ -10,9 +10,7 @@ import (
 	"errors"
 	"io"
 	"log"
-	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,25 +59,6 @@ func tinkerRandom() string {
 	return hex.EncodeToString(b[:])
 }
 
-// Origin uses the original Host and direct transport. Only the loopback Nginx
-// panel proxy may supply X-Forwarded-Proto; forwarded hosts are never trusted.
-func tinkerOrigin(r *http.Request) string {
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	} else {
-		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() && r.Header.Get("X-Forwarded-Proto") == "https" {
-			scheme = "https"
-		}
-	}
-	origin := scheme + "://" + r.Host
-	u, err := url.Parse(origin)
-	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || r.Header.Get("Origin") != origin {
-		return ""
-	}
-	return origin
-}
 func (m *tinkerManager) attempt(keys ...string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -165,7 +144,7 @@ func tinkerSite(id int) (string, string, error) {
 func (s *Server) handleCreateTinker() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		origin := tinkerOrigin(r)
+		origin := sameOriginPanelRequest(r)
 		if origin == "" || !strings.HasPrefix(origin, "https://") {
 			http.Error(w, "Tinker requires HTTPS and an exact same Origin", 403)
 			return
@@ -263,7 +242,7 @@ func (s *Server) handleCreateTinker() http.HandlerFunc {
 }
 func (s *Server) handleDeleteTinker() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if tinkerOrigin(r) == "" {
+		if sameOriginPanelRequest(r) == "" {
 			http.Error(w, "Invalid Origin", 403)
 			return
 		}
@@ -292,7 +271,7 @@ func (s *Server) handleDeleteTinker() http.HandlerFunc {
 func (s *Server) handleTinkerSocket() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		origin := tinkerOrigin(r)
+		origin := sameOriginPanelRequest(r)
 		if origin == "" || !strings.HasPrefix(origin, "https://") {
 			http.Error(w, "Invalid Origin", 403)
 			return
@@ -354,7 +333,7 @@ func (s *Server) handleTinkerSocket() http.HandlerFunc {
 			http.Error(w, err.Error(), 409)
 			return
 		}
-		up := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return tinkerOrigin(r) == origin }, HandshakeTimeout: 5 * time.Second}
+		up := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return sameOriginPanelRequest(r) == origin }, HandshakeTimeout: 5 * time.Second}
 		conn, err := up.Upgrade(w, r, nil)
 		if err != nil {
 			return

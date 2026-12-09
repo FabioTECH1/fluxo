@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"database/sql"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -11,6 +13,26 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 )
+
+// sameOriginPanelRequest uses the original Host and direct transport. Only the loopback Nginx
+// panel proxy may supply X-Forwarded-Proto; forwarded hosts are never trusted.
+func sameOriginPanelRequest(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	} else {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() && r.Header.Get("X-Forwarded-Proto") == "https" {
+			scheme = "https"
+		}
+	}
+	origin := scheme + "://" + r.Host
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || r.Header.Get("Origin") != origin {
+		return ""
+	}
+	return origin
+}
 
 type contextKey string
 

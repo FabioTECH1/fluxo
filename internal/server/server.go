@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"fluxo/internal/bridge"
+	"fluxo/internal/database"
 	backupservice "fluxo/internal/services/backup"
 	"fluxo/internal/services/deploy"
 	"fluxo/internal/services/goupdate"
 	"fluxo/internal/services/hostsystem"
 	"fluxo/internal/services/nginxupdate"
 	"fluxo/internal/services/nodeupdate"
+	"fluxo/internal/services/notifications"
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/phpupdate"
 	"fluxo/internal/services/rustupdate"
@@ -60,6 +62,8 @@ type Server struct {
 	nginxUpdates          *nginxupdate.Manager
 	traffic               *trafficControl
 	renewSchedulerPolicy  func(context.Context) error
+	notifications         *notifications.Manager
+	notificationTestMu    sync.Mutex
 }
 
 // Version is set from main at startup via ldflags or defaults to "dev".
@@ -85,6 +89,7 @@ func NewServer(backupManager *backupservice.Manager, dataDir string, migrateLega
 		rustUpdates:              rustupdate.NewManager(),
 		nginxUpdates:             nginxupdate.New(nginxDiscoveryStore{}),
 		traffic:                  newTrafficControl(dataDir),
+		notifications:            notifications.New(database.DB),
 	}
 	if migrateLegacyCredentials {
 		s.traffic.admit = func(ctx context.Context) (func(), error) {
@@ -113,6 +118,10 @@ func NewServer(backupManager *backupservice.Manager, dataDir string, migrateLega
 // Start launches background maintenance owned by the HTTP server.
 func (s *Server) Start(ctx context.Context) {
 	s.traffic.Start(ctx)
+	go s.notifications.Run(ctx)
+	if s.migrateLegacyCredentials {
+		go s.notifications.WatchCertificates(ctx)
+	}
 	if s.migrateLegacyCredentials {
 		s.phpUpdates.Start(ctx)
 		s.nodeUpdates.Start(ctx)
@@ -134,6 +143,7 @@ func (s *Server) Start(ctx context.Context) {
 func (s *Server) routes() {
 	s.systemRoutes()
 	s.siteNetworkRoutes()
+	s.notificationRoutes()
 	// Authentication
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin())
 	s.mux.HandleFunc("GET /api/v1/auth/bootstrap", s.handleBootstrapStatus())

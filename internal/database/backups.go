@@ -605,15 +605,17 @@ func CompleteBackupRun(id string, planID int, totalSize int64, nextRunAt *time.T
 }
 
 func MarkBackupRunFailed(id, message string) error {
-	_, err := DB.Exec(`UPDATE backup_runs SET status = 'failed', error = ?, completed_at = CURRENT_TIMESTAMP
-		WHERE id = ?`, message, id)
-	return err
+	return RecordFailureWithAlerts(DB, func(tx *sql.Tx) ([]string, error) {
+		return failedRecordIDs(tx.Query(`UPDATE backup_runs SET status = 'failed', error = ?, completed_at = CURRENT_TIMESTAMP
+			WHERE id = ? AND status IN ('queued', 'running') RETURNING id`, message, id))
+	}, queueBackupFailure)
 }
 
 func MarkInterruptedBackupRunsFailed() error {
-	_, err := DB.Exec(`UPDATE backup_runs SET status = 'failed', error = 'Backup was interrupted by a server restart.',
-		completed_at = CURRENT_TIMESTAMP WHERE status = 'running'`)
-	return err
+	return RecordFailureWithAlerts(DB, func(tx *sql.Tx) ([]string, error) {
+		return failedRecordIDs(tx.Query(`UPDATE backup_runs SET status = 'failed', error = 'Backup was interrupted by a server restart.',
+			completed_at = CURRENT_TIMESTAMP WHERE status = 'running' RETURNING id`))
+	}, queueBackupFailure)
 }
 
 func QueuedBackupRunIDs() ([]string, error) {

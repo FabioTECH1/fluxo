@@ -91,7 +91,7 @@ func failDeployment(deployID int64, reason, output string) {
 	if strings.TrimSpace(output) == "" {
 		output = reason
 	}
-	if err := persistDeploymentResult(database.DB, deployID, deploymentResult{
+	if err := recordDeploymentResult(deployID, deploymentResult{
 		status: "failed", output: output, failureReason: reason,
 	}, finishedAt); err != nil {
 		log.Printf("Failed to record failure for deployment %d: %v", deployID, err)
@@ -556,6 +556,38 @@ func processDeploymentWithRunners(parent context.Context, deployID int64, siteID
 		output, err = runScript(deployCtx, siteID, deployID, script, applicationCommands, privKeyPath, envMap, Broadcaster)
 	}
 
+	// Read the attempted release before failure handling can restore current
+	// or remove the candidate directory.
+	var commitHash, commitMessage, commitAuthor string
+	gitPath := sitePath
+	if strategy == "zero-downtime" {
+		switch {
+		case managed:
+			gitPath = deployPath
+		case err == nil:
+			gitPath = filepath.Join(sitePath, "current")
+		default:
+			gitPath = ""
+		}
+	}
+	if repo != "" && gitPath != "" {
+		if appType == laravelrust.AppType {
+			probe := func(args ...string) (string, error) {
+				return syscmd.RunApplicationProbeEnv(deployCtx, 5*time.Second, "fluxo", gitPath, []string{"GIT_CONFIG_NOSYSTEM=1"}, "/usr/bin/git", args...)
+			}
+			commitHash, commitMessage, commitAuthor = rustGitMetadata(probe)
+		} else {
+			commitLog, _ := syscmd.RunEnvAsUser(context.Background(), 5*time.Second, "fluxo", []string{"HOME=/home/fluxo"}, "git", "-C", gitPath, "log", "-1", "--format=%H|%s|%an")
+			parts := strings.SplitN(strings.TrimSpace(commitLog), "|", 3)
+			if len(parts) == 3 {
+				commitHash = parts[0]
+				commitMessage = parts[1]
+				commitAuthor = parts[2]
+			} else {
+				commitHash = strings.TrimSpace(commitLog)
+			}
+		}
+	}
 	status := "success"
 	failureReason := ""
 	if err != nil {
@@ -635,31 +667,6 @@ func processDeploymentWithRunners(parent context.Context, deployID int64, siteID
 		cancel()
 	}
 
-	// Fetch metadata after managed hooks because a critical ZDD runtime failure
-	// may have restored the previous current release.
-	var commitHash, commitMessage, commitAuthor string
-	gitPath := filepath.Join(sitePath)
-	if strategy == "zero-downtime" {
-		gitPath = filepath.Join(sitePath, "current")
-	}
-	if repo != "" {
-		if appType == laravelrust.AppType {
-			probe := func(args ...string) (string, error) {
-				return syscmd.RunApplicationProbeEnv(deployCtx, 5*time.Second, "fluxo", gitPath, []string{"GIT_CONFIG_NOSYSTEM=1"}, "/usr/bin/git", args...)
-			}
-			commitHash, commitMessage, commitAuthor = rustGitMetadata(probe)
-		} else {
-			commitLog, _ := syscmd.RunEnvAsUser(context.Background(), 5*time.Second, "fluxo", []string{"HOME=/home/fluxo"}, "git", "-C", gitPath, "log", "-1", "--format=%H|%s|%an")
-			parts := strings.SplitN(strings.TrimSpace(commitLog), "|", 3)
-			if len(parts) == 3 {
-				commitHash = parts[0]
-				commitMessage = parts[1]
-				commitAuthor = parts[2]
-			} else {
-				commitHash = strings.TrimSpace(commitLog)
-			}
-		}
-	}
 	if status == "failed" && failureReason != "" && !strings.Contains(output, failureReason) {
 		output += "\nError: " + failureReason + "\n"
 	}
@@ -672,7 +679,7 @@ func processDeploymentWithRunners(parent context.Context, deployID int64, siteID
 	}
 
 	finishedAt := time.Now().UTC()
-	if err := persistDeploymentResult(database.DB, deployID, deploymentResult{
+	if err := recordDeploymentResult(deployID, deploymentResult{
 		status: status, output: output, failureReason: failureReason,
 		metadata: &deploymentMetadata{commitHash: commitHash, commitMessage: commitMessage, commitAuthor: commitAuthor, branch: branch},
 	}, finishedAt); err != nil {

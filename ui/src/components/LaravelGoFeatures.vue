@@ -1,6 +1,6 @@
 <template>
   <SkeletonLoader v-if="loading" type="card" aria-label="Loading Laravel features" />
-  <LaravelFeaturesCard v-else-if="controls.length" :title="rust ? 'Laravel (Rust) Features' : 'Laravel (Go) Features'" :features="controls" @toggle="toggle" @check="checkScheduler" @configure="showQueueModal=true" />
+  <LaravelFeaturesCard v-else-if="controls.length" :title="rust ? 'Laravel (Rust) Features' : 'Laravel (Go) Features'" :features="controls" @toggle="toggle" @check="checkScheduler" />
   <QueueWorkerModal v-model="showQueueModal" :site-id="siteId" :app-type="rust ? 'rust' : 'go'"
     :enabled="state.queue_worker_enabled" :config="state.queue_worker_config" :environment-connection="state.queue_connection" @settled="workerSaved" />
 </template>
@@ -17,7 +17,7 @@ import SkeletonLoader from './SkeletonLoader.vue';
 import QueueWorkerModal from './QueueWorkerModal.vue';
 
 const props = defineProps<{ siteId: string; deploymentStatus?: string; rust?: boolean; initialFeatures?: CompiledLaravelFeatures }>();
-const emit = defineEmits<{ changed: [] }>();
+const emit = defineEmits<{ changed: [feature?: LaravelFeatureId] }>();
 const { confirm } = useConfirm();
 const { addToast } = useToast();
 const state = ref<CompiledLaravelFeatures>({});
@@ -86,7 +86,6 @@ const controls = computed<LaravelFeatureControl[]>(() => {
   add('queueWorker', 'Queue Worker', (features.queue_worker_supported ?? features.queue_worker_available) || !!features.queue_worker_setup,
     features.queue_worker_enabled || !!features.queue_worker_setup);
   const worker = list.find(item => item.id === 'queueWorker');
-  if(worker) worker.configurable=!!(features.queue_worker_supported??features.queue_worker_available)&&!features.queue_worker_setup;
   if (worker && features.queue_worker_setup) {
     worker.description = features.queue_worker_setup === 'pending'
       ? 'Queue worker setup is still being checked.'
@@ -158,7 +157,7 @@ async function toggle(feature: LaravelFeatureId, enabled: boolean) {
       ? `Site ${enabled ? 'put into maintenance mode' : 'brought back online'}`
       : `${control.label} ${enabled ? 'enabled' : 'disabled'}`, 'success');
     if (feature === 'scheduler' && !enabled) notifySchedulerReady = false;
-    emit('changed');
+    emit('changed', feature);
   } catch (failure) {
     if (current()) addToast(apiErrorMessage(failure, 'Could not change this Laravel feature. Try again.'), 'error');
   } finally {

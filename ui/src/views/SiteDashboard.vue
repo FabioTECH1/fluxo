@@ -89,12 +89,14 @@ const canDeploy = computed(() => site.value?.app_type !== 'wordpress' || !!site.
 const failureReason = computed(() => unresolvedFailure.value?.failure_reason?.trim() || 'The deployment command exited unsuccessfully.');
 const failureOutput = computed(() => unresolvedFailure.value?.output?.trim() || failureReason.value);
 
+let statusRead = 0;
 const fetchStatuses = async () => {
-  if (!id.value) return;
+  const requested = id.value;
+  if (!requested) return;
+  const read = ++statusRead;
   try {
-    const requested = id.value;
     const data = await apiClient.getSiteFeatures(requested);
-    if (id.value !== requested) return;
+    if (id.value !== requested || read !== statusRead) return;
     nightwatchEnabled.value = data.nightwatch_enabled || false;
     siteUp.value = !data.in_maintenance;
   } catch (e) {}

@@ -5,12 +5,13 @@ import { stripTypeScriptTypes } from 'node:module';
 import * as vue from 'vue';
 import * as vueRouter from 'vue-router';
 import { parse, compileScript } from '@vue/compiler-sfc';
+import { EyeIcon, EyeSlashIcon } from '@heroicons/vue/24/outline';
 import * as validation from '../src/types/siteNetwork.ts';
 import { certificateHostnames, normalizeDomainInput, classifyWWWDomain, wwwRedirectSummary } from '../src/types/domain.ts';
 let sequence = 0;
 async function load(source, bindings = {}) {
   const key = `networkTest${++sequence}`;
-  globalThis[key] = { vue, ...bindings };
+  globalThis[key] = { vue, '@heroicons/vue/24/outline': { EyeIcon, EyeSlashIcon }, ...bindings };
   const js = stripTypeScriptTypes(source).replace(/^import ([^;\n]+?) from ['"]([^'"]+)['"];?$/gm, (_, names, path) => {
     if (path.endsWith('/apiError')) return `import ${names} from ${JSON.stringify(new URL('../src/utils/apiError.ts', import.meta.url).href)};`;
     assert.ok(path in globalThis[key], path);
@@ -239,6 +240,24 @@ test('actual demo fetch interceptor admits only scoped simulated mutations and f
   const system = await request('/api/v1/server/system/security-updates', 'PUT', { enabled: false }); assert.equal(system.status, 200); assert.equal((await system.json()).state, 'disabled');
   const discovery = await request('/api/v1/server/nginx/updates/check', 'POST', {}); assert.equal(discovery.status, 200); assert.equal((await discovery.json()).snapshot.state, 'update_available');
   const wrongNotice = await request('/api/v1/server/nginx/updates/notices/dismiss', 'POST', { identity: 'old' }); assert.equal(wrongNotice.status, 409);
+  const notifications = '/api/v1/settings/notifications';
+  const { channels } = await (await request(notifications)).json();
+  const slack = channels.find(channel => channel.channel === 'slack');
+  assert.equal(slack.secret_set, true);
+  assert.equal(slack.enabled, true);
+  assert.equal(channels.filter(channel => channel.secret_set).length, 1);
+  const notification = notifications + '/slack';
+  const webhook = 'https://hooks.slack.com/services/T123/B456/sample-secret';
+  const saved = await request(notification, 'PUT', { revision: slack.revision, enabled: false, secret: webhook });
+  assert.equal(saved.status, 200);
+  const channel = await saved.json();
+  assert.equal(channel.secret_set, true);
+  assert.equal(channel.enabled, false);
+  assert.doesNotMatch(JSON.stringify(channel), /sample-secret/);
+  const toggled = await request(notification, 'PUT', { revision: channel.revision, enabled: true });
+  assert.equal((await toggled.json()).enabled, true);
+  const sent = await request(notification + '/test', 'POST');
+  assert.deepEqual(await sent.json(), { simulated: true });
   const restricted = await request('/api/v1/sites/1', 'PUT', { domain: 'unapproved.example' }); assert.equal(restricted.status, 403); assert.equal(blocked, 1); assert.equal(escaped, 0);
 });
 

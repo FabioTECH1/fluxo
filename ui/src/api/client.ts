@@ -1,3 +1,4 @@
+import type { NotificationChannel, NotificationChannelUpdate, NotificationDestination, NotificationSettings } from '../types/deploymentNotifications';
 import { APIError } from '../utils/apiError';
 import type { SiteNetworkState, SiteRedirect } from '../types/siteNetwork';
 import { router } from '../router';
@@ -304,6 +305,12 @@ export const apiClient = {
     async getSites(bypassCache = false) { return fetchCurrentSiteData('/api/v1/sites', bypassCache); },
     async getPhpVersions(bypassCache = false) { return cachedFetch('/api/v1/server/php', { bypassCache, useCache: true }); },
     async getSettings(bypassCache = false) { return cachedFetch('/api/v1/settings', { bypassCache, useCache: true }); },
+    getNotificationSettings: (): Promise<NotificationSettings> =>
+        cachedFetch('/api/v1/settings/notifications', { useCache: false }),
+    saveNotificationChannel: (channel: NotificationChannel, update: NotificationChannelUpdate): Promise<NotificationDestination> =>
+        cachedFetch(`/api/v1/settings/notifications/${channel}`, { method: 'PUT', body: JSON.stringify(update) }),
+    testNotificationChannel: (channel: NotificationChannel) =>
+        cachedFetch(`/api/v1/settings/notifications/${channel}/test`, { method: 'POST', signal: AbortSignal.timeout(17000) }),
     async getPanelDomain(bypassCache = false) {
         return cachedFetch('/api/v1/settings/panel-domain', { bypassCache, useCache: true });
     },

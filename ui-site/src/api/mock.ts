@@ -1,3 +1,4 @@
+import type { NotificationDestination, NotificationSettings } from '@fluxo/types/deploymentNotifications'
 import { protectionPasswordError, protectionUsernameError, redirectDestinationError, redirectSourceError } from '@fluxo/types/siteNetwork';
 import { certificateHostnames } from '@fluxo/types/domain';
 import { demoGitHubSiteAccess } from './githubAccessDemo';
@@ -327,6 +328,15 @@ export const mockActivity = [
 ]
 
 export const mockPhpVersions = ['8.3', '8.4', '8.5']
+
+const mockNotifications: NotificationSettings = {
+  channels: [
+    { channel: 'telegram', enabled: false, secret_set: false, revision: 0 },
+    { channel: 'slack', enabled: true, secret_set: true, revision: 1 },
+    { channel: 'discord', enabled: false, secret_set: false, revision: 0 },
+    { channel: 'email', enabled: false, secret_set: false, revision: 0 },
+  ],
+}
 
 export const mockSettings = {
   default_php: '8.4',
@@ -1625,6 +1635,30 @@ export class MockApiClient {
         }
       }
       return {}
+    }
+
+    if (pathname === '/api/v1/settings/notifications' && method === 'GET') return mockNotifications
+    const notificationRoute = pathname.match(/^\/api\/v1\/settings\/notifications\/(telegram|slack|discord|email)(\/test)?$/)
+    if (notificationRoute) {
+      const current = mockNotifications.channels.find(channel => channel.channel === notificationRoute[1])!
+      if (method === 'POST' && notificationRoute[2]) return { simulated: true }
+      if (method === 'PUT' && !notificationRoute[2]) {
+        const next: NotificationDestination = {
+          channel: current.channel, enabled: Boolean(body?.enabled),
+          secret_set: current.secret_set || Boolean(body?.secret), revision: current.revision + 1,
+        }
+        if (current.channel === 'telegram') next.chat_id = body?.chat_id
+        if (current.channel === 'email') {
+          next.smtp_host = body?.smtp_host
+          next.smtp_port = body?.smtp_port
+          next.smtp_tls = body?.smtp_tls
+          next.username = body?.username
+          next.from = body?.from
+          next.recipients = body?.recipients
+        }
+        Object.assign(current, next)
+        return next
+      }
     }
 
     if (pathname.startsWith('/api/v1/settings')) {

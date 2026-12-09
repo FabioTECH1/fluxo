@@ -1,6 +1,12 @@
 <template>
   <span ref="triggerContainer" class="inline-flex">
+    <AppButton v-if="triggerLabel" variant="secondary" size="sm" class="w-full justify-center"
+      :disabled="disabled" :loading="loading" :aria-label="ariaLabel" :aria-expanded="open"
+      :aria-busy="loading" aria-haspopup="menu" @click="toggle">
+      {{ triggerLabel }}
+    </AppButton>
     <button
+      v-else
       type="button"
       class="inline-flex h-8 w-8 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-wait disabled:opacity-60 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
       :disabled="disabled || loading"
@@ -52,6 +58,7 @@
 
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import AppButton from './AppButton.vue';
 
 interface MenuItem {
   id: string;
@@ -63,6 +70,7 @@ interface MenuItem {
 const props = withDefaults(defineProps<{
   items: MenuItem[];
   ariaLabel?: string;
+  triggerLabel?: string;
   width?: number;
   disabled?: boolean;
   loading?: boolean;

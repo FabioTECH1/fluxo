@@ -1,6 +1,9 @@
 package database
 
-import "context"
+import (
+	"context"
+	"database/sql"
+)
 
 // ClaimPendingDeployment serializes deployment admission with the reciprocal
 // Octane enable claim. SQLite evaluates the pending-runtime check in the same
@@ -39,10 +42,11 @@ func ClaimPendingDeploymentContext(ctx context.Context, deployID int64, siteID i
 // InterruptRunningDeployments records restart detection without inventing an
 // execution finish. The previous process's actual terminal time is unknown.
 func InterruptRunningDeployments() error {
-	_, err := DB.Exec(`UPDATE deployments
-		SET status = 'failed', output = 'Deployment was interrupted by a server restart.',
-			failure_reason = 'Deployment was interrupted by a server restart.',
-			finished_at = NULL, updated_at = CURRENT_TIMESTAMP
-		WHERE status = 'running'`)
-	return err
+	return RecordFailureWithAlerts(DB, func(tx *sql.Tx) ([]string, error) {
+		return failedRecordIDs(tx.Query(`UPDATE deployments
+			SET status = 'failed', output = 'Deployment was interrupted by a server restart.',
+				failure_reason = 'Deployment was interrupted by a server restart.',
+				finished_at = NULL, updated_at = CURRENT_TIMESTAMP
+			WHERE status = 'running' RETURNING id`))
+	}, QueueDeploymentFailure)
 }

@@ -64,9 +64,9 @@ connection settings. The modal's connection-change notice doesn't require a
 separate acknowledgement, but setup can refuse an unavailable or unsupported
 connection.
 
-1. Enable **Queue Worker**, or select **Configure** for an enabled Go or Rust
-   worker. For PHP, open **Processes > Background Processes** and select
-   **Configure worker** from the managed worker's action menu.
+1. To start a worker, turn on **Queue Worker** in the site overview. To edit an
+   existing worker, open **Processes > Background Processes** and select
+   **Configure worker** from the worker's action menu.
 2. Select **Queue connection** and review the displayed `QUEUE_CONNECTION`
    change. All three languages offer Database, Redis, and Amazon SQS. PHP also
    supports Beanstalkd and custom connection names.

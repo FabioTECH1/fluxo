@@ -210,6 +210,7 @@ import StatusBadge from '../../components/StatusBadge.vue';
 import AddDaemonModal from '../AddDaemonModal.vue';
 import AddCronModal from '../AddCronModal.vue';
 import { siteTypeLabel } from '../../utils/sitePresentation';
+import type { LaravelFeatureId } from '../../utils/laravelFeatures';
 import { deploymentTitle } from '../../utils/deploymentPresentation';
 
 const route = useRoute();
@@ -352,7 +353,8 @@ const frequencyLabel = (expr: string) => {
   return map[expr] || '';
 };
 
-const refreshGoProcesses = () => {
+const refreshGoProcesses = (feature?: LaravelFeatureId) => {
+  if (feature === 'maintenance') refreshStatuses();
   void Promise.allSettled([fetchDaemons(), fetchCrons(), fetchActivity()]);
 };
 const fetchSiteAndFeatures = async (prefetchCompiled = false) => {

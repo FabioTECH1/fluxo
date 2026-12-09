@@ -256,6 +256,106 @@ test('actual overview uses the extracted PHP controller and resets it when switc
   assert.doesNotMatch(h.text(), /Laravel \(PHP\) Features|Laravel v12.2.0/);
 });
 
+test('Go maintenance updates the site header without a reload', async t => {
+  const staleHeader = deferred();
+  let inMaintenance = false;
+  let holdInitialHeaderRead = true;
+  let rejectToggle = false;
+  const site = { id: 7, domain: 'go.test', app_type: 'laravel-go' };
+  const api = {
+    getSite: async () => site,
+    getSiteFeatures: async (_id, bypassCache) =>
+      holdInitialHeaderRead && !bypassCache
+        ? staleHeader.promise
+        : { ...core(), in_maintenance: inMaintenance },
+    toggleSiteMaintenance: async (id, enabled) => {
+      assert.equal(id, '7');
+      if (rejectToggle) throw new Error('Maintenance command failed');
+      inMaintenance = enabled;
+      holdInitialHeaderRead = false;
+    },
+    getSiteDeployments: async () => ({ data: [] }),
+    getSiteDaemons: async () => [],
+    getSiteCrons: async () => [],
+    getSiteActivity: async () => ({ items: [] }),
+    getMetrics: async () => ({}),
+  };
+  const toast = { useToast: () => ({ addToast() {} }) };
+  const confirmation = { useConfirm: () => ({ confirm: async () => true }) };
+  const Toggle = (await import(await loadVue(new URL('../src/components/ToggleSwitch.vue', import.meta.url)))).default;
+  const Card = await component('components/LaravelFeaturesCard.vue', {
+    './ToggleSwitch.vue': Toggle, './AppButton.vue': appButton,
+  });
+  const Go = await component('components/LaravelGoFeatures.vue', {
+    '../api/client': { apiClient: api }, './LaravelFeaturesCard.vue': Card,
+    './SkeletonLoader.vue': box, './QueueWorkerModal.vue': box,
+    '../composables/useToast': toast, '../composables/useConfirm': confirmation,
+  });
+  const php = await load(source, {
+    '../api/client': { apiClient: api },
+    './useToast': toast, './useConfirm': confirmation,
+  });
+  const Overview = await component('views/site/SiteOverview.vue', {
+    '../../api/client': { apiClient: api },
+    '../../composables/useLaravelPHPFeatures': php,
+    '../../composables/useToast': toast,
+    '../../composables/useWebSocket': { useWebSocket: () => ({ logs: vue.ref([]), connect() {}, disconnect() {} }) },
+    '../../components/StickySection.vue': box, '../../components/WordPressCronCard.vue': box,
+    '../../components/LaravelGoFeatures.vue': Go, '../../components/LaravelPHPFeatures.vue': box,
+    '../../components/SkeletonLoader.vue': box, '../../components/StatusBadge.vue': box,
+    '../AddDaemonModal.vue': box, '../AddCronModal.vue': box,
+  });
+  const Dashboard = await component('views/SiteDashboard.vue', {
+    pinia: { storeToRefs: store => store },
+    '../api/client': { apiClient: api },
+    '../stores/site': { useSiteStore: () => ({ activeSite: vue.ref(site), fetchSite: api.getSite }) },
+    '../stores/deployments': { useDeploymentsStore: () => ({
+      deploying: vue.ref(false), latestStatus: vue.ref(''), deploySignal: vue.ref(0), unresolvedFailure: vue.ref(null),
+    }) },
+    '../composables/useConfirm': confirmation,
+    '../components/AppButton.vue': box, '../components/PersistentFailureBanner.vue': box, '../components/SiteSwitcher.vue': box,
+  });
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{
+      path: '/sites/:id', component: Dashboard, children: [
+        { path: 'overview', component: Overview },
+        { path: ':section', component: box },
+      ],
+    }],
+  });
+  await router.push('/sites/7/overview');
+  const h = host();
+  const app = h.renderer.createApp({ render: () => vue.h(RouterView) });
+  app.use(router);
+  app.mount(h.root);
+  t.after(() => app.unmount());
+  await settle();
+
+  const badge = label => h.find(node => node.type === '#text' && node.text.trim() === label);
+  const toggleMaintenance = async () => {
+    h.find(node => node.props.role === 'switch' && node.props['aria-label'] === 'Maintenance mode').props.onClick();
+    await settle();
+  };
+
+  assert.ok(badge('Active'));
+  await toggleMaintenance();
+  assert.ok(badge('Maintenance'), 'the header updates when the Go toggle succeeds');
+
+  staleHeader.resolve({ in_maintenance: false });
+  await settle();
+  assert.ok(badge('Maintenance'), 'an older status response cannot undo the change');
+
+  rejectToggle = true;
+  await toggleMaintenance();
+  assert.ok(badge('Maintenance'), 'a failed toggle preserves the header state');
+
+  rejectToggle = false;
+  await toggleMaintenance();
+  assert.ok(badge('Active'), 'disabling maintenance restores the Active badge');
+  assert.equal(router.currentRoute.value.path, '/sites/7/overview');
+});
+
 async function goFixture(t, initial = core(), rust = false, options = {}) {
   let features = {queue_connection:'database',...initial}, approval = true;
   const calls = [], confirmations = [], toasts = [], changed = [];
@@ -318,6 +418,9 @@ test('Go and PHP render identical core feature rows without routine helper text'
   }));
   assert.deepEqual(rows(go.h),rows(h));
   assert.deepEqual(rows(go.h).map(row=>row.label),['Scheduler','Queue Worker','Maintenance mode']);
+  php.state({ ...core(), queue_worker_enabled: true });
+  await php.flow.fetchFeatures(); await settle();
+  assert.equal(h.button('Configure worker'), undefined);
 });
 
 test('Go cancellation keeps state unchanged and blocks duplicate actions during confirmation',async t=>{
@@ -1031,13 +1134,62 @@ test('queue reads and saves from a previous site cannot alter the new modal or d
   assert.deepEqual(f.toasts,[]);assert.deepEqual(f.changed,[]);
 });
 
+async function workerSettingsInProcesses(t, { siteId, managedKind, api, toasts }) {
+  const previousWindow = globalThis.window;
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  let app;
+  t.after(() => {
+    app?.unmount();
+    globalThis.window = previousWindow;
+  });
+  const client = {
+    ...api,
+    getSiteDaemons: async () => [{
+      id: 1, site_id: Number(siteId), managed_kind: managedKind,
+      name: 'Queue Worker', command: 'queue:work', directory: '/home/fluxo/app', status: 'running',
+    }],
+  };
+  const Queue = await queueModal(client, toasts);
+  const Processes = await component('views/site/SiteProcessesDaemons.vue', {
+    '../../api/client': { apiClient: client },
+    '../../composables/useToast': { useToast: () => ({ addToast: (...args) => toasts.push(args) }) },
+    '../../composables/useConfirm': { useConfirm: () => ({ confirm: async () => true }) },
+    '../../components/QueueWorkerModal.vue': Queue,
+    '../AddDaemonModal.vue': box, '../../components/BaseModal.vue': box,
+    '../../components/AppButton.vue': box, '../../components/ToggleSwitch.vue': box,
+  });
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/sites/:id/processes/daemons', component: Processes }],
+  });
+  await router.push(`/sites/${siteId}/processes/daemons`);
+  const h = host();
+  app = h.renderer.createApp({ render: () => vue.h(RouterView) });
+  app.use(router);
+  app.mount(h.root);
+  await settle();
+  h.button('···').props.onClick();
+  await settle();
+  h.button('Configure worker').props.onClick();
+  await settle();
+  assert.match(h.text(), /Configure Queue Worker/);
+  return h;
+}
+
 for (const connection of ['database','redis','sqs']) {
   test(`PHP queue modal names the ${connection} env change and retains its worker settings`,async t=>{
     const calls=[],toasts=[];
-    const Queue=await queueModal({toggleSiteQueueWorker:async(...args)=>calls.push(args)},toasts);
-    const h=host(),props=vue.reactive({modelValue:true,siteId:'4',enabled:true,config:{connection:'redis',processes:2,queues:'high,default',tries:5}});
-    const app=h.renderer.createApp({render:()=>vue.h(Queue,{...props,'onUpdate:modelValue':value=>props.modelValue=value})});
-    app.mount(h.root);t.after(()=>app.unmount());await settle();selectQueue(h,connection);await settle();
+    const h = await workerSettingsInProcesses(t, {
+      siteId: '4', managedKind: 'laravel_queue', toasts,
+      api: {
+        getSiteFeatures: async () => ({
+          queue_worker_enabled: true,
+          queue_worker_config: { connection: 'redis', processes: 2, queues: 'high,default', tries: 5 },
+        }),
+        toggleSiteQueueWorker: async (...args) => calls.push(args),
+      },
+    });
+    selectQueue(h,connection); await settle();
     assert.match(h.text(),new RegExp(`QUEUE_CONNECTION=${connection}.*in your.*\\.env.*restart the worker`));
     assert.doesNotMatch(h.text(),/Your app will restart/);
     assert.ok(h.find(n=>n.props.id==='queue-worker-processes'));
@@ -1053,24 +1205,26 @@ for(const rust of [false,true]) {
  test(`${rust?'Rust':'Go'} shares queue settings controls and reopens the saved configuration`,async t=>{
   const saved=nativeSettings('redis',{queues:'high,default',concurrency:3,sleep_seconds:2,max_jobs:500,max_time_seconds:1200});
   const f=await goFixture(t,{queue_worker_supported:true,queue_worker_available:true,queue_worker_enabled:true,queue_connection:'redis',queue_worker_config:saved},rust);
-  f.h.button('Configure worker').props.onClick();await settle();
-  assert.match(f.h.text(),/Configure Queue Worker/);
-  const input=id=>f.h.find(n=>n.props.id===id);
+  assert.equal(f.h.button('Configure worker'), undefined);
+  const h = await workerSettingsInProcesses(t, {
+    siteId: '7', managedKind: rust ? 'laravel_rust_queue' : 'laravel_go_queue', api: f.api, toasts: f.toasts,
+  });
+  const input=id=>h.find(n=>n.props.id===id);
   const assign=(id,value)=>{const node=input(id);node[Object.getOwnPropertySymbols(node).find(key=>key.description==='_assign')](value);};
   assert.equal(input('queue-worker-queues').value,'high,default');
   assert.equal(input('queue-worker-concurrency').value,3);
   assert.equal(input('queue-worker-tries'),undefined);
   assert.equal(input('queue-worker-timeout'),undefined);
-  f.h.button('Advanced settings').props.onClick();await settle();
+  h.button('Advanced settings').props.onClick();await settle();
   assert.equal(input('queue-worker-max-jobs').value,500);
   assert.equal(input('queue-worker-max-time').value,1200);
   assert.equal(input('queue-worker-backoff'),undefined);
   assert.equal(input('queue-worker-memory'),undefined);
   assign('queue-worker-concurrency',0);await settle();
-  assert.equal(f.h.find(n=>n.props['data-start-worker']).props.disabled,true);
+  assert.equal(h.find(n=>n.props['data-start-worker']).props.disabled,true);
   assign('queue-worker-concurrency',4);assign('queue-worker-max-jobs',1000);await settle();
-  assert.equal(f.h.find(n=>n.props['data-start-worker']).props.disabled,false);
-  await f.saveQueue();
+  assert.equal(h.find(n=>n.props['data-start-worker']).props.disabled,false);
+  h.find(n=>n.props['data-start-worker']).props.onClick(); await settle();
   assert.deepEqual(f.calls.find(([kind])=>kind==='QueueWorker'),['QueueWorker','7',true,{...saved,concurrency:4,max_jobs:1000}]);
   assert.deepEqual(f.toasts,[['Queue Worker updated','success']]);
  });

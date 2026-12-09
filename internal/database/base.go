@@ -182,7 +182,7 @@ func InitBaseDB(path string) (resultErr error) {
 	if networkErr != nil {
 		return networkErr
 	}
-	if _, networkErr = networkTx.Exec(SiteNetworkSchema + WordPressCronSchema + GoToolchainSchema + GoDeploymentSchema + NativeQueueSchema + RustToolchainSchema); networkErr != nil {
+	if _, networkErr = networkTx.Exec(SiteNetworkSchema + WordPressCronSchema + GoToolchainSchema + GoDeploymentSchema + NativeQueueSchema + RustToolchainSchema + NotificationSchema); networkErr != nil {
 		networkTx.Rollback()
 		return networkErr
 	}
@@ -278,5 +278,5 @@ func ValidateBaseSecrets() error {
 			return err
 		}
 	}
-	return nil
+	return ValidateNotificationSecrets(context.Background(), tx, config.DecryptSecret)
 }

@@ -27,6 +27,7 @@ import StorageBackups from '../views/StorageBackups.vue';
 import Settings from '../views/Settings.vue';
 import SettingsGeneral from '../views/SettingsGeneral.vue';
 import SettingsSourceControl from '../views/SettingsSourceControl.vue';
+import SettingsNotifications from '../views/SettingsNotifications.vue';
 import SettingsSSHKeys from '../views/SettingsSSHKeys.vue';
 import SettingsNetwork from '../views/SettingsNetwork.vue';
 import SiteDashboard from '../views/SiteDashboard.vue';
@@ -150,6 +151,7 @@ const routes = [
       { path: '', redirect: '/settings/general' },
       { path: 'general', component: SettingsGeneral, meta: { title: 'Settings' } },
       { path: 'source-control', component: SettingsSourceControl, meta: { title: 'Source Control' } },
+      { path: 'notifications', component: SettingsNotifications, meta: { title: 'Notifications' } },
       { path: 'ssh-keys', component: SettingsSSHKeys, meta: { title: 'SSH Keys' } },
       { path: 'system', component: SettingsSystem, meta: { title: 'System' } },
       { path: 'network', component: SettingsNetwork, meta: { title: 'Firewall' } },

@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -62,5 +63,11 @@ func HasEncryptedSecrets() (bool, error) {
 			return true, nil
 		}
 	}
-	return false, nil
+	absent, err := absentNotificationSchema(context.Background(), DB)
+	if err != nil || absent {
+		return false, err
+	}
+	var found bool
+	err = DB.QueryRow("SELECT EXISTS(SELECT 1 FROM notification_channels WHERE secret != '')").Scan(&found)
+	return found, err
 }

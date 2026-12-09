@@ -31,6 +31,7 @@ import StorageBackups from '@fluxo/views/StorageBackups.vue'
 import FluxoSettings from '@fluxo/views/Settings.vue'
 import SettingsGeneral from '@fluxo/views/SettingsGeneral.vue'
 import SettingsSourceControl from '@fluxo/views/SettingsSourceControl.vue'
+import SettingsNotifications from '@fluxo/views/SettingsNotifications.vue'
 import SettingsSSHKeys from '@fluxo/views/SettingsSSHKeys.vue'
 import SettingsNetwork from '@fluxo/views/SettingsNetwork.vue'
 import SiteDashboard from '@fluxo/views/SiteDashboard.vue'
@@ -190,6 +191,7 @@ export const demoRouter = createRouter({
             { path: '', redirect: '/settings/general' },
             { path: 'general', component: SettingsGeneral, meta: { title: 'Settings' } },
             { path: 'source-control', component: SettingsSourceControl, meta: { title: 'Source Control' } },
+            { path: 'notifications', component: SettingsNotifications, meta: { title: 'Notifications' } },
             { path: 'ssh-keys', component: SettingsSSHKeys, meta: { title: 'SSH Keys' } },
             { path: 'system', component: SettingsSystem, meta: { title: 'System' } },
       { path: 'network', component: SettingsNetwork, meta: { title: 'Firewall' } },

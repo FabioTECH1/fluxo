@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"fluxo/internal/config"
+	"fluxo/internal/database"
 	"fluxo/internal/services/executiondomain"
 	"fluxo/internal/services/packages"
 	"golang.org/x/crypto/bcrypt"
@@ -369,6 +370,11 @@ func checkSecrets(ctx context.Context, q queryer, key []byte) error {
 		if err != nil {
 			return err
 		}
+	}
+	if err := database.ValidateNotificationSecrets(ctx, q, func(secret string) (string, error) {
+		return config.DecryptSecretWithKey(secret, key)
+	}); err != nil {
+		return err
 	}
 	rows, err := q.QueryContext(ctx, "SELECT username,token_hash FROM users")
 	if err != nil {

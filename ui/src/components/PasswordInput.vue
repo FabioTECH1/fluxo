@@ -9,7 +9,9 @@
       :maxlength="maxlength"
       :autocomplete="autocomplete"
       :disabled="disabled"
-      class="w-full rounded-lg border border-gray-200 py-2 pl-3 pr-28 font-mono text-sm transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+      :aria-describedby="describedBy"
+      :class="allowGenerate ? 'pr-28' : 'pr-10'"
+      class="w-full rounded-lg border border-gray-200 py-2 pl-3 font-mono text-sm transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
       :placeholder="placeholder"
     >
     <div class="absolute inset-y-0 right-0 flex items-center gap-1 pr-2">
@@ -26,16 +28,18 @@
         type="button"
         :disabled="disabled"
         class="text-gray-400 hover:text-gray-600 disabled:opacity-50 dark:text-gray-500 dark:hover:text-gray-300"
-        :aria-label="showPassword ? 'Hide password' : 'Show password'"
+        :aria-label="showPassword ? `Hide ${secretName}` : `Show ${secretName}`"
         @click="showPassword = !showPassword"
       >
-        <span class="text-lg leading-none">{{ showPassword ? '🙈' : '👁' }}</span>
+        <EyeSlashIcon v-if="showPassword" class="size-5" aria-hidden="true" />
+        <EyeIcon v-else class="size-5" aria-hidden="true" />
       </button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { EyeIcon, EyeSlashIcon } from '@heroicons/vue/24/outline';
 import { ref, watch } from 'vue';
 
 const props = withDefaults(defineProps<{
@@ -45,6 +49,8 @@ const props = withDefaults(defineProps<{
   maxlength?: number;
   autocomplete?: string;
   placeholder?: string;
+  describedBy?: string;
+  secretName?: string;
   disabled?: boolean;
   allowGenerate?: boolean;
   generatedLength?: number;
@@ -55,6 +61,7 @@ const props = withDefaults(defineProps<{
   maxlength: 256,
   autocomplete: 'new-password',
   placeholder: 'Enter a password or click Generate',
+  secretName: 'password',
   disabled: false,
   allowGenerate: true,
   generatedLength: 20,

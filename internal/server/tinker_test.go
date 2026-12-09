@@ -25,7 +25,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func TestTinkerOrigin(t *testing.T) {
+func TestSameOriginPanelRequest(t *testing.T) {
 	for _, tc := range []struct {
 		origin, host, remote, forwarded string
 		tls, valid                      bool
@@ -47,7 +47,7 @@ func TestTinkerOrigin(t *testing.T) {
 		if !tc.tls {
 			r.TLS = nil
 		}
-		if got := tinkerOrigin(r) != ""; got != tc.valid {
+		if got := sameOriginPanelRequest(r) != ""; got != tc.valid {
 			t.Errorf("%+v: got %v", tc, got)
 		}
 	}

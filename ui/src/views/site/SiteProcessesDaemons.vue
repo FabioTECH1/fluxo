@@ -44,7 +44,8 @@
           <div class="relative shrink-0">
             <button @click="toggleMenu(d.id)" class="px-2.5 py-1 text-xs text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 font-medium transition-colors">···</button>
             <div v-if="openMenu === d.id" class="absolute right-0 mt-1 w-36 bg-white dark:bg-gray-900 rounded-lg shadow-lg border border-gray-200 dark:border-gray-700 py-1 z-10">
-              <button v-if="d.managed_kind === 'laravel_queue'" @click="configureQueueWorker(); openMenu = null" class="flex items-center gap-2 w-full px-3 py-1.5 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30">Configure worker</button>
+              <button v-if="queueWorkerTypes.has(d.managed_kind) && !d.status?.startsWith('rust_setup_')"
+                @click="configureQueueWorker(d); openMenu = null" class="flex items-center gap-2 w-full px-3 py-1.5 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30">Configure worker</button>
               <button v-if="!isDaemonRunning(d) && d.status !== 'degraded'" @click="startDaemon(d.id); openMenu = null" class="flex items-center gap-2 w-full px-3 py-1.5 text-sm text-green-600 dark:text-green-400 hover:bg-green-50 dark:hover:bg-green-900/30">Start</button>
               <button v-if="isDaemonRunning(d) || d.status === 'degraded'" @click="stopDaemon(d.id); openMenu = null" class="flex items-center gap-2 w-full px-3 py-1.5 text-sm text-yellow-600 dark:text-yellow-400 hover:bg-yellow-50 dark:hover:bg-yellow-900/30">Stop</button>
               <button v-if="isDaemonRunning(d) || d.status === 'degraded'" @click="restartDaemon(d.id); openMenu = null" class="flex items-center gap-2 w-full px-3 py-1.5 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800">Restart</button>
@@ -57,8 +58,9 @@
     </div>
 
     <AddDaemonModal v-model="showAddModal" :site-id="siteId" @created="onCreated" />
-    <QueueWorkerModal v-model="showQueueWorkerModal" :site-id="siteId" :enabled="true"
-      :config="queueWorkerConfig" :custom-queue-workers="customQueueWorkers" @saved="onQueueWorkerSaved" />
+    <QueueWorkerModal v-model="showQueueWorkerModal" :site-id="siteId" :enabled="true" :app-type="queueWorkerAppType"
+      :config="queueWorkerConfig" :environment-connection="queueWorkerConnection" :custom-queue-workers="customQueueWorkers"
+      @settled="refreshQueueWorker" @saved="queueWorkerAppType === 'php' && refreshQueueWorker()" />
 
     <BaseModal v-model="showLogs" :title="'Logs: ' + logTitle" max-width="max-w-3xl">
       <template #footer>
@@ -97,8 +99,17 @@ const showQueueWorkerModal = ref(false);
 const logTitle = ref('');
 const logLines = ref<string[]>([]);
 const updatingPolicy = ref<number | null>(null);
+type QueueWorkerAppType = 'php' | 'go' | 'rust';
+const queueWorkerTypes = new Map<string, QueueWorkerAppType>([
+  ['laravel_queue', 'php'],
+  ['laravel_go_queue', 'go'],
+  ['laravel_rust_queue', 'rust'],
+]);
+const queueWorkerAppType = ref<QueueWorkerAppType>('php');
 const queueWorkerConfig = ref<Record<string, any>>({});
+const queueWorkerConnection = ref('');
 const customQueueWorkers = ref(0);
+let queueWorkerRead = 0;
 
 const isDaemonRunning = (daemon: any) => daemon.status === 'active' || daemon.status === 'running';
 
@@ -168,24 +179,40 @@ const viewLogs = async (d: any) => {
   } catch (e) { logLines.value = []; }
 };
 
-const configureQueueWorker = async () => {
+const configureQueueWorker = async (daemon: { site_id: number; managed_kind: string }) => {
+  const appType = queueWorkerTypes.get(daemon.managed_kind);
+  const requestedSite = siteId;
+  if (!appType || String(daemon.site_id) !== requestedSite) return;
+
+  const read = ++queueWorkerRead;
+  const current = () => read === queueWorkerRead && route.params.id === requestedSite;
   try {
-    const features = await apiClient.getSiteFeatures(siteId, true);
-    if (!features.queue_worker_enabled) {
+    const features = await apiClient.getSiteFeatures(requestedSite, true);
+    if (!current()) return;
+    if (!features.queue_worker_enabled || features.queue_worker_setup) {
       addToast('Queue Worker is no longer enabled', 'error');
       await fetchDaemons(true, true);
       return;
     }
+    if (appType !== 'php' && !(features.queue_worker_supported ?? features.queue_worker_available)) {
+      addToast('Deploy an app that supports queue workers to change these settings.', 'error');
+      return;
+    }
+    queueWorkerAppType.value = appType;
     queueWorkerConfig.value = features.queue_worker_config || {};
+    queueWorkerConnection.value = features.queue_connection || '';
     customQueueWorkers.value = Number(features.custom_queue_workers || 0);
     showQueueWorkerModal.value = true;
   } catch (e: any) {
-    addToast(apiErrorMessage(e, 'Failed to load Queue Worker settings'), 'error');
+    if (current()) addToast(apiErrorMessage(e, 'Failed to load Queue Worker settings'), 'error');
   }
 };
 
-const onQueueWorkerSaved = async () => {
-  await fetchDaemons(true, true);
+const refreshQueueWorker = () => fetchDaemons(true, true);
+
+const closeQueueWorker = () => {
+  queueWorkerRead++;
+  showQueueWorkerModal.value = false;
 };
 
 const deleteDaemon = async (id: number) => {
@@ -217,12 +244,16 @@ const removeClickListener = () => {
 
 onMounted(() => { fetchDaemons(true); addClickListener(); });
 onActivated(() => { fetchDaemons(true); addClickListener(); });
-onDeactivated(removeClickListener);
-onUnmounted(removeClickListener);
+const deactivate = () => {
+  removeClickListener();
+  closeQueueWorker();
+};
+onDeactivated(deactivate);
+onUnmounted(deactivate);
 
 watch(() => route.params.id, (newId) => {
   siteId = newId as string;
-  showQueueWorkerModal.value = false;
+  closeQueueWorker();
   fetchDaemons(true);
 });
 </script>
