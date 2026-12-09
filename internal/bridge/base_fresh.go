@@ -336,6 +336,9 @@ func initializeBaseFresh(ctx context.Context, dataDir, version string, initializ
 		if e != nil || len(staged) != 0 {
 			return empty, errors.New("incomplete fresh activation archive requires retained exact recovery evidence")
 		}
+		if err = scheduler.PrepareNoblePackageEvidence(ctx, dataDir); err != nil {
+			return empty, err
+		}
 		request.InstallerPrepared = func(plan executionActivation, raw []byte) error {
 			if err := validateFreshCreationPlan(plan); err != nil {
 				return err

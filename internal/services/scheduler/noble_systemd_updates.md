@@ -1,11 +1,10 @@
 # Noble systemd maintenance profiles
 
-The Noble cron and Cronie loader profiles accept the reviewed, coherent
+The Noble cron and Cronie loader profiles include the reviewed, coherent
 systemd package cohorts `255.4-1ubuntu8.18` and `255.4-1ubuntu8.19`.
 A selected cohort applies to both required NSS/PAM packages and every installed
-`systemd`, `libsystemd-shared`, `libsystemd0` and `libudev1` member. Mixed cohorts
-and unreviewed revisions remain unsupported. Other distributions keep their
-existing qualification rules.
+`systemd`, `libsystemd-shared`, `libsystemd0` and `libudev1` member. Every installed member must match its cohort.
+The built-in cohorts and the later revisions below apply to Noble.
 
 This change preserves the protected configuration, installed payload manifests,
 ELF dependency/resolution checks, live daemon mappings, identity-provider and
@@ -42,8 +41,11 @@ provide the public change record. Existing source assumptions are documented in
 
 ## Future revisions
 
-Package revision, coherent versions and local dpkg payload checks do not prove
-that unpublished code preserves the reviewed execution semantics. These two
-built-in cohorts do not certify `.20` or later revisions. Independently
-maintained profiles require an authenticated, bounded data contract; accepting
-all newer packages would instead change the vendor-code trust boundary.
+Later revisions in Noble's `255.4-1ubuntu8` series require a signed Ubuntu
+updates or security index, authentication of the exact package archive, and
+equality of its manifest with the installed manifest for every installed cohort
+member. The same rule covers the supported Noble glibc, PAM, libcap, and SELinux
+maintenance series. Qualification uses Ubuntu's maintenance archives as a
+source of trust for those releases. The native closure checks still run on the
+installed code and configuration. The reviewed .18 and .19 source results above
+apply to those exact revisions.

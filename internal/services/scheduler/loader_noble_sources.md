@@ -79,8 +79,8 @@ production gate.
 
 ## November 2026 Noble libc security update
 
-The current exact libc6 qualification pin is `2.39-0ubuntu8.12`; historical
-epoch digests and archives retain their original interpretation. Updated hosts
+This source review originally qualified `libc6` version `2.39-0ubuntu8.12`.
+Historical epoch digests and archives retain their original interpretation. Updated hosts
 require explicit old/new policy review and publication, not automatic policy
 equality bypass. Deleted old-library mappings continue to refuse qualification.
 

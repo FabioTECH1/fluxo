@@ -37,8 +37,8 @@ func TestPAMVendorVersionsNobleExactCohortsPreserveObservedInput(t *testing.T) {
 					installed["libc6"] = libcVersion
 					installed["libaudit1"] = "1:3.1.2-2.1build1.1"
 					before := maps.Clone(installed)
-					if err := validatePAMCandidateVendorVersions(profile, "", installed); err != nil {
-						t.Fatal("reviewed Noble package cohort refused", err)
+					if updates, err := validatePAMCandidateVendorVersions(profile, "", installed); err != nil || len(updates) != 0 {
+						t.Fatalf("reviewed Noble package cohort did not keep its built-in admission: %v %v", updates, err)
 					}
 					if !maps.Equal(before, installed) {
 						t.Fatal("qualification normalized actual installed versions")
@@ -49,12 +49,12 @@ func TestPAMVendorVersionsNobleExactCohortsPreserveObservedInput(t *testing.T) {
 	}
 }
 
-func TestPAMVendorVersionsNobleRejectsUnreviewedLibCRevisions(t *testing.T) {
-	for _, revision := range []string{"2.39-0ubuntu8.14", "2.39-0ubuntu8.130", "2.39-0ubuntu8.13+local"} {
+func TestPAMVendorVersionsNobleRejectsOutsideLibCMaintenanceLine(t *testing.T) {
+	for _, revision := range []string{"2.40-0ubuntu8.14", "2.39-0ubuntu9.14", "2.39-0ubuntu8.013", "2.39-0ubuntu8.14+local", "2.39-0ubuntu8.10000"} {
 		t.Run(revision, func(t *testing.T) {
 			installed := pamVersionTestInstalled(nobleLoaderPAMProfileID, "255.4-1ubuntu8.18")
 			installed["libc6"] = revision
-			err := validatePAMCandidateVendorVersions(nobleLoaderPAMProfileID, "", installed)
+			_, err := validatePAMCandidateVendorVersions(nobleLoaderPAMProfileID, "", installed)
 			if err == nil || !strings.Contains(err.Error(), revision) {
 				t.Fatalf("unreviewed libc6 revision accepted or missing from diagnostic: %v", err)
 			}
@@ -73,7 +73,7 @@ func TestPAMVendorVersionsNobleRejectsEveryMixedFamilyMember(t *testing.T) {
 				t.Run(profile+"/"+base+"/"+name, func(t *testing.T) {
 					installed := pamVersionTestInstalled(profile, base)
 					installed[name] = other
-					if err := validatePAMCandidateVendorVersions(profile, "", installed); err == nil {
+					if _, err := validatePAMCandidateVendorVersions(profile, "", installed); err == nil {
 						t.Fatalf("mixed cohort accepted: %s=%s, other members=%s", name, other, base)
 					}
 				})
@@ -82,9 +82,9 @@ func TestPAMVendorVersionsNobleRejectsEveryMixedFamilyMember(t *testing.T) {
 	}
 }
 
-func TestPAMVendorVersionsNobleDoesNotInferFutureOrSpoofedCompatibility(t *testing.T) {
+func TestPAMVendorVersionsNobleRefusesOutsideSystemdMaintenanceLine(t *testing.T) {
 	for _, revision := range []string{
-		"255.4-1ubuntu8.17", "255.4-1ubuntu8.20", "255.4-1ubuntu8.180", "255.4-1ubuntu8.190",
+		"255.4-1ubuntu8.17", "255.4-1ubuntu9.20",
 		"255.4-1ubuntu8.19.1", "255.4-1ubuntu8.19+local", "255.4-1ubuntu8.19~local",
 		"255.4-1ubuntu8.19 ", " 255.4-1ubuntu8.19", "255.4-1ubuntu8.019", "1:255.4-1ubuntu8.19",
 		"255.5-1ubuntu8.19", "256.4-1ubuntu8.19", "", "255.4-1ubuntu8.19\n",
@@ -92,13 +92,13 @@ func TestPAMVendorVersionsNobleDoesNotInferFutureOrSpoofedCompatibility(t *testi
 		t.Run(fmt.Sprintf("%q", revision), func(t *testing.T) {
 			for _, profile := range []string{nobleLoaderPAMProfileID, cronieLoaderPAMProfileID} {
 				installed := pamVersionTestInstalled(profile, revision)
-				if err := validatePAMCandidateVendorVersions(profile, "", installed); err == nil {
+				if _, err := validatePAMCandidateVendorVersions(profile, "", installed); err == nil {
 					t.Fatalf("unreviewed systemd revision accepted for %s: %q", profile, revision)
 				}
 			}
 		})
 	}
-	if err := validatePAMCandidateVendorVersions(nobleLoaderPAMProfileID, "255.4-1ubuntu8.20", pamVersionTestInstalled(nobleLoaderPAMProfileID, "255.4-1ubuntu8.20")); err == nil {
+	if _, err := validatePAMCandidateVendorVersions(nobleLoaderPAMProfileID, "255.4-1ubuntu8.20", pamVersionTestInstalled(nobleLoaderPAMProfileID, "255.4-1ubuntu8.20")); err == nil {
 		t.Fatal("profile override widened the exact Noble cohort selection")
 	}
 }
@@ -119,7 +119,7 @@ func TestPAMVendorVersionsRequiredPinsRemainRequiredAndExact(t *testing.T) {
 						} else {
 							installed[name] = version + "+unreviewed"
 						}
-						if err := validatePAMCandidateVendorVersions(profile, "", installed); err == nil {
+						if _, err := validatePAMCandidateVendorVersions(profile, "", installed); err == nil {
 							t.Fatalf("missing or changed pinned dependency accepted: %s", name)
 						}
 					})
@@ -140,7 +140,7 @@ func TestPAMVendorVersionsOptionalFamilyPresenceContractPreserved(t *testing.T) 
 						delete(installed, name)
 					}
 				}
-				if err := validatePAMCandidateVendorVersions(nobleLoaderPAMProfileID, "", installed); err != nil {
+				if _, err := validatePAMCandidateVendorVersions(nobleLoaderPAMProfileID, "", installed); err != nil {
 					t.Fatal("existing optional-package contract changed", err)
 				}
 			})
@@ -156,13 +156,13 @@ func TestPAMVendorVersionsOtherDistributionProfilesRemainExact(t *testing.T) {
 	} {
 		t.Run(tc.profile+"/"+tc.systemdVersion, func(t *testing.T) {
 			baseline := pamVersionTestInstalled(tc.profile, tc.systemdVersion)
-			if err := validatePAMCandidateVendorVersions(tc.profile, tc.override, baseline); err != nil {
+			if _, err := validatePAMCandidateVendorVersions(tc.profile, tc.override, baseline); err != nil {
 				t.Fatal("existing reviewed profile refused", err)
 			}
 			for name, version := range baseline {
 				installed := maps.Clone(baseline)
 				installed[name] = version + "+unreviewed"
-				if err := validatePAMCandidateVendorVersions(tc.profile, tc.override, installed); err == nil {
+				if _, err := validatePAMCandidateVendorVersions(tc.profile, tc.override, installed); err == nil {
 					t.Fatalf("other distribution's pin widened for %s", name)
 				}
 			}
@@ -170,23 +170,23 @@ func TestPAMVendorVersionsOtherDistributionProfilesRemainExact(t *testing.T) {
 			for _, name := range pamVersionTestSystemdFamily {
 				installed[name] = "255.4-1ubuntu8.19"
 			}
-			if err := validatePAMCandidateVendorVersions(tc.profile, tc.override, installed); err == nil {
+			if _, err := validatePAMCandidateVendorVersions(tc.profile, tc.override, installed); err == nil {
 				t.Fatal("Noble cohort leaked into another distribution profile")
 			}
 		})
 	}
-	if err := validatePAMCandidateVendorVersions("unknown", "", pamVersionTestInstalled(nobleLoaderPAMProfileID, "255.4-1ubuntu8.19")); err == nil || !strings.Contains(err.Error(), "unknown cron profile") {
+	if _, err := validatePAMCandidateVendorVersions("unknown", "", pamVersionTestInstalled(nobleLoaderPAMProfileID, "255.4-1ubuntu8.19")); err == nil || !strings.Contains(err.Error(), "unknown cron profile") {
 		t.Fatal("unknown profile accepted or misclassified", err)
 	}
 }
 
 func TestPAMVendorVersionsUnsupportedRevisionReportsUsefulNextStep(t *testing.T) {
-	installed := pamVersionTestInstalled(nobleLoaderPAMProfileID, "255.4-1ubuntu8.20")
-	err := validatePAMCandidateVendorVersions(nobleLoaderPAMProfileID, "", installed)
+	installed := pamVersionTestInstalled(nobleLoaderPAMProfileID, "255.4-1ubuntu9.20")
+	_, err := validatePAMCandidateVendorVersions(nobleLoaderPAMProfileID, "", installed)
 	if err == nil {
 		t.Fatal("unpublished revision was accepted")
 	}
-	for _, want := range []string{"255.4-1ubuntu8.20", "255.4-1ubuntu8.18", "255.4-1ubuntu8.19", "open a Fluxo issue"} {
+	for _, want := range []string{"255.4-1ubuntu9.20", "255.4-1ubuntu8.18", "systemd maintenance line"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing useful diagnostic %q: %v", want, err)
 		}

@@ -252,6 +252,19 @@ Exact Ubuntu 24.04 APT `2.8.3` is available only for historical recovery inspect
 
 The normal bridge installer qualifies and renews supported Scheduler policy changes automatically. Rerunning the selected installed release also checks compatibility without replaying package provisioning. The installer keeps the saved backend/profile contract, validates the full current closure, archives exact source/target publication evidence, and waits for genuine cron acknowledgements. Unsupported provider or pinned configuration changes remain refused.
 
+On Ubuntu 24.04, Fluxo can qualify later Ubuntu maintenance revisions of the
+Scheduler's glibc, PAM, libcap, SELinux, and systemd dependencies. Related packages
+must have matching versions within the supported maintenance series. The first
+qualification of a new revision uses current, signed Ubuntu APT indexes and
+access to the Ubuntu archive. Fluxo verifies each archive and compares its
+package manifest with the installed manifest. The Scheduler still verifies the
+live daemon, libraries, configuration, and cron acknowledgements. Cron jobs
+reuse the saved evidence locally.
+
+If a package update restarts cron, rerun the installer for the installed Fluxo
+release to renew the Scheduler policy. The cron and Cronie daemons themselves
+use separately qualified profiles.
+
 On Ubuntu 22.04/26.04 the backend configuration digest also includes the independently qualified PAM/package closure. The installer can renew maintenance registrations for a fully qualified replacement provider after a cron restart or reboot, using a distinct archived transition before Scheduler publication. It requires empty provider and known execution hierarchies, preserves original reader roles and histories, and publishes fresh unacknowledged nonces. The explicit configuration-requalification command retains its same-generation restriction. The ordinary execution/receipt equality checks are unchanged.
 
 During final Scheduler setup, a qualified cron provider can still have a receipt or job finishing. The installer waits between complete setup attempts for up to 90 seconds, releasing its maintenance and journal locks during each pause. Retained operations keep their exact image, floor and archived plan. It does not stop jobs or bypass other refusals; longer-running work must finish before retrying the same release. An already admitted operation retains the CLI's existing overall completion deadline.

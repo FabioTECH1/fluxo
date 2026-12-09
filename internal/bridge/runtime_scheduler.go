@@ -59,7 +59,8 @@ func reconcileRuntimeSchedulerPolicyOnce(ctx context.Context, dataDir string) er
 		return errors.New("automatic Scheduler policy renewal requires the installed root scope")
 	}
 	needed, err := scheduler.RuntimeLoaderPolicyNeeded(ctx)
-	if err != nil || !needed {
+	needsPackageEvidence := errors.Is(err, scheduler.ErrNoblePackageEvidenceNeeded)
+	if !needsPackageEvidence && (err != nil || !needed) {
 		return err
 	}
 	if err := runtimeSchedulerInstallerSettled(dataDir); err != nil {
@@ -104,6 +105,11 @@ func reconcileRuntimeSchedulerPolicyOnce(ctx context.Context, dataDir string) er
 	}
 	if err = maintenancetask.ExecutionDomainsQuiescent(ctx); err != nil {
 		return err
+	}
+	if needsPackageEvidence {
+		if err = scheduler.PrepareNoblePackageEvidenceLocked(ctx, dataDir); err != nil {
+			return err
+		}
 	}
 	unlock, err := lockCoordination(ctx)
 	if err != nil {

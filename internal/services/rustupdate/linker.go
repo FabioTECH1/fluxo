@@ -22,9 +22,6 @@ var errPackagePreparation = errors.New("Rust linker setup stopped before native 
 //go:embed linker_apt.py
 var linkerAPT string
 
-//go:embed linker_provenance.py
-var linkerProvenance string
-
 type linkerPackage struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
@@ -129,7 +126,7 @@ func runLinkerAPT(ctx context.Context, action string, plan linkerPlan) (linkerPl
 	if err != nil {
 		return linkerPlan{}, err
 	}
-	implementation := packages.APTNativeLock + "\n" + linkerProvenance + "\n" + linkerAPT
+	implementation := packages.APTNativeLock + "\n" + packages.UbuntuArchiveProvenance + "\n" + linkerAPT
 	source, err := json.Marshal(implementation)
 	if err != nil {
 		return linkerPlan{}, err

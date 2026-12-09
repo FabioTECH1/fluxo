@@ -187,7 +187,8 @@ func (p *pamCandidateInspection) vendorPayloads(id string) error {
 	if err != nil {
 		return err
 	}
-	if err = validatePAMCandidateVendorVersions(id, c.systemdVersion, installed); err != nil {
+	updates, err := validatePAMCandidateVendorVersions(id, c.systemdVersion, installed)
+	if err != nil {
 		return err
 	}
 	packages := pamCandidateVendorPackages
@@ -200,26 +201,14 @@ func (p *pamCandidateInspection) vendorPayloads(id string) error {
 			continue
 		}
 		p.report.Packages[pkg] = version
-		// Multi-Arch metadata may be qualified or unqualified; exactly one protected
-		// installed manifest is accepted. The local dpkg payload database is trusted
-		// OS metadata, never a claim of fresh signed repository provenance.
-		var manifest []byte
-		for _, suffix := range []string{":" + a.name, ""} {
-			path := "/var/lib/dpkg/info/" + pkg + suffix + ".md5sums"
-			data, e := p.read(path, 16<<20)
-			if os.IsNotExist(e) {
-				continue
-			}
-			if e != nil {
+		manifest, e := p.vendorManifest(pkg, a.name)
+		if e != nil {
+			return e
+		}
+		if _, needsEvidence := updates[pkg]; needsEvidence {
+			if e = requireNoblePackageEvidence(nobleEvidencePath(pkg, a.name, version), pkg, a.name, version, manifest); e != nil {
 				return e
 			}
-			if manifest != nil {
-				return fmt.Errorf("ambiguous vendor payload manifests: %s", pkg)
-			}
-			manifest = data
-		}
-		if manifest == nil {
-			return fmt.Errorf("vendor payload manifest is unavailable: %s", pkg)
 		}
 		entries, e := parsePAMCandidateMD5(manifest)
 		if e != nil {
@@ -247,55 +236,64 @@ func (p *pamCandidateInspection) vendorPayloads(id string) error {
 	return nil
 }
 
-// Version selection is only one prerequisite of complete native qualification.
-// Noble accepts two exact reviewed systemd cohorts; neither a newer suffix nor
-// a mixed cohort is implied compatible. Preserve actual versions in the report
-// and policy digests, including every installed optional family member.
-func validatePAMCandidateVendorVersions(id, systemdOverride string, installed map[string]string) error {
+// Accept exactly one protected native dpkg manifest, including Multi-Arch files.
+func (p *pamCandidateInspection) vendorManifest(pkg, arch string) ([]byte, error) {
+	var manifest []byte
+	for _, suffix := range []string{":" + arch, ""} {
+		data, err := p.read("/var/lib/dpkg/info/"+pkg+suffix+".md5sums", 16<<20)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if manifest != nil {
+			return nil, fmt.Errorf("ambiguous vendor payload manifests: %s", pkg)
+		}
+		manifest = data
+	}
+	if manifest == nil {
+		return nil, fmt.Errorf("vendor payload manifest is unavailable: %s", pkg)
+	}
+	return manifest, nil
+}
+
+// Returns the Noble revisions that require signed archive evidence. Both the
+// built-in and evidence-backed revisions still require full native qualification.
+func validatePAMCandidateVendorVersions(id, systemdOverride string, installed map[string]string) (map[string]noblePackageUpdate, error) {
 	expected := map[string]string{}
 	switch id {
 	case nobleLoaderPAMProfileID, cronieLoaderPAMProfileID:
-		expected = map[string]string{"libpam0g": "1.5.3-5ubuntu5.7", "libpam-modules": "1.5.3-5ubuntu5.7", "libpam-modules-bin": "1.5.3-5ubuntu5.7", "libpam-cap": "1:2.66-5ubuntu2.4", "libcap2": "1:2.66-5ubuntu2.4", "libselinux1": "3.5-2ubuntu2.1"}
 		if systemdOverride != "" {
-			return errors.New("Noble systemd cohort does not accept a profile version override")
+			return nil, errors.New("Noble systemd cohort does not accept a profile version override")
 		}
-		switch version := installed["libnss-systemd"]; version {
-		case "255.4-1ubuntu8.18", "255.4-1ubuntu8.19":
-			expected["libnss-systemd"], expected["libpam-systemd"] = version, version
-		default:
-			return fmt.Errorf("scheduled-job loading has not been verified for systemd %q; supported versions: 255.4-1ubuntu8.18 and 255.4-1ubuntu8.19. Please open a Fluxo issue with this message", version)
+		if id == cronieLoaderPAMProfileID && installed["cronie"] != "1.7.1-1" {
+			return nil, errors.New("reviewed Cronie package version differs")
 		}
-		switch version := installed["libc6"]; version {
-		case "2.39-0ubuntu8.12", "2.39-0ubuntu8.13":
-		default:
-			return fmt.Errorf("scheduled-job loading has not been verified for libc6 %q; supported versions: 2.39-0ubuntu8.12 and 2.39-0ubuntu8.13. Please open a Fluxo issue with this message", version)
-		}
+		return noblePackageUpdates(installed)
 	case jammyCronCandidateID:
 		expected = map[string]string{"libpam0g": "1.4.0-11ubuntu2.8", "libpam-modules": "1.4.0-11ubuntu2.8", "libpam-modules-bin": "1.4.0-11ubuntu2.8", "libpam-cap": "1:2.44-1ubuntu0.22.04.3", "libcap2": "1:2.44-1ubuntu0.22.04.3", "libnss-systemd": "249.11-0ubuntu3.23", "libpam-systemd": "249.11-0ubuntu3.23"}
 	case resoluteCronCandidateID:
 		expected = map[string]string{"libpam0g": "1.7.0-5ubuntu3.2", "libpam-modules": "1.7.0-5ubuntu3.2", "libpam-modules-bin": "1.7.0-5ubuntu3.2", "libpam-cap": "1:2.75-10ubuntu2", "libcap2": "1:2.75-10ubuntu2", "libnss-systemd": "259.5-0ubuntu3.4", "libpam-systemd": "259.5-0ubuntu3.4"}
 	default:
-		return errors.New("unknown cron profile")
+		return nil, errors.New("unknown cron profile")
 	}
 	if systemdOverride != "" {
 		expected["libnss-systemd"], expected["libpam-systemd"] = systemdOverride, systemdOverride
-	}
-	if id == cronieLoaderPAMProfileID {
-		expected["cronie"] = "1.7.1-1"
 	}
 
 	systemdVersion := expected["libnss-systemd"]
 	for _, pkg := range []string{"systemd", "libsystemd-shared", "libsystemd0", "libudev1"} {
 		if version, exists := installed[pkg]; exists && version != systemdVersion {
-			return fmt.Errorf("reviewed systemd lookup dependency version differs: %s", pkg)
+			return nil, fmt.Errorf("reviewed systemd lookup dependency version differs: %s", pkg)
 		}
 	}
 	for pkg, version := range expected {
 		if installed[pkg] != version {
-			return fmt.Errorf("reviewed vendor package version differs: %s", pkg)
+			return nil, fmt.Errorf("reviewed vendor package version differs: %s", pkg)
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func pamCandidateInstalled(raw []byte) (map[string]string, error) {

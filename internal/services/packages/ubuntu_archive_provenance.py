@@ -49,7 +49,7 @@ def verified_release(path, suite, codename):
     if (result.returncode or any(line[1] in rejected for line in status)
             or len(valid) != 1 or len(valid[0]) != 12 or valid[0][2] != UBUNTU_SIGNER
             or valid[0][-1] != UBUNTU_SIGNER or valid[0][9] not in {"8", "9", "10"}):
-        raise RuntimeError("Rust linker setup requires the approved Ubuntu archive signer")
+        raise RuntimeError("Package verification requires the approved Ubuntu archive signer")
     release = apt_pkg.TagSection(result.stdout.decode("utf-8") + "\n")
     if (release.get("Origin") != "Ubuntu" or release.get("Label") != "Ubuntu"
             or release.get("Codename") != codename or release.get("Suite") != suite):
@@ -136,7 +136,7 @@ def ubuntu_host_series():
             fields[key] = value.strip('"')
     codename = fields.get("VERSION_CODENAME")
     if fields.get("ID") != "ubuntu" or codename not in RELEASE:
-        raise RuntimeError("Rust linker setup requires an activated, supported Ubuntu host series")
+        raise RuntimeError("Package verification requires a supported Ubuntu host series")
     return codename
 
 
@@ -163,7 +163,7 @@ def ubuntu_sources(candidates, host_series):
                     or component not in {"main", "universe", "restricted", "multiverse"}
                     or os.path.dirname(filename) != APT_LISTS or prefix == filename
                     or not re.fullmatch(r"[A-Za-z0-9.%_-]+_dists_" + suite, os.path.basename(prefix))):
-                raise RuntimeError("Rust linker setup requires a supported Ubuntu archive pocket")
+                raise RuntimeError("Package verification requires a supported Ubuntu archive pocket")
             release_path = prefix + "_InRelease"
             if release_path not in releases:
                 releases[release_path] = verified_release(release_path, suite, codename)

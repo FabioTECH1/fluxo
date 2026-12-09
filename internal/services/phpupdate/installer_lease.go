@@ -134,6 +134,12 @@ func installerAdmissionBudget(waited time.Duration) time.Duration {
 
 func prepareInstallerLease(ctx context.Context, dataDir string, parentPID int, parentKey string) (string, error) {
 	id, err := prepareInstallerLeaseOnce(ctx, dataDir, parentPID, parentKey)
+	if errors.Is(err, scheduler.ErrNoblePackageEvidenceNeeded) {
+		if proofErr := scheduler.PrepareNoblePackageEvidence(ctx, dataDir); proofErr != nil {
+			return "", proofErr
+		}
+		id, err = prepareInstallerLeaseOnce(ctx, dataDir, parentPID, parentKey)
+	}
 	if scheduler.InstallerAdmissionPending(err) {
 		// Transient cron/launch activity cannot mask a real PHP/Node operation,
 		// generation, migration or barrier while the installer waits.
