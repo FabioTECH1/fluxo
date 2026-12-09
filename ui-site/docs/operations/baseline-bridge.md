@@ -50,6 +50,13 @@ updates use the normal base installer without returning to the bridge.
 
 ## If installation stops
 
+- If the base installer shows **ONE-TIME UPGRADE STEP REQUIRED** and
+  `fluxo --version` already shows `0.4.59`, rerun the tagged bridge installer
+  from step 1 to finish its checks. If the notice returns after the bridge
+  installer reports success, keep the diagnostic printed immediately before
+  the notice. Include it when asking for help. See
+  [Installation reporting](../reference/installation-reporting.md) for the
+  details Fluxo records.
 - Let active jobs finish when the installer reports that scheduling or package
   work is busy, then retry the **same release** and keep the original options.
 - For an interrupted operation, use its original tagged installer and follow
