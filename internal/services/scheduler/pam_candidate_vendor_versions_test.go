@@ -31,20 +31,34 @@ func pamVersionTestInstalled(profile, systemdVersion string) map[string]string {
 func TestPAMVendorVersionsNobleExactCohortsPreserveObservedInput(t *testing.T) {
 	for _, profile := range []string{nobleLoaderPAMProfileID, cronieLoaderPAMProfileID} {
 		for _, revision := range []string{"255.4-1ubuntu8.18", "255.4-1ubuntu8.19"} {
-			t.Run(profile+"/"+revision, func(t *testing.T) {
-				installed := pamVersionTestInstalled(profile, revision)
-				// Other authentic vendor dependencies retain their existing finite
-				// platform boundary; this validator must not rewrite observations.
-				installed["libaudit1"] = "1:3.1.2-2.1build1.1"
-				before := maps.Clone(installed)
-				if err := validatePAMCandidateVendorVersions(profile, "", installed); err != nil {
-					t.Fatal("reviewed coherent systemd cohort refused", err)
-				}
-				if !maps.Equal(before, installed) {
-					t.Fatal("qualification normalized actual installed versions")
-				}
-			})
+			for _, libcVersion := range []string{"2.39-0ubuntu8.12", "2.39-0ubuntu8.13"} {
+				t.Run(profile+"/"+revision+"/"+libcVersion, func(t *testing.T) {
+					installed := pamVersionTestInstalled(profile, revision)
+					installed["libc6"] = libcVersion
+					installed["libaudit1"] = "1:3.1.2-2.1build1.1"
+					before := maps.Clone(installed)
+					if err := validatePAMCandidateVendorVersions(profile, "", installed); err != nil {
+						t.Fatal("reviewed Noble package cohort refused", err)
+					}
+					if !maps.Equal(before, installed) {
+						t.Fatal("qualification normalized actual installed versions")
+					}
+				})
+			}
 		}
+	}
+}
+
+func TestPAMVendorVersionsNobleRejectsUnreviewedLibCRevisions(t *testing.T) {
+	for _, revision := range []string{"2.39-0ubuntu8.14", "2.39-0ubuntu8.130", "2.39-0ubuntu8.13+local"} {
+		t.Run(revision, func(t *testing.T) {
+			installed := pamVersionTestInstalled(nobleLoaderPAMProfileID, "255.4-1ubuntu8.18")
+			installed["libc6"] = revision
+			err := validatePAMCandidateVendorVersions(nobleLoaderPAMProfileID, "", installed)
+			if err == nil || !strings.Contains(err.Error(), revision) {
+				t.Fatalf("unreviewed libc6 revision accepted or missing from diagnostic: %v", err)
+			}
+		})
 	}
 }
 

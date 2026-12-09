@@ -255,7 +255,7 @@ func validatePAMCandidateVendorVersions(id, systemdOverride string, installed ma
 	expected := map[string]string{}
 	switch id {
 	case nobleLoaderPAMProfileID, cronieLoaderPAMProfileID:
-		expected = map[string]string{"libpam0g": "1.5.3-5ubuntu5.7", "libpam-modules": "1.5.3-5ubuntu5.7", "libpam-modules-bin": "1.5.3-5ubuntu5.7", "libpam-cap": "1:2.66-5ubuntu2.4", "libcap2": "1:2.66-5ubuntu2.4", "libnss-systemd": "255.4-1ubuntu8.18", "libpam-systemd": "255.4-1ubuntu8.18", "libselinux1": "3.5-2ubuntu2.1", "libc6": "2.39-0ubuntu8.12"}
+		expected = map[string]string{"libpam0g": "1.5.3-5ubuntu5.7", "libpam-modules": "1.5.3-5ubuntu5.7", "libpam-modules-bin": "1.5.3-5ubuntu5.7", "libpam-cap": "1:2.66-5ubuntu2.4", "libcap2": "1:2.66-5ubuntu2.4", "libselinux1": "3.5-2ubuntu2.1"}
 		if systemdOverride != "" {
 			return errors.New("Noble systemd cohort does not accept a profile version override")
 		}
@@ -264,6 +264,11 @@ func validatePAMCandidateVendorVersions(id, systemdOverride string, installed ma
 			expected["libnss-systemd"], expected["libpam-systemd"] = version, version
 		default:
 			return fmt.Errorf("scheduled-job loading has not been verified for systemd %q; supported versions: 255.4-1ubuntu8.18 and 255.4-1ubuntu8.19. Please open a Fluxo issue with this message", version)
+		}
+		switch version := installed["libc6"]; version {
+		case "2.39-0ubuntu8.12", "2.39-0ubuntu8.13":
+		default:
+			return fmt.Errorf("scheduled-job loading has not been verified for libc6 %q; supported versions: 2.39-0ubuntu8.12 and 2.39-0ubuntu8.13. Please open a Fluxo issue with this message", version)
 		}
 	case jammyCronCandidateID:
 		expected = map[string]string{"libpam0g": "1.4.0-11ubuntu2.8", "libpam-modules": "1.4.0-11ubuntu2.8", "libpam-modules-bin": "1.4.0-11ubuntu2.8", "libpam-cap": "1:2.44-1ubuntu0.22.04.3", "libcap2": "1:2.44-1ubuntu0.22.04.3", "libnss-systemd": "249.11-0ubuntu3.23", "libpam-systemd": "249.11-0ubuntu3.23"}
