@@ -14,6 +14,9 @@ import (
 
 	"fluxo/internal/database"
 	"fluxo/internal/services/daemon"
+	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelgoruntime"
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/maintenancetask"
 	"fluxo/internal/services/nodetoolchain"
 	"fluxo/internal/services/phpupdate"
@@ -102,20 +105,42 @@ func inspectUnit(ctx context.Context, u Unit, generationID string) (Unit, error)
 // Recovery authenticates the same service contract as a healthy apply, but
 // does not require a failed or draining service to repair itself first.
 func observeUnit(ctx context.Context, u Unit, generationID string, recovery bool) (Unit, error) {
+	return observeUnitWithSSR(ctx, u, generationID, recovery, nil)
+}
+
+func observeUnitWithSSR(ctx context.Context, u Unit, generationID string, recovery bool, alternatives []string) (Unit, error) {
 	service := filepath.Join("/etc/systemd/system", u.Name)
 	if err := trustedPath(service); err != nil {
 		return u, err
 	}
-	raw, err := os.ReadFile(service)
-	if err != nil {
-		return u, err
+	var raw string
+	var err error
+	savedCommand := u.Command
+	if u.GoSSR != nil {
+		raw, err = daemon.ReadLaravelServiceDefinition(u.ID)
+		if err != nil {
+			return u, err
+		}
+		u.Command, err = matchGoSSRDefinition(u, raw, alternatives)
+		if err != nil {
+			return u, err
+		}
+	} else {
+		content, err := os.ReadFile(service)
+		if err != nil {
+			return u, err
+		}
+		raw = string(content)
+		if raw != daemon.NodeServiceDefinition(u.ID, u.Command, u.Directory) {
+			return u, fmt.Errorf("Custom service definition for %s requires manual maintenance", u.Domain)
+		}
 	}
-	expected := daemon.NodeServiceDefinition(u.ID, u.Command, u.Directory)
-	if string(raw) != expected {
-		return u, fmt.Errorf("Custom service definition for %s requires manual maintenance", u.Domain)
+	u.Definition = digest(raw)
+	unitProperties := "LoadState,ActiveState,SubState,MainPID,ControlGroup,UnitFileState,DropInPaths,User,Group,Type,WorkingDirectory,Environment,EnvironmentFiles,ExecSearchPath,ExecStartPre,ExecStartPost,ExecStop,ExecStopPost,RootDirectory,RootImage,KillMode,KillSignal,SendSIGKILL,TimeoutStopUSec,Restart"
+	if u.GoSSR != nil {
+		unitProperties += ",FragmentPath,NeedDaemonReload,ExecStart"
 	}
-	u.Definition = digest(string(raw))
-	out, err := syscmd.Run(ctx, 5*time.Second, "/usr/bin/systemctl", "show", u.Name, "--property=LoadState,ActiveState,SubState,MainPID,ControlGroup,UnitFileState,DropInPaths,User,Group,Type,WorkingDirectory,Environment,EnvironmentFiles,ExecSearchPath,ExecStartPre,ExecStartPost,ExecStop,ExecStopPost,RootDirectory,RootImage,KillMode,KillSignal,SendSIGKILL,TimeoutStopUSec,Restart")
+	out, err := syscmd.Run(ctx, 5*time.Second, "/usr/bin/systemctl", "show", u.Name, "--property="+unitProperties)
 	if err != nil {
 		return u, err
 	}
@@ -163,6 +188,11 @@ func observeUnit(ctx context.Context, u Unit, generationID string, recovery bool
 	pids, err := groupPIDs(group)
 	if err != nil {
 		return u, err
+	}
+	if u.GoSSR != nil {
+		if err := checkGoSSREffectiveUnit(u, service, savedCommand, generationID, recovery, p, pids, alternatives); err != nil {
+			return u, err
+		}
 	}
 	return observeUnitState(u, p, pids, recovery)
 }
@@ -305,24 +335,41 @@ func inspectConsumersAt(ctx context.Context, executables []nodeExecutable, gener
 	if err != nil {
 		return impact, err
 	}
-	impact.PHP, reasons, err = inspectPHPConsumersAt(ctx, executables, generationID, impact.Units, original)
-	impact.BlockedReasons = append(impact.BlockedReasons, reasons...)
-	if err != nil {
-		return impact, err
-	}
-	reasons, err = inspectDaemonInventory(ctx, impact.Units, impact.PHP)
-	impact.BlockedReasons = append(impact.BlockedReasons, reasons...)
-	if err != nil {
+	if err := inspectBackgroundConsumersAt(ctx, executables, generationID, original, &impact); err != nil {
 		return impact, err
 	}
 	err = inspectNodeProcessInventoryAt(ctx, executables, generationID, original != nil, &impact)
 	return impact, err
 }
 
-// A management label does not establish a runtime or an execution-time lease.
-// Include global/orphan/duplicate records too: only a positively inspected
-// supported Node unit can be excluded from this fail-closed inventory.
+func inspectBackgroundConsumersAt(ctx context.Context, executables []nodeExecutable, generationID string, original *Impact, impact *Impact) error {
+	consumers, reasons, err := inspectPHPConsumersAt(ctx, executables, generationID, impact.Units, original)
+	impact.PHP = consumers
+	impact.BlockedReasons = append(impact.BlockedReasons, reasons...)
+	if err != nil {
+		return err
+	}
+	reasons, err = inspectDaemonInventoryWithSSR(ctx, impact.Units, [][]phpupdate.MaintenanceConsumer{impact.PHP}, func(u Unit) error {
+		u, err := inspectGoSSRConsumer(ctx, u, executables, generationID, original)
+		if err == nil {
+			impact.Units = append(impact.Units, u)
+		}
+		return err
+	})
+	impact.BlockedReasons = append(impact.BlockedReasons, reasons...)
+	return err
+}
+
+var inspectCompiledDaemon = laravelgoruntime.CheckCompiledRoleUnit
+
+// Include every daemon, including global, orphan and duplicate records.
+// Generated compiled roles require their exact site and systemd contract.
+// The host process scan still blocks Node processes in their cgroups.
 func inspectDaemonInventory(ctx context.Context, supported []Unit, phpSets ...[]phpupdate.MaintenanceConsumer) ([]string, error) {
+	return inspectDaemonInventoryWithSSR(ctx, supported, phpSets, nil)
+}
+
+func inspectDaemonInventoryWithSSR(ctx context.Context, supported []Unit, phpSets [][]phpupdate.MaintenanceConsumer, includeGoSSR func(Unit) error) ([]string, error) {
 	phpKnown := map[int]phpupdate.MaintenanceConsumer{}
 	for _, set := range phpSets {
 		for _, c := range set {
@@ -340,12 +387,26 @@ func inspectDaemonInventory(ctx context.Context, supported []Unit, phpSets ...[]
 		return reasons, err
 	}
 	defer rows.Close()
+	type daemonRecord struct {
+		id, siteID         int
+		name, kind, domain string
+	}
+	var daemons []daemonRecord
 	for rows.Next() {
-		var id, siteID int
-		var name, kind, domain string
-		if err = rows.Scan(&id, &siteID, &name, &kind, &domain); err != nil {
+		var d daemonRecord
+		if err = rows.Scan(&d.id, &d.siteID, &d.name, &d.kind, &d.domain); err != nil {
 			return reasons, err
 		}
+		daemons = append(daemons, d)
+	}
+	if err := rows.Err(); err != nil {
+		return reasons, err
+	}
+	if err := rows.Close(); err != nil {
+		return reasons, err
+	}
+	for _, d := range daemons {
+		id, siteID, name, kind, domain := d.id, d.siteID, d.name, d.kind, d.domain
 		if u, ok := known[id]; ok && id > 0 && siteID > 0 && u.Name == fmt.Sprintf("fluxo-daemon-%d.service", id) && kind == "node_app" && name == "Node.js" && siteID == u.SiteID {
 			seen[id] = true
 			continue
@@ -354,10 +415,20 @@ func inspectDaemonInventory(ctx context.Context, supported []Unit, phpSets ...[]
 			seen[id] = true
 			continue
 		}
+		if kind == laravelgo.SSRKind && includeGoSSR != nil {
+			u := Unit{ID: id, SiteID: siteID, Domain: domain, Name: fmt.Sprintf("fluxo-daemon-%d.service", id)}
+			if err := includeGoSSR(u); err != nil {
+				reasons = append(reasons, goSSRReviewBlocker(u, err))
+			}
+			continue
+		}
+		if kind == laravelgo.AppKind || kind == laravelgo.QueueKind || laravelrust.IsRole(kind) {
+			if err := inspectCompiledDaemon(ctx, siteID, id, kind); err != nil {
+				reasons = append(reasons, fmt.Sprintf("Background process %s could not be verified: %v", site.MaintenanceLabel(name, domain), err))
+			}
+			continue
+		}
 		reasons = append(reasons, fmt.Sprintf("Background process %s requires manual Node.js maintenance. Only inspected Node.js applications and qualified PHP consumers participate in automatic updates; stopping alone does not clear this blocker", site.MaintenanceLabel(name, domain)))
-	}
-	if err := rows.Err(); err != nil {
-		return reasons, err
 	}
 	for _, u := range supported {
 		if !seen[u.ID] {
@@ -562,6 +633,9 @@ func verifyListenerAt(ctx context.Context, u Unit, executable nodeExecutable, re
 	if !requireNode && bun == 0 {
 		return errors.New("Application has not adopted its reviewed Bun executable")
 	}
+	if u.GoSSR != nil {
+		return verifyGoSSRAt(ctx, u, executable)
+	}
 	present, err := inspectListenerOwnership(ctx, u)
 	if err != nil {
 		return err
@@ -677,6 +751,11 @@ func sameConsumers(a, b Impact) bool {
 		x.BunOnly, y.BunOnly = false, false
 		x.State, y.State, x.SubState, y.SubState = "", "", "", ""
 		x.ListenerPresent, y.ListenerPresent = nil, nil
+		if x.GoSSR != nil && y.GoSSR != nil {
+			// Both pinned launchers are authenticated during observation. The
+			// site, release and loopback listener stay fixed across a switch.
+			x.Command, y.Command, x.Definition, y.Definition = "", "", "", ""
+		}
 		if digest(x) != digest(y) {
 			return false
 		}

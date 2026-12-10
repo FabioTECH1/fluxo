@@ -26,7 +26,7 @@ import (
 
 var ssrRuntimeMu sync.Mutex
 var inspectSSRNode = nodetoolchain.InspectOwnedNode
-var observeSSRUnit = daemon.ObserveRustWorker
+var observeSSRUnit = daemon.ObserveLaravelService
 var generateSSRUnit = daemon.GenerateServiceFile
 var reloadSSRUnits = daemon.Reload
 var restartSSRUnit = daemon.RestartAndWait
@@ -46,7 +46,7 @@ type goSSRRole struct {
 	present, active, enabled                 bool
 }
 
-func readGoSSRRole(ctx context.Context, siteID int, config Site) (*goSSRRole, error) {
+func readGoSSRRoleContract(ctx context.Context, siteID int, config Site) (*goSSRRole, error) {
 	rows, err := database.DB.QueryContext(ctx, `SELECT id,command,directory,user,status,instances,start_seconds,stop_seconds,stop_signal,restart_on_deploy FROM daemons WHERE site_id=? AND managed_kind=? ORDER BY id`, siteID, laravelgo.SSRKind)
 	if err != nil {
 		return nil, err
@@ -77,6 +77,14 @@ func readGoSSRRole(ctx context.Context, siteID int, config Site) (*goSSRRole, er
 	if _, _, _, err := parseGoSSRCommand(role.command, config); err != nil {
 		return nil, err
 	}
+	return role, nil
+}
+
+func readGoSSRRole(ctx context.Context, siteID int, config Site) (*goSSRRole, error) {
+	role, err := readGoSSRRoleContract(ctx, siteID, config)
+	if err != nil || role == nil {
+		return role, err
+	}
 	role.present, role.active, role.enabled, err = observeSSRUnit(ctx, role.id, role.command, role.directory)
 	if err != nil {
 		return nil, fmt.Errorf("Go SSR service needs ownership review: %w", err)
@@ -88,6 +96,48 @@ func readGoSSRRole(ctx context.Context, siteID int, config Site) (*goSSRRole, er
 		return nil, errors.New("Go SSR service unit is missing; restore its owned unit before continuing")
 	}
 	return role, nil
+}
+
+// GoSSRService is the saved contract of a local SSR service. Runtime
+// maintenance checks its installed unit separately under the Node start hold.
+type GoSSRService struct {
+	Command, Directory, Release, Host string
+	Port                              int
+}
+
+func InspectGoSSRService(ctx context.Context, siteID, unitID int) (GoSSRService, error) {
+	var result GoSSRService
+	config, err := Load(siteID)
+	if err != nil {
+		return result, err
+	}
+	if config.AppType != laravelgo.AppType || siteID <= 0 || unitID <= 0 {
+		return result, errors.New("Go SSR service has the wrong site")
+	}
+	role, err := readGoSSRRoleContract(ctx, siteID, config)
+	if err != nil {
+		return result, err
+	}
+	if role == nil || role.id != unitID || role.status == "go_ssr_setup_pending" || role.status == "go_ssr_setup_reserved" {
+		return result, errors.New("Go SSR needs deployment recovery before updating Node.js")
+	}
+	_, host, port, err := parseGoSSRCommand(role.command, config)
+	if err != nil {
+		return result, err
+	}
+	release, err := activeGoSSRRelease(config)
+	if err != nil {
+		return result, err
+	}
+	if err := laravelgo.VerifySSRRelease(ctx, config.Path, release, laravelgo.SSRConfig{Mode: "local", Host: host, Port: port}); err != nil {
+		return result, err
+	}
+	return GoSSRService{Command: role.command, Directory: role.directory, Release: release, Host: host, Port: port}, nil
+}
+
+// GoSSRCommand renders the owned local SSR launcher for an exact Node binary.
+func GoSSRCommand(sitePath, host string, port int, node string) (string, error) {
+	return goSSRCommand(Site{Path: sitePath, AppType: laravelgo.AppType}, laravelgo.SSRConfig{Mode: "local", Host: host, Port: port}, node)
 }
 
 func goSSRCommand(config Site, ssr laravelgo.SSRConfig, node string) (string, error) {
@@ -444,6 +494,15 @@ func verifyGoSSRListener(ctx context.Context, id int, command string, config Sit
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+}
+
+// VerifyGoSSRHealth checks the loopback listener and the SSR adapter's
+// readiness endpoint once. The maintenance worker owns the retry deadline.
+func VerifyGoSSRHealth(ctx context.Context, id int, node, host string, port int) error {
+	if err := inspectGoSSRListener(ctx, id, node, host, port); err != nil {
+		return err
+	}
+	return probeGoSSR(ctx, host, port)
 }
 func inspectGoSSRListener(ctx context.Context, id int, node, host string, port int) error {
 	out, err := ssrRun(ctx, 3*time.Second, "/usr/bin/ss", "-H", "-lntp", "sport = :"+strconv.Itoa(port))

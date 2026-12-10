@@ -27,7 +27,7 @@ var reloadRoleUnits = daemon.Reload
 var removeRoleUnit = daemon.Delete
 var stopRole = daemon.Stop
 var startStoppedRole = daemon.Start
-var observeRustWorker = daemon.ObserveRustWorker
+var observeRustWorker = daemon.ObserveLaravelService
 var isRoleActive = daemon.IsActive
 var enableAndStartRole = daemon.EnableAndStart
 var waitRoleHealthy = daemon.WaitHealthy
@@ -211,6 +211,39 @@ func checkRustRole(ctx context.Context, siteID int, config Site, id int, kind, s
 	if rustRolePending(status) && !recovery {
 		return false, false, false, errors.New("Rust service setup needs recovery from the feature control")
 	}
+	return observeCompiledRole(ctx, siteID, config, id, kind, status)
+}
+
+// CheckCompiledRoleUnit verifies a generated Go or Rust service by its
+// site, command and installed unit. Callers still need to inspect live
+// processes for additional runtimes launched by application code.
+func CheckCompiledRoleUnit(ctx context.Context, siteID, id int, kind string) error {
+	if siteID <= 0 || id <= 0 {
+		return errors.New("service is missing its site or process record")
+	}
+	config, err := Load(siteID)
+	if err != nil {
+		return err
+	}
+	app, queue := config.Kinds()
+	if kind != app && kind != queue {
+		return errors.New("service has the wrong application owner")
+	}
+	var status string
+	if err := database.DB.QueryRowContext(ctx, "SELECT status FROM daemons WHERE id=? AND site_id=? AND managed_kind=?", id, siteID, kind).Scan(&status); err != nil {
+		return err
+	}
+	if rustRolePending(status) {
+		return errors.New("service setup needs recovery")
+	}
+	present, _, _, err := observeCompiledRole(ctx, siteID, config, id, kind, status)
+	if err == nil && !present {
+		return errors.New("managed service unit is missing")
+	}
+	return err
+}
+
+func observeCompiledRole(ctx context.Context, siteID int, config Site, id int, kind, status string) (bool, bool, bool, error) {
 	var command, directory, user, signal string
 	var instances, start, stop, restart, count int
 	if err := database.DB.QueryRowContext(ctx, `SELECT command,directory,user,instances,start_seconds,stop_seconds,stop_signal,restart_on_deploy,
@@ -219,16 +252,20 @@ func checkRustRole(ctx context.Context, siteID int, config Site, id int, kind, s
 		siteID, kind, id, siteID, kind, status).Scan(&command, &directory, &user, &instances, &start, &stop, &signal, &restart, &count); err != nil {
 		return false, false, false, err
 	}
-	expected := laravelrust.Command(config.Path, config.Port, false)
-	if kind == laravelrust.QueueKind {
+	expected, workDir := laravelgo.Command(config.Path, config.Port, false), config.Path
+	if config.AppType == laravelrust.AppType {
+		expected, workDir = laravelrust.Command(config.Path, config.Port, false), config.ArtifactPath()
+	}
+	_, queueKind := config.Kinds()
+	if kind == queueKind {
 		if _, _, err := ParseWorkerCommand(config, command); err != nil {
 			return false, false, false, err
 		}
 		expected = command
 	}
 	if count != 1 || command != expected ||
-		directory != config.ArtifactPath() || user != "fluxo" || instances != 1 || start != 1 || stop != 60 || signal != "SIGTERM" || restart != 1 {
-		return false, false, false, errors.New("Rust service no longer matches its owned configuration")
+		directory != workDir || user != "fluxo" || instances != 1 || start != 1 || stop != 60 || signal != "SIGTERM" || restart != 1 {
+		return false, false, false, fmt.Errorf("%s service no longer matches its owned configuration", config.Label())
 	}
 	return observeRustWorker(ctx, id, command, directory)
 }

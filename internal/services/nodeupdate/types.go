@@ -52,6 +52,10 @@ type Site struct {
 	Mode    string `json:"mode"`
 	AppType string `json:"app_type"`
 }
+type GoSSRBinding struct {
+	Host    string `json:"host"`
+	Release string `json:"release"`
+}
 type Unit struct {
 	ID         int            `json:"id"`
 	SiteID     int            `json:"site_id"`
@@ -67,6 +71,7 @@ type Unit struct {
 	PIDs       map[int]string `json:"pids"`
 	BunOnly    bool           `json:"bun_only"`
 	Bun        *BunRuntime    `json:"bun,omitempty"`
+	GoSSR      *GoSSRBinding  `json:"go_ssr,omitempty"`
 	// Recovery observations describe current health without replacing the saved
 	// generation's running/stopped intent in Active.
 	State           string `json:"state,omitempty"`

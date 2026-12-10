@@ -13,8 +13,64 @@ import (
 	"testing"
 	"time"
 
+	"fluxo/internal/services/laravelgo"
 	"fluxo/internal/services/laravelrust"
 )
+
+func TestCheckCompiledRoleUnitRequiresGeneratedSiteAndService(t *testing.T) {
+	oldDB, oldObserve := database.DB, observeRustWorker
+	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		database.DB.Close()
+		database.DB, observeRustWorker = oldDB, oldObserve
+	})
+	const goPath, rustPath = "/home/fluxo/go.test", "/home/fluxo/rust.test"
+	if _, err := database.DB.Exec(`INSERT INTO sites(id,domain,path,app_type,app_port) VALUES
+		(1,'go.test',?,'laravel-go',8080),(2,'rust.test',?,'laravel-rust',8081)`, goPath, rustPath); err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct {
+		siteID                 int
+		kind, command, workDir string
+	}{
+		{1, laravelgo.AppKind, laravelgo.Command(goPath, 8080, false), goPath},
+		{1, laravelgo.QueueKind, laravelgo.Command(goPath, 8080, true), goPath},
+		{2, laravelrust.AppKind, laravelrust.Command(rustPath, 8081, false), laravelrust.RuntimePath(rustPath)},
+		{2, laravelrust.QueueKind, laravelrust.Command(rustPath, 8081, true), laravelrust.RuntimePath(rustPath)},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			id := 30 + i
+			if _, err := database.DB.Exec(`INSERT INTO daemons(id,site_id,managed_kind,command,directory,user,instances,status,start_seconds,stop_seconds,stop_signal,restart_on_deploy)
+				VALUES(?,?,?,?,?,'fluxo',1,'active',1,60,'SIGTERM',1)`, id, tc.siteID, tc.kind, tc.command, tc.workDir); err != nil {
+				t.Fatal(err)
+			}
+			missing := false
+			observed := 0
+			observeRustWorker = func(_ context.Context, unitID int, command, directory string) (bool, bool, bool, error) {
+				if unitID != id || command != tc.command || directory != tc.workDir {
+					t.Fatal("inspection received a different service contract")
+				}
+				observed++
+				return !missing, !missing, !missing, nil
+			}
+			if err := CheckCompiledRoleUnit(t.Context(), tc.siteID, id, tc.kind); err != nil {
+				t.Fatal(err)
+			}
+			missing = true
+			if err := CheckCompiledRoleUnit(t.Context(), tc.siteID, id, tc.kind); err == nil {
+				t.Fatal("allowed a missing unit")
+			}
+			if _, err := database.DB.Exec("UPDATE daemons SET command='node custom.js' WHERE id=?", id); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckCompiledRoleUnit(t.Context(), tc.siteID, id, tc.kind); err == nil || observed != 2 {
+				t.Fatal("accepted a custom command based on its managed label", err, observed)
+			}
+		})
+	}
+}
 
 func TestRustEstablishedRolesAreVerifiedTogetherBeforeControl(t *testing.T) {
 	oldDB := database.DB

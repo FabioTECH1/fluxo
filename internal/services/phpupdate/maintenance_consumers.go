@@ -43,8 +43,10 @@ type MaintenanceConsumer struct {
 type MaintenanceInspection struct {
 	Policy int
 
-	Recovery  bool
-	Normalize func(string, map[string]string) (map[string]string, error)
+	// A caller with its own complete daemon inventory handles non-PHP sites there.
+	OnlyPHPSites bool
+	Recovery     bool
+	Normalize    func(string, map[string]string) (map[string]string, error)
 	// Only additional, independently authenticated descendants may be removed
 	// from the PHP/native validator's input. The controller is never exempted.
 	AdditionalProcess func(MaintenanceRuntime, int) (bool, error)
@@ -106,6 +108,10 @@ func InspectMaintenanceConsumers(ctx context.Context, exempt map[int]bool, optio
 			continue
 		}
 		c, s := r.c, r.site
+		isPHPSite := s.AppType == "php" || s.AppType == "laravel"
+		if options.OnlyPHPSites && !isPHPSite {
+			continue
+		}
 		fields := strings.Fields(c.Command)
 		branch := ""
 		if len(fields) > 0 {
@@ -114,7 +120,7 @@ func InspectMaintenanceConsumers(ctx context.Context, exempt map[int]bool, optio
 		block := func(e error) {
 			reasons = append(reasons, fmt.Sprintf("Background process %s: %v", sitepkg.MaintenanceLabel(c.Name, s.Domain), e))
 		}
-		if !ValidBranch(branch) || s.ID <= 0 || s.ID != c.SiteID || s.AppType != "php" && s.AppType != "laravel" {
+		if !ValidBranch(branch) || s.ID <= 0 || s.ID != c.SiteID || !isPHPSite {
 			block(errors.New("no verified PHP consumer protocol; manual Node.js maintenance is required"))
 			continue
 		}

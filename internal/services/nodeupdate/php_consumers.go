@@ -201,7 +201,7 @@ func inspectPHPConsumersAt(ctx context.Context, executables []nodeExecutable, id
 	if original != nil && (original.PHPPolicy < 0 || original.PHPPolicy > phpupdate.ManagedProcessPolicy) {
 		return nil, nil, ErrChanged
 	}
-	set, reasons, err := phpupdate.InspectMaintenanceConsumers(ctx, exempt, phpupdate.MaintenanceInspection{Policy: policy, Recovery: original != nil, Normalize: func(name string, p map[string]string) (map[string]string, error) {
+	set, reasons, err := phpupdate.InspectMaintenanceConsumers(ctx, exempt, phpupdate.MaintenanceInspection{Policy: policy, OnlyPHPSites: true, Recovery: original != nil, Normalize: func(name string, p map[string]string) (map[string]string, error) {
 		return normalizePHPBarrier(name, id, p)
 	}, AdditionalProcess: phpNodeProcessAt(executables)})
 	if err != nil {

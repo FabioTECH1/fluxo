@@ -72,6 +72,10 @@ Deploy or restart the application after changing SSR settings. Disabling local
 SSR retires its owned process. Saved custom deployment commands must still
 produce the files and dependencies required by final capture.
 
+When you update Node.js in **Runtime**, Fluxo switches managed local SSR to the
+new binary and checks its health. The Go web app keeps running, and a stopped
+SSR service stays stopped.
+
 ## Diagnose a failed deployment
 
 - If the compiler is missing or incompatible, review the site's **Go version**

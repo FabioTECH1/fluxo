@@ -8,9 +8,58 @@ import (
 	"time"
 
 	"fluxo/internal/database"
+	"fluxo/internal/services/laravelgo"
+	"fluxo/internal/services/laravelrust"
 	"fluxo/internal/services/nodetoolchain"
 	"github.com/google/uuid"
 )
+
+func TestNodeReviewSeparatesCompiledLaravelRolesFromNodeConsumers(t *testing.T) {
+	testManager(t)
+	if _, err := database.DB.Exec(`INSERT INTO sites(id,domain,path,app_type,app_port) VALUES
+		(1,'go.example','/home/fluxo/go.example','laravel-go',8080),
+		(2,'rust.example','/home/fluxo/rust.example','laravel-rust',8081)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.DB.Exec(`INSERT INTO daemons(id,site_id,name,managed_kind,command,directory) VALUES
+		(10,1,'Laravel Go',?,'compiled','/home/fluxo/go.example'),
+		(20,2,'Laravel Rust',?,'compiled','/home/fluxo/rust.example'),
+		(30,1,'Laravel Go SSR',?,'node bootstrap/ssr/app.js','/home/fluxo/go.example')`,
+		laravelgo.AppKind, laravelrust.AppKind, laravelgo.SSRKind); err != nil {
+		t.Fatal(err)
+	}
+	oldInspect := inspectCompiledDaemon
+	t.Cleanup(func() { inspectCompiledDaemon = oldInspect })
+	foreign := errors.New("changed systemd service definition")
+	inspections := 0
+	inspectCompiledDaemon = func(_ context.Context, siteID, id int, kind string) error {
+		inspections++
+		switch {
+		case siteID == 1 && id == 10 && kind == laravelgo.AppKind:
+			return nil
+		case siteID == 2 && id == 20 && kind == laravelrust.AppKind:
+			return foreign
+		default:
+			t.Fatalf("unexpected native service inspection: %d %d %s", siteID, id, kind)
+			return nil
+		}
+	}
+	for _, original := range []*Impact{nil, {}} {
+		var impact Impact
+		if err := inspectBackgroundConsumersAt(t.Context(), nil, "", original, &impact); err != nil {
+			t.Fatal(err)
+		}
+		daemonReasons := impact.BlockedReasons
+		if len(impact.Units) != 0 || len(impact.PHP) != 0 || len(daemonReasons) != 2 ||
+			!strings.Contains(daemonReasons[0], `"Laravel Rust" on rust.example`) || !strings.Contains(daemonReasons[0], foreign.Error()) ||
+			!strings.Contains(daemonReasons[1], "Go SSR on go.example needs attention") {
+			t.Fatal("incorrect maintenance impact for compiled services and Node SSR", impact)
+		}
+	}
+	if inspections != 4 {
+		t.Fatal("review and recovery did not both verify the compiled units", inspections)
+	}
+}
 
 func TestNodeDaemonInventoryBlocksOpaqueManagedAndCustomConsumers(t *testing.T) {
 	for _, tc := range []struct{ kind, command, state string }{

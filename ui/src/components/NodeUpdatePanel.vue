@@ -98,7 +98,9 @@ const restartingConsumers = computed(() => (plan.value?.impact.php_consumers ?? 
 const affectedServices = computed(() => {
   const services = new Set<string>();
   for (const unit of plan.value?.impact.units ?? []) {
-    if (unit.active) services.add(unit.bun_only ? 'Bun apps' : 'Node.js apps');
+    if (!unit.active) continue;
+    if (unit.go_ssr) services.add('Laravel Go SSR');
+    else services.add(unit.bun_only ? 'Bun apps' : 'Node.js apps');
   }
   const labels: Record<string, string> = {
     laravel_queue: 'Queue workers', laravel_horizon: 'Horizon', laravel_nightwatch: 'Nightwatch',

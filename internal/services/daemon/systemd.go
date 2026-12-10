@@ -127,38 +127,57 @@ func NodeServiceDefinition(id int, command, directory string) string {
 	return renderServiceFile(id, 1, 1, "fluxo", directory, "", command, 1, 15, "SIGTERM")
 }
 
-// ObserveRustWorker verifies the exact generated single-unit contract for
-// either Rust role before the runtime controls it.
-func ObserveRustWorker(ctx context.Context, id int, command, directory string) (present, active, enabled bool, err error) {
+// LaravelServiceDefinition is the generated single-instance Laravel Go and
+// Rust contract, including the local Go SSR launcher.
+func LaravelServiceDefinition(id int, command, directory string) string {
+	return renderServiceFile(id, 1, 1, "fluxo", directory, "", command, 1, 60, "SIGTERM")
+}
+
+// ReadLaravelServiceDefinition reads the owned unit file and rejects extra
+// instances, symlinks, unsafe paths and non-regular files.
+func ReadLaravelServiceDefinition(id int) (string, error) {
 	name := daemonServiceName(id, 1)
 	installed, err := installedDaemonServiceNames(id)
 	if err != nil {
-		return false, false, false, err
+		return "", err
 	}
 	if len(installed) > 1 || len(installed) == 1 && installed[0] != name {
-		return false, false, false, errors.New("Rust service has unexpected systemd units")
+		return "", errors.New("service has unexpected systemd units")
 	}
 	path := filepath.Join("/etc/systemd/system", name)
-	info, statErr := os.Lstat(path)
-	if statErr == nil {
-		attrs, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || attrs.Uid != 0 || attrs.Nlink != 1 || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 16<<10 {
-			return false, false, false, errors.New("Rust service unit needs ownership review")
-		}
-		want := renderServiceFile(id, 1, 1, "fluxo", directory, "", command, 1, 60, "SIGTERM")
-		unit, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			return false, false, false, err
-		}
-		observed, inspectErr := unit.Stat()
-		raw, readErr := io.ReadAll(io.LimitReader(unit, (16<<10)+1))
-		closeErr := unit.Close()
-		if inspectErr != nil || !os.SameFile(info, observed) || errors.Join(readErr, closeErr) != nil || string(raw) != want {
-			return false, false, false, errors.New("Rust service unit no longer matches its saved configuration")
-		}
-		present = true
-	} else if !os.IsNotExist(statErr) {
-		return false, false, false, statErr
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	attrs, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || attrs.Uid != 0 || attrs.Nlink != 1 || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 16<<10 {
+		return "", errors.New("service unit needs ownership review")
+	}
+	unit, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", err
+	}
+	observed, inspectErr := unit.Stat()
+	raw, readErr := io.ReadAll(io.LimitReader(unit, (16<<10)+1))
+	closeErr := unit.Close()
+	if inspectErr != nil || !os.SameFile(info, observed) || errors.Join(readErr, closeErr) != nil || len(raw) > 16<<10 {
+		return "", errors.New("service unit changed during inspection")
+	}
+	return string(raw), nil
+}
+
+// ObserveLaravelService verifies the exact generated single-unit contract
+// used by managed Laravel Go and Rust services.
+func ObserveLaravelService(ctx context.Context, id int, command, directory string) (present, active, enabled bool, err error) {
+	name := daemonServiceName(id, 1)
+	path := filepath.Join("/etc/systemd/system", name)
+	raw, err := ReadLaravelServiceDefinition(id)
+	if err != nil && !os.IsNotExist(err) {
+		return false, false, false, err
+	}
+	present = err == nil
+	if present && raw != LaravelServiceDefinition(id, command, directory) {
+		return false, false, false, errors.New("service unit no longer matches its saved configuration")
 	}
 	out, err := syscmd.Run(ctx, 5*time.Second, "/usr/bin/systemctl", "show", name, "--property=LoadState,FragmentPath,DropInPaths,ActiveState,UnitFileState,NeedDaemonReload")
 	if err != nil {
@@ -175,7 +194,7 @@ func ObserveRustWorker(ctx context.Context, id int, command, directory string) (
 		return present, false, false, nil
 	}
 	if !present || state["LoadState"] != "loaded" || state["FragmentPath"] != path || state["DropInPaths"] != "" || state["NeedDaemonReload"] != "no" {
-		return false, false, false, errors.New("Rust service has a different active unit registration")
+		return false, false, false, errors.New("service has a different active unit registration")
 	}
 	return present, state["ActiveState"] == "active", state["UnitFileState"] == "enabled", nil
 }

@@ -17,7 +17,7 @@ import (
 	"fluxo/internal/syscmd"
 )
 
-const consumerPolicy = 4 // Node/Bun apps and qualified PHP consumers use reviewed durable coordination.
+const consumerPolicy = 5 // Includes the exact Go SSR service transition.
 const managedBunPath = "/opt/fluxo/node-toolchain/bin/bun"
 
 // This receipt binds the already installed, root-managed Bun executable. Node

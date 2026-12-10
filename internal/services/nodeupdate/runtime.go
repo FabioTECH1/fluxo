@@ -227,6 +227,13 @@ func (m *Manager) verifyConsumers(ctx context.Context, g Generation, target node
 	for {
 		healthy := true
 		for _, original := range g.executionImpact().Units {
+			if original.GoSSR != nil {
+				command, err := goSSRCommandAt(original, target)
+				if err != nil {
+					return err
+				}
+				original.Command = command
+			}
 			u, err := inspectUnit(ctx, original, g.ID)
 			if err != nil {
 				healthy = false
@@ -564,6 +571,9 @@ func (m *Manager) transition(ctx context.Context, o Operation, g *Generation) er
 		return err
 	}
 	if err := m.selectAndValidateRuntime(ctx, g, target); err != nil {
+		return err
+	}
+	if err := rebindGoSSR(ctx, *g, executable); err != nil {
 		return err
 	}
 	g.State = "starting"
