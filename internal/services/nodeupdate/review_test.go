@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"fluxo/internal/database"
+	"fluxo/internal/services/maintenancetask"
 	"fluxo/internal/services/nodetoolchain"
 	"fluxo/internal/services/phpupdate"
 	"github.com/google/uuid"
@@ -19,7 +21,17 @@ func reviewTestImpact() Impact {
 	c.Units[0].Runtime.MainPID = 20
 	c.Units[0].Runtime.Restarts = "0"
 	c.Units[0].Runtime.PIDs = map[int]string{20: "boot:php-controller", 21: "boot:php-job"}
-	return Impact{PHPPolicy: 1, Sites: []Site{{ID: 1, Domain: "app.test", AppType: "node"}}, Units: []Unit{{ID: 1, SiteID: 1, Name: "fluxo-daemon-1.service", Active: true, Enabled: "disabled", MainPID: 10, PIDs: map[int]string{10: "boot:node-controller", 11: "boot:node-job"}}}, PHP: []phpupdate.MaintenanceConsumer{c}, BlockedReasons: []string{}}
+	return Impact{
+		PHPPolicy: 1,
+		Sites:     []Site{{ID: 1, Domain: "app.test", AppType: "node"}},
+		Units: []Unit{{
+			ID: 1, SiteID: 1, Domain: "app.test", Name: "fluxo-daemon-1.service",
+			Active: true, Enabled: "disabled", MainPID: 10,
+			PIDs: map[int]string{10: "boot:node-controller", 11: "boot:node-job"},
+		}},
+		PHP:            []phpupdate.MaintenanceConsumer{c},
+		BlockedReasons: []string{},
+	}
 }
 
 func copyReviewImpact(t *testing.T, old Impact) Impact {
@@ -62,6 +74,7 @@ func TestApplyReviewAllowsAuthenticatedJobsButRejectsIntentControllerAndContract
 		"site":            func(i *Impact) { i.Sites[0].Domain = "changed.test" },
 		"opaque daemon":   func(i *Impact) { i.BlockedReasons = []string{"late unsupported daemon"} },
 		"foreign runtime": func(i *Impact) { i.BlockedReasons = []string{"wrong Node executable"} },
+		"empty blocker":   func(i *Impact) { i.BlockedReasons = []string{""} },
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
@@ -118,11 +131,31 @@ func TestApplyCoordinationRetainsAllObservationsWithoutChangingApprovedPlan(t *t
 }
 
 func TestApplyWorkerAllowsJobTurnoverAtBothPreflightsAndStopsOnTrueDrift(t *testing.T) {
-	for _, at := range []int{-1, 0, 1} {
-		t.Run(map[int]string{-1: "jobs only", 0: "initial drift", 1: "post-stage drift"}[at], func(t *testing.T) {
+	const cronBlocker = "Scheduled-job coordination: wait for cron jobs to finish"
+	for _, tc := range []struct {
+		name   string
+		at     int
+		change func(*Impact)
+		reason string
+	}{
+		{name: "job turnover and certificate notice change", at: -1},
+		{name: "initial drift", at: 0, change: func(i *Impact) { i.PHP[0].Units[0].Runtime.Active = false }, reason: "PHP background process"},
+		{name: "post-stage drift", at: 1, change: func(i *Impact) { i.Units[0].PIDs[10] = "boot:new-controller" }, reason: "the Node.js application on app.test"},
+		{name: "post-stage blocker", at: 1, change: func(i *Impact) { i.BlockedReasons = []string{cronBlocker} }, reason: cronBlocker},
+		{name: "post-stage scheduled job change", at: 1, change: func(i *Impact) { i.ScheduledTasks[0].Helper = "replacement" }, reason: "Scheduled job \"Certificate renewal\""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			m := testManager(t)
 			owned := nodetoolchain.OwnedRuntime{Root: "/opt/fluxo/node/v24.19.0", Release: testRelease("24.19.0")}
 			p := Plan{ConsumerPolicy: consumerPolicy, Kind: "apply", ID: uuid.NewString(), DiscoveryID: uuid.NewString(), CreatedAt: time.Now().Unix(), Before: owned, After: testRelease("24.20.0"), Impact: reviewTestImpact()}
+			p.Impact.ScheduledTasks = []maintenancetask.Receipt{{
+				Name:     "Certificate renewal",
+				Contract: maintenancetask.Contract{Kind: maintenancetask.CertificateRenewal},
+				Identity: "approved-registration",
+				Helper:   "approved-helper",
+				Profile:  "fixed-dispatch-v1",
+				Notice:   "Some certificates cannot renew automatically",
+			}}
 			if err := savePlan(p); err != nil {
 				t.Fatal(err)
 			}
@@ -135,8 +168,11 @@ func TestApplyWorkerAllowsJobTurnoverAtBothPreflightsAndStopsOnTrueDrift(t *test
 				i := copyReviewImpact(t, p.Impact)
 				delete(i.PHP[0].Units[0].Runtime.PIDs, 21)
 				i.PHP[0].Units[0].Runtime.PIDs[30+observations] = "boot:new-job"
-				if observations == at {
-					i.PHP[0].Units[0].Runtime.Active = false
+				if observations == 1 {
+					i.ScheduledTasks[0].Notice = ""
+				}
+				if observations == tc.at {
+					tc.change(&i)
 				}
 				observations++
 				return i, nil
@@ -154,12 +190,12 @@ func TestApplyWorkerAllowsJobTurnoverAtBothPreflightsAndStopsOnTrueDrift(t *test
 				t.Fatal(err)
 			}
 			err = m.apply(context.Background(), o)
-			if at < 0 {
+			if tc.at < 0 {
 				if !errors.Is(err, stop) || observations != 2 || stages != 1 {
 					t.Fatal("busy worker did not pass both preflights", err, observations, stages)
 				}
-			} else if !errors.Is(err, ErrChanged) || observations != at+1 || stages != at {
-				t.Fatal("true drift passed a preflight", err, observations, stages)
+			} else if !errors.Is(err, ErrChanged) || !strings.Contains(err.Error(), tc.reason) || observations != tc.at+1 || stages != tc.at {
+				t.Fatal("preflight did not refuse with the expected reason", err, observations, stages)
 			}
 			stored, err := GetPlan(p.ID)
 			if err != nil || digest(stored) != digest(p) {

@@ -729,19 +729,44 @@ func inspectListenerOwnershipAt(ctx context.Context, u Unit, procRoot string) (b
 	return true, nil
 }
 func sameConsumers(a, b Impact) bool {
+	return consumerDifference(a, b) == ""
+}
+
+func consumerDifference(a, b Impact) string {
+	if len(a.BlockedReasons) > 0 {
+		if reason := strings.TrimSpace(a.BlockedReasons[0]); reason != "" {
+			return reason
+		}
+		return "An application or scheduled job did not pass the maintenance checks"
+	}
 	if len(a.ScheduledTasks) != len(b.ScheduledTasks) {
-		return false
+		return "The list of managed scheduled jobs changed"
 	}
 	for i := range a.ScheduledTasks {
-		if a.ScheduledTasks[i] != b.ScheduledTasks[i] {
-			return false
+		x, y := a.ScheduledTasks[i], b.ScheduledTasks[i]
+		// Certificate notices describe renewal status. The guarded execution
+		// contract, registration identity, helper and profile still must match.
+		x.Notice, y.Notice = "", ""
+		if x != y {
+			return fmt.Sprintf("Scheduled job %s changed", site.ScheduledTaskLabel(y.Name, y.Domain, y.Contract.SiteID))
 		}
 	}
-	if a.PHPPolicy != b.PHPPolicy || !phpupdate.SameMaintenanceConsumers(a.PHP, b.PHP) {
-		return false
+	if a.PHPPolicy != b.PHPPolicy {
+		return "The rules for coordinating PHP background processes changed"
 	}
-	if len(a.Units) != len(b.Units) || digest(a.Sites) != digest(b.Sites) || len(a.BlockedReasons) > 0 {
-		return false
+	if len(a.PHP) != len(b.PHP) {
+		return "The list of PHP background processes changed"
+	}
+	for i, reviewed := range b.PHP {
+		if !phpupdate.SameMaintenanceConsumers(a.PHP[i:i+1], b.PHP[i:i+1]) {
+			return fmt.Sprintf("Settings for PHP background process %s changed", site.MaintenanceLabel(reviewed.Consumer.Name, reviewed.Domain))
+		}
+	}
+	if digest(a.Sites) != digest(b.Sites) {
+		return "The site list or an application's runtime settings changed"
+	}
+	if len(a.Units) != len(b.Units) {
+		return "The list of Node.js applications or Laravel Go SSR services changed"
 	}
 	for i := range a.Units {
 		x, y := a.Units[i], b.Units[i]
@@ -757,10 +782,17 @@ func sameConsumers(a, b Impact) bool {
 			x.Command, y.Command, x.Definition, y.Definition = "", "", "", ""
 		}
 		if digest(x) != digest(y) {
-			return false
+			return fmt.Sprintf("Settings for %s changed", nodeServiceLabel(y))
 		}
 	}
-	return true
+	return ""
+}
+
+func nodeServiceLabel(u Unit) string {
+	if u.GoSSR != nil {
+		return "the Laravel Go SSR service on " + u.Domain
+	}
+	return "the Node.js application on " + u.Domain
 }
 
 // Older immutable generations have no Bun receipt. Fresh recovery can add that

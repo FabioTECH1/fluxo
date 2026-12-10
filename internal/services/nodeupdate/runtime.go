@@ -365,8 +365,8 @@ func (m *Manager) apply(ctx context.Context, o Operation) error {
 		if e != nil {
 			return e
 		}
-		if !sameApplyConsumers(impact, p.Impact) {
-			return fmt.Errorf("%w: application configuration or execution identity differs before staging", ErrChanged)
+		if difference := applyConsumerDifference(impact, p.Impact); difference != "" {
+			return fmt.Errorf("%w: %s", ErrChanged, difference)
 		}
 		s, e := readSnapshot()
 		if e != nil {
@@ -397,8 +397,8 @@ func (m *Manager) apply(ctx context.Context, o Operation) error {
 		if e != nil {
 			return e
 		}
-		if !sameApplyConsumers(freshImpact, p.Impact) {
-			return fmt.Errorf("%w: application configuration or execution identity differs after staging", ErrChanged)
+		if difference := applyConsumerDifference(freshImpact, p.Impact); difference != "" {
+			return fmt.Errorf("%w: %s", ErrChanged, difference)
 		}
 		coordination, e := applyCoordination(p.Impact, impact, freshImpact)
 		if e != nil {
