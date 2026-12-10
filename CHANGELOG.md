@@ -1,5 +1,11 @@
 # Release notes
 
+## [v0.4.66](https://github.com/FabioTECH1/fluxo/compare/v0.4.65...v0.4.66) — 2026-12-10
+
+### Fixed
+
+- Wait for the dashboard to respond after a restart before checking the service environment. This prevents the installer from rolling back an upgrade while Fluxo is still starting.
+
 ## [v0.4.65](https://github.com/FabioTECH1/fluxo/compare/v0.4.63...v0.4.65) — 2026-12-10
 
 ### Added
