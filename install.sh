@@ -5190,9 +5190,6 @@ installer_report_run sudo systemctl daemon-reload
 installer_report_run sudo systemctl enable fluxo
 installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" service_start
 installer_report_run sudo systemctl restart fluxo
-if [ "$EXISTING_INSTALL" = true ]; then
-    detect_existing_dashboard_runtime false
-fi
 
 echo ""
 echo "Waiting for Fluxo daemon to become ready..."
@@ -5203,6 +5200,10 @@ if ! wait_for_fluxo_dashboard "$INSTALLED_FLUXO_VERSION" 60; then
     echo "Check status with: sudo systemctl status fluxo"
     echo "Check logs with: sudo journalctl -u fluxo -n 50"
     exit 1
+fi
+# Type=simple can return from restart before exec sets the process environment.
+if [ "$EXISTING_INSTALL" = true ]; then
+    detect_existing_dashboard_runtime false
 fi
 fluxo_message success "Daemon is responding."
 
