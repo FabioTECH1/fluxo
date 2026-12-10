@@ -1,5 +1,12 @@
 # Release notes
 
+## [v0.4.67](https://github.com/FabioTECH1/fluxo/compare/v0.4.66...v0.4.67) — 2026-12-10
+
+### Fixed
+
+- Update Node.js alongside supported Laravel Go and Rust sites. Fluxo coordinates Laravel Go services that use local server-side rendering and restores each service's previous running or stopped state.
+- Keep Node.js update reviews valid when only a certificate renewal notice changes. If an application or scheduled job blocks the update, Fluxo shows the reason.
+
 ## [v0.4.66](https://github.com/FabioTECH1/fluxo/compare/v0.4.65...v0.4.66) — 2026-12-10
 
 ### Fixed
