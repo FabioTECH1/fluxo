@@ -43,9 +43,11 @@ for explicit component/configuration changes even when already current:
 curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash -s -- --reinstall
 ```
 
-To select a specific release or repair an interrupted one, use its
+An unpinned `--reinstall` resolves the latest stable release and may change
+versions. To select a specific release, use its
 [matching tagged installer](./installation#install-a-specific-release) and
-`FLUXO_VERSION`. An unpinned `--reinstall` resolves latest and may change versions.
+`FLUXO_VERSION`. If an upgrade stopped during background task setup, see
+[Busy or interrupted installation](#busy-or-interrupted-installation).
 
 ## What is preserved
 
@@ -97,9 +99,18 @@ Let reported Scheduler jobs or package work finish, then retry the same release
 with its original options. Do not force-stop work or delete database files,
 locks, journals, helpers or snapshots to clear the refusal.
 
-An interrupted operation may require its **original exact release**, even if a
-newer release is available. Follow its printed recovery instructions first.
-A stopped or unhealthy panel is not an up-to-date success. For Scheduler or
+If background task setup reports that it requires the exact original release,
+run the current installer with that release tag. Replace `RELEASE_TAG` with the
+tag from the error, including the leading `v`.
+
+```bash
+curl -fsSL https://fluxo.fabiotech.dev/install.sh -o fluxo-install.sh &&
+sudo env FLUXO_VERSION=RELEASE_TAG bash fluxo-install.sh
+```
+
+Wait for **setup recovered successfully** before upgrading further. If the
+installer reports an unhealthy panel domain but verifies the direct dashboard,
+you can check the domain separately after recovery. For Scheduler or
 certificate-renewal errors, inspect the reported task and use the
 [runtime recovery guidance](../operations/runtimes#scheduler-coordination-and-panel-upgrades)
 or [CLI reference](../reference/cli).

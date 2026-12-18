@@ -1,5 +1,12 @@
 # Release notes
 
+## [v0.4.70](https://github.com/FabioTECH1/fluxo/compare/v0.4.69...v0.4.70) — 2026-12-18
+
+### Fixed
+
+- Finish interrupted installer setup through the direct dashboard when the saved panel domain was already unhealthy. The installer preserves the configured domain and still verifies the running Fluxo version.
+- Wait for verified cron work to finish during background task setup before continuing the upgrade.
+
 ## [v0.4.69](https://github.com/FabioTECH1/fluxo/compare/v0.4.68...v0.4.69) — 2026-12-18
 
 ### Changed
