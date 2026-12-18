@@ -182,20 +182,23 @@ func (s *Server) handleExecuteCommand() http.HandlerFunc {
 		}
 
 		resolved := req.Command
+		var resolvedRoot string
 		if appType == "wordpress" {
-			resolvedRoot, err := safeinput.NormalizeWebRoot(sitePath, webRoot)
+			resolvedRoot, err = safeinput.NormalizeWebRoot(sitePath, webRoot)
 			if err != nil {
 				http.Error(w, "Invalid WordPress web root", http.StatusInternalServerError)
 				return
 			}
-			resolved = appendWPCLIPath(resolved, resolvedRoot)
 		} else if appType != laravelrust.AppType {
 			resolved = resolveArtisanCommand(resolved, siteID)
 		}
-		parts := strings.Fields(resolved)
-		if len(parts) == 0 {
-			http.Error(w, "Invalid command", http.StatusBadRequest)
+		parts, err := splitSiteCommand(resolved)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
+		}
+		if appType == "wordpress" {
+			resolved, parts = appendWPCLIPath(resolved, parts, resolvedRoot)
 		}
 
 		executable := parts[0]
@@ -392,15 +395,15 @@ func (e *commandPathIDError) Error() string {
 	return "Invalid " + e.label + " ID"
 }
 
-func appendWPCLIPath(command, webRoot string) string {
-	parts := strings.Fields(command)
-	if len(parts) == 0 || parts[0] != "wp" {
-		return command
+func appendWPCLIPath(command string, parts []string, webRoot string) (string, []string) {
+	if parts[0] != "wp" {
+		return command, parts
 	}
 	for _, part := range parts[1:] {
 		if part == "--path" || strings.HasPrefix(part, "--path=") {
-			return command
+			return command, parts
 		}
 	}
-	return command + " --path=" + webRoot
+	path := "--path=" + webRoot
+	return command + " " + quoteSiteCommandArgument(path), append(parts, path)
 }

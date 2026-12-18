@@ -253,8 +253,13 @@
           </span>
         </label>
         <p v-else class="text-sm text-gray-500 dark:text-gray-400">This site has no attached databases.</p>
-        <FormGroup :label="'Please type ' + site.domain + ' to confirm:'">
-          <input v-model="typedDomain" type="text" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow font-mono text-sm" :placeholder="site.domain" autocomplete="off" />
+        <FormGroup :label="`Type or paste ${site.domain} to confirm`" for-attr="delete-site-domain" class="break-words">
+          <div class="flex gap-2">
+            <input id="delete-site-domain" ref="deleteDomainInput" v-model="typedDomain" type="text" class="min-w-0 flex-1 border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow font-mono text-sm" :placeholder="site.domain" autocomplete="off" />
+            <AppButton variant="secondary" size="sm" type="button" class="min-h-11 min-w-11 shrink-0 justify-center" title="Copy site domain" aria-label="Copy site domain" :disabled="deleting" @click="copySiteDomain">
+              <ClipboardDocumentIcon class="h-4 w-4" aria-hidden="true" />
+            </AppButton>
+          </div>
         </FormGroup>
       </div>
       <template #footer>
@@ -268,6 +273,7 @@
 </template>
 
 <script setup lang="ts">
+import { ClipboardDocumentIcon } from '@heroicons/vue/24/outline';
 import AppTypeIcon from '../../components/AppTypeIcon.vue';
 import { apiErrorMessage } from '../../utils/apiError';
 import { ref, onMounted, onActivated, watch, computed, nextTick } from 'vue';
@@ -324,6 +330,7 @@ const loadingSite = ref(false);
 
 const showDeleteModal = ref(false);
 const typedDomain = ref('');
+const deleteDomainInput = ref<HTMLInputElement | null>(null);
 const deleting = ref(false);
 const attachedDatabases = ref<any[]>([]);
 const attachedDatabasesLoading = ref(false);
@@ -641,6 +648,16 @@ const openDeleteModal = async () => {
   attachedDatabases.value = [];
   showDeleteModal.value = true;
   await loadAttachedDatabases();
+};
+
+const copySiteDomain = async () => {
+  try {
+    await navigator.clipboard.writeText(site.value.domain);
+    addToast('Site domain copied', 'success');
+    deleteDomainInput.value?.focus();
+  } catch {
+    addToast('Could not copy the site domain', 'error');
+  }
 };
 
 const performDelete = async () => {

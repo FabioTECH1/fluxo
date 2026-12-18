@@ -21,7 +21,7 @@ const (
 	goBuildMinimum      = 640 * mib
 	goBuildMaximum      = 1536 * mib
 	goBuildPressure     = 256 * mib
-	goBuildDeadline     = 15 * time.Minute
+	goBuildDeadline     = 25 * time.Minute
 	goBuildScope        = packages.GoBuildScope
 	goBuildControlGroup = packages.GoBuildControlGroup
 	goBuildCgroup       = "/sys/fs/cgroup" + goBuildControlGroup

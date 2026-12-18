@@ -37,11 +37,8 @@ run the accepted compiled application's `schedule:run` command. Their Scheduler
 release advances after application health checks pass, so a rejected candidate
 doesn't become the scheduled target.
 
-Rust setup includes waiting for the scheduling service to load the job. The
-card shows **Enabling Scheduler…** during that wait and reports success after
-acknowledgement. If setup needs review, inspect the saved job or check its status;
-repeating enable doesn't create a duplicate. Pending intent can be cancelled
-through the feature control.
+The **Scheduler** switch shows whether the job is configured. Cron loads the
+job in the background and confirms guarded jobs before they can run.
 
 Supported package changes can refresh an existing PHP Scheduler's loader
 fingerprint for the same running engine. Fluxo retains policy history and waits

@@ -95,8 +95,9 @@
 
         <!-- Desktop Action Controls -->
         <div class="hidden shrink-0 items-center gap-3 md:flex">
-          <!-- Server Status Indicator -->
+          <!-- Installed Fluxo version -->
           <span
+            v-if="fluxoVersion"
             class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border border-blue-100 dark:border-blue-900/50">
             v{{ fluxoVersion }}
           </span>
@@ -104,7 +105,7 @@
 
         <!-- Mobile Controls -->
         <div class="flex md:hidden shrink-0 items-center space-x-2">
-          <span class="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">
+          <span v-if="fluxoVersion" class="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">
             v{{ fluxoVersion }}
           </span>
           
@@ -237,8 +238,10 @@ function updateDesktopViewport(event: MediaQueryListEvent) {
   desktopViewport.value = event.matches;
   if (event.matches) mobileMenuOpen.value = false;
 }
-const fluxoVersion = ref('...');
+const fluxoVersion = ref('');
 const pageCacheVersion = ref(0);
+let versionRequest: AbortController | undefined;
+let versionRetry: number | undefined;
 
 const showCredentialsModal = ref(false);
 const credentials = ref<{ sudoPassword?: string; mysqlPassword?: string; postgresPassword?: string }>({});
@@ -371,21 +374,37 @@ const dismissCredentialsModal = async () => {
   }
 };
 
-onMounted(async () => {
+const refreshVersion = async () => {
+  if (versionRequest) return;
+  window.clearTimeout(versionRetry);
+  const request = new AbortController();
+  versionRequest = request;
+  try {
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]);
+    const { version } = await apiClient.getVersion(signal);
+    if (!request.signal.aborted) fluxoVersion.value = version;
+  } catch {
+    if (!request.signal.aborted) versionRetry = window.setTimeout(refreshVersion, 5_000);
+  } finally {
+    versionRequest = undefined;
+  }
+};
+
+onMounted(() => {
   desktopQuery?.addEventListener('change', updateDesktopViewport);
   if (desktopQuery) desktopViewport.value = desktopQuery.matches;
-  try {
-    const data = await apiClient.getVersion();
-    fluxoVersion.value = data.version || 'dev';
-  } catch {
-    fluxoVersion.value = '0.0.0';
-  }
-  void checkBootstrapCredentials();
+  window.addEventListener('online', refreshVersion);
+  window.addEventListener('focus', refreshVersion);
   window.addEventListener('fluxo:credentials-available', handleCredentialsAvailable);
   window.addEventListener('fluxo:server-restarted', handleServerRestarted);
+  void refreshVersion();
+  void checkBootstrapCredentials();
 });
 
-const handleServerRestarted = () => { pageCacheVersion.value++; };
+const handleServerRestarted = () => {
+  pageCacheVersion.value++;
+  void refreshVersion();
+};
 
 const handleCredentialsAvailable = () => {
   credentialsChecked.value = false;
@@ -415,6 +434,10 @@ watch(activeSiteId, (siteId) => {
 onUnmounted(() => {
   desktopQuery?.removeEventListener('change', updateDesktopViewport);
   deploymentsStore.stopPolling()
+  window.clearTimeout(versionRetry);
+  versionRequest?.abort();
+  window.removeEventListener('online', refreshVersion);
+  window.removeEventListener('focus', refreshVersion);
   window.removeEventListener('fluxo:credentials-available', handleCredentialsAvailable);
   window.removeEventListener('fluxo:server-restarted', handleServerRestarted);
 })

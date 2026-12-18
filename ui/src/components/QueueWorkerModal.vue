@@ -10,7 +10,8 @@
       </p>
 
       <FormGroup label="Queue connection" for-attr="queue-worker-connection" hint="Choose the connection your application dispatches queued jobs to.">
-        <select id="queue-worker-connection" v-model="connectionChoice" :disabled="saving" class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 dark:border-gray-700 dark:bg-gray-800">
+        <select id="queue-worker-connection" v-model="connectionChoice" :disabled="saving" aria-describedby="queue-worker-connection-hint"
+          class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:outline-hidden dark:border-gray-700 dark:bg-gray-800">
           <option value="database">Database</option>
           <option value="redis">Redis</option>
           <option value="sqs">Amazon SQS</option>
@@ -19,14 +20,12 @@
         </select>
       </FormGroup>
 
-      <div v-if="native" class="space-y-3">
+      <div v-if="native" class="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
         <p v-if="environmentConnection !== resolvedConnection" role="status"
-          class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
+          class="min-w-0 flex-1 basis-full wrap-anywhere rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 sm:basis-0 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
           Current connection: {{ environmentConnection || 'not set' }}. Saving will change it to {{ resolvedConnection }}.
         </p>
-        <div class="flex flex-wrap gap-2">
-          <AppButton variant="secondary" size="sm" :loading="checking" :disabled="saving" @click="refreshConnection">Check again</AppButton>
-        </div>
+        <AppButton class="shrink-0" variant="secondary" size="sm" :loading="checking" :disabled="saving" @click="refreshConnection">Check again</AppButton>
       </div>
 
       <FormGroup v-if="connectionChoice === 'custom'" label="Custom connection name" for-attr="queue-worker-custom-connection">

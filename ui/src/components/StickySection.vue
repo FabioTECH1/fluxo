@@ -37,4 +37,7 @@ onMounted(start); onActivated(start); onDeactivated(stop); onBeforeUnmount(stop)
 <style scoped>
 .sticky-section { position: sticky; align-self: start; }
 .sticky-section-scroll { overflow-y: auto; overscroll-behavior-y: contain; }
+/* A sticky section creates a stacking context. Give its open modal the same
+   layer as a page-level modal so the backdrop covers the sticky navigation. */
+.sticky-section:has([aria-modal="true"]) { z-index: 50; }
 </style>

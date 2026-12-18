@@ -214,8 +214,14 @@
         </div>
         <template v-else>
           <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300">AWS Region</label>
-            <input v-model.trim="destinationForm.region" required :disabled="!!editingDestinationId" class="form-input font-mono" placeholder="us-east-1" />
+            <label for="backup-aws-region" class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300">AWS Region</label>
+            <select id="backup-aws-region" v-model="destinationForm.region" required :disabled="!!editingDestinationId" class="form-input">
+              <option value="" disabled>Select a region</option>
+              <optgroup v-for="group in awsRegionGroups" :key="group.label" :label="group.label">
+                <option v-for="[code, name] in group.regions" :key="code" :value="code">{{ name }} ({{ code }})</option>
+              </optgroup>
+              <option v-if="hasUnlistedSavedAWSRegion" :value="destinationForm.region">{{ destinationForm.region }}</option>
+            </select>
           </div>
           <div class="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
             <ToggleSwitch v-model="destinationForm.use_instance_role" label="Use AWS credential chain"
@@ -399,6 +405,63 @@ import TablePagination from '../components/TablePagination.vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import PasswordInput from '../components/PasswordInput.vue';
 
+// https://docs.aws.amazon.com/general/latest/gr/s3.html
+const awsRegionGroups = [
+  { label: 'Americas', regions: [
+    ['us-east-1', 'US East · Northern Virginia'],
+    ['us-east-2', 'US East · Ohio'],
+    ['us-west-1', 'US West · Northern California'],
+    ['us-west-2', 'US West · Oregon'],
+    ['ca-central-1', 'Canada · Central'],
+    ['ca-west-1', 'Canada West · Calgary'],
+    ['mx-central-1', 'Mexico · Central'],
+    ['sa-east-1', 'South America · São Paulo'],
+  ] },
+  { label: 'Europe', regions: [
+    ['eu-central-1', 'Frankfurt'],
+    ['eu-west-1', 'Ireland'],
+    ['eu-west-2', 'London'],
+    ['eu-south-1', 'Milan'],
+    ['eu-west-3', 'Paris'],
+    ['eu-south-2', 'Spain'],
+    ['eu-north-1', 'Stockholm'],
+    ['eu-central-2', 'Zurich'],
+  ] },
+  { label: 'Asia Pacific', regions: [
+    ['ap-east-1', 'Hong Kong'],
+    ['ap-south-2', 'Hyderabad'],
+    ['ap-southeast-3', 'Jakarta'],
+    ['ap-southeast-5', 'Malaysia'],
+    ['ap-southeast-4', 'Melbourne'],
+    ['ap-south-1', 'Mumbai'],
+    ['ap-southeast-6', 'New Zealand'],
+    ['ap-northeast-3', 'Osaka'],
+    ['ap-northeast-2', 'Seoul'],
+    ['ap-southeast-1', 'Singapore'],
+    ['ap-southeast-2', 'Sydney'],
+    ['ap-east-2', 'Taipei'],
+    ['ap-southeast-7', 'Thailand'],
+    ['ap-northeast-1', 'Tokyo'],
+  ] },
+  { label: 'Africa and Middle East', regions: [
+    ['me-south-1', 'Bahrain'],
+    ['af-south-1', 'Cape Town'],
+    ['il-central-1', 'Tel Aviv'],
+    ['me-central-1', 'United Arab Emirates'],
+  ] },
+  { label: 'AWS GovCloud', regions: [
+    ['us-gov-east-1', 'GovCloud US East'],
+    ['us-gov-west-1', 'GovCloud US West'],
+  ] },
+  { label: 'AWS China', regions: [
+    ['cn-north-1', 'Beijing'],
+    ['cn-northwest-1', 'Ningxia'],
+  ] },
+  { label: 'AWS European Sovereign Cloud', regions: [
+    ['eusc-de-east-1', 'Germany'],
+  ] },
+] as const;
+
 const destinationColumns = [
   { key: 'name', label: 'Name' }, { key: 'provider', label: 'Provider' },
   { key: 'location', label: 'Bucket / Prefix' }, { key: 'auth', label: 'Authentication' },
@@ -456,6 +519,11 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
 const emptyDestinationForm = () => ({ provider: 'r2', name: '', bucket: '', region: '', account_id: '', jurisdiction: 'default', prefix: 'fluxo-backups', access_key: '', secret_key: '', use_instance_role: false, is_default: false });
 const emptyPlanForm = () => ({ name: '', site_id: 0, destination_id: destinations.value.find((item: any) => item.is_default)?.id || destinations.value[0]?.id || 0, include_files: true, database_ids: [] as number[], schedule: 'daily', backup_hour: 2, retention_profile: 'recommended', enabled: true, encryption_enabled: false, encryption_password: '' });
 const destinationForm = ref(emptyDestinationForm());
+const hasUnlistedSavedAWSRegion = computed(() => {
+  const region = destinationForm.value.region;
+  return !!editingDestinationId.value && !!region &&
+    !awsRegionGroups.some(group => group.regions.some(([code]) => code === region));
+});
 const planForm = ref(emptyPlanForm());
 const siteDatabases = computed(() => databases.value.filter((item: any) => item.site_id === planForm.value.site_id));
 const pageItems = <T,>(items: T[], page: number) => items.slice((page - 1) * pageSize, page * pageSize);

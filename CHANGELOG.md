@@ -1,5 +1,21 @@
 # Release notes
 
+## v0.4.68-test.1 — 2026-12-18 (opt-in test)
+
+### Changed
+
+- Allow 25 minutes for Laravel Go deployments, including checkout, build, and activation.
+- Select an AWS region when adding an S3 backup destination.
+- Copy the site domain from the delete confirmation dialog before typing or pasting it.
+
+### Fixed
+
+- Retry Sigstore trust-data requests over IPv4 when the verifier reports an initialization failure. Fluxo still verifies the release signature and build identity.
+- Show the installed Fluxo version after a temporary dashboard connection failure, with automatic retries.
+- Preserve quoted arguments in site commands such as `php -r`.
+- Show the Laravel Rust Scheduler as enabled after saving, while cron confirms the job in the background.
+- Keep the queue worker dialog above sticky navigation and align its connection warning with **Check again**.
+
 ## [v0.4.67](https://github.com/FabioTECH1/fluxo/compare/v0.4.66...v0.4.67) — 2026-12-10
 
 ### Fixed

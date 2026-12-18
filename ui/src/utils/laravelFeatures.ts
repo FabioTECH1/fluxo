@@ -6,8 +6,6 @@ export interface LaravelFeatureControl {
   enabled: boolean;
   disabled: boolean;
   description: string;
-  pending?: boolean;
-  checkPending?: boolean;
 }
 
 export interface CompiledLaravelFeatures {

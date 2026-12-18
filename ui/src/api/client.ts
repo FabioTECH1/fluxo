@@ -1056,7 +1056,14 @@ export const apiClient = {
         return cachedFetch(`/api/v1/system/activity?site_id=${siteId}&limit=${limit}&offset=${offset}`, { bypassCache });
     },
     // Version & bootstrap
-    async getVersion() { return cachedFetch('/api/v1/version'); },
+    async getVersion(signal?: AbortSignal): Promise<{ version: string }> {
+        const response = await fetch('/api/v1/version', { cache: 'no-store', signal });
+        if (!response.ok) throw new Error('Could not load the Fluxo version');
+        const data = await response.json();
+        const version = typeof data?.version === 'string' ? data.version.trim() : '';
+        if (!version) throw new Error('Could not load the Fluxo version');
+        return { version };
+    },
     async getUpdateStatus() { return cachedFetch('/api/v1/update-status'); },
     async getBootstrapStatus() { return cachedFetch('/api/v1/auth/bootstrap'); },
 };

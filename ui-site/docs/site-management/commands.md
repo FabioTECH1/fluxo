@@ -36,6 +36,7 @@ PHP or Composer:
 
 ```bash
 php -v
+php -r 'echo "PHP version: ", PHP_VERSION, "\n";'
 composer show
 ```
 
@@ -67,6 +68,8 @@ Command history includes the command, status, timestamp, and captured output. Yo
 ## Limitations
 
 Commands run non-interactively and are not a full terminal session. They cannot wait for password prompts, editors, or interactive confirmations. Include non-interactive flags where the tool supports them.
+
+Use single or double quotes to pass text with spaces as one argument. For example, the quotes after `php -r` keep the PHP snippet together. Fluxo runs the executable directly, so shell pipes, redirection, glob patterns, and environment variable expansion are unavailable.
 
 Use deployments for repeatable application changes. Use Commands for diagnosis and deliberate one-off administration.
 

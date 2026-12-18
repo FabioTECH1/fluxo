@@ -1,9 +1,121 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as vue from 'vue';import {createRouter,createMemoryHistory,onBeforeRouteUpdate,RouterView,useRoute} from 'vue-router';
-import {component,host,box,settle} from './helpers/componentHarness.mjs';
+import { readFile } from 'node:fs/promises';
+import { compileScript, parse } from '@vue/compiler-sfc';
+import {component,host,box,load,settle} from './helpers/componentHarness.mjs';
 import {siteSummary,switchedSitePath} from '../src/utils/siteSwitcher.ts';
 import {siteRuntimeLabel} from '../src/utils/sitePresentation.ts';
 const sites=[{id:1,domain:'laravel.test',app_type:'laravel',php_version:'8.4',repository:'org/api',branch:'main'},{id:2,domain:'wordpress.test',app_type:'wordpress',php_version:'8.3'}];
+
+test('the header recovers from a failed version read and refreshes without reloading', async t => {
+  const oldWindow = globalThis.window;
+  const oldFetch = globalThis.fetch;
+  const listeners = new Map();
+  const timers = new Map();
+  let timerId = 0;
+  let app;
+  t.after(() => {
+    app?.unmount();
+    globalThis.window = oldWindow;
+    globalThis.fetch = oldFetch;
+  });
+  globalThis.window = {
+    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+    addEventListener: (event, listener) => listeners.set(event, listener),
+    removeEventListener: event => listeners.delete(event),
+    setTimeout: (callback, delay) => {
+      timers.set(++timerId, { callback, delay });
+      return timerId;
+    },
+    clearTimeout: id => timers.delete(id),
+  };
+
+  const auth = vue.reactive({ token: 'current-session', isAuthenticated: true });
+  const authBinding = { useAuthStore: () => auth };
+  const unexpectedAuthSideEffect = () => assert.fail('a version request must leave the session alone');
+  const toastBinding = { useToast: () => ({ addToast: unexpectedAuthSideEffect }) };
+  const clientSource = await readFile(new URL('../src/api/client.ts', import.meta.url), 'utf8');
+  const { apiClient } = await load(clientSource, {
+    '../router': { router: { push: unexpectedAuthSideEffect } },
+    '../stores/auth': authBinding,
+    '../composables/useToast': toastBinding,
+  });
+  apiClient.getBootstrapCredentialsStatus = async () => ({ available: false });
+
+  const versions = [
+    new Response('', { status: 503 }),
+    Response.json({ version: '0.4.67' }),
+    new Response('', { status: 401 }),
+    Response.json({ version: '0.4.68' }),
+  ];
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return versions.shift();
+  };
+
+  const components = Object.fromEntries([
+    'ToastContainer', 'ConfirmModal', 'BaseModal', 'AppButton', 'PanelSidebar',
+    'UpdateAvailableBanner', 'ServerSystemNotice', 'PHPUpdateNotice', 'NodeUpdateNotice',
+    'GoUpdateNotice', 'NginxUpdateNotice',
+  ].map(name => [`./components/${name}.vue`, box]));
+  const appSource = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8');
+  const { descriptor } = parse(appSource);
+  const appScript = compileScript(descriptor, {
+    id: 'App.vue',
+    inlineTemplate: true,
+    templateOptions: { compilerOptions: { hoistStatic: false } },
+  });
+  const { default: App } = await load(appScript.content, {
+    ...components,
+    vue: { ...vue, vShow: {} },
+    './api/client': { apiClient },
+    './stores/auth': authBinding,
+    './stores/deployments': { useDeploymentsStore: () => ({ setSite() {}, stopPolling() {} }) },
+    './stores/site': { useSiteStore: () => ({}) },
+    './composables/useTheme': { useTheme: () => ({ theme: vue.ref('light') }) },
+    './composables/useToast': toastBinding,
+    './composables/useConfirm': { useConfirm: () => ({}) },
+    './composables/useRustCompilerNotifications': { useRustCompilerNotifications: () => ({ setSession() {} }) },
+  });
+  const routes = ['/overview', '/sites', '/storage', '/processes', '/runtime', '/observe', '/settings']
+    .map(path => ({ path, component: box }));
+  const router = createRouter({ history: createMemoryHistory(), routes });
+  await router.push('/overview');
+  const view = host();
+  app = view.renderer.createApp(App);
+  app.use(router);
+  app.mount(view.root);
+  await settle();
+
+  assert.doesNotMatch(view.text(), /v0\.0\.0/);
+  assert.equal(requests.length, 1);
+  assert.equal(timers.size, 1);
+  const [retryId, retry] = [...timers][0];
+  assert.equal(retry.delay, 5_000);
+  timers.delete(retryId);
+  retry.callback();
+  await settle();
+  assert.equal(view.text().match(/v0\.4\.67/g)?.length, 2, 'both header layouts show the installed version');
+  assert.equal(timers.size, 0, 'successful reads stop the retry timer');
+
+  await listeners.get('focus')();
+  await settle();
+  assert.match(view.text(), /v0\.4\.67/);
+  assert.equal(auth.token, 'current-session');
+  assert.equal(timers.size, 1);
+
+  await listeners.get('online')();
+  await settle();
+  assert.equal(view.text().match(/v0\.4\.68/g)?.length, 2);
+  assert.equal(timers.size, 0);
+  assert.equal(requests.length, 4);
+  for (const { url, options } of requests) {
+    assert.equal(url, '/api/v1/version');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.headers, undefined);
+  }
+});
 test('site metadata includes framework/PHP/repository/branch and switching strips resource-specific state',()=>{
  assert.equal(siteSummary(sites[0]),'Laravel (PHP 8.4) · org/api:main');assert.match(siteSummary(sites[1]),/WordPress \(PHP 8.3\)/);
  assert.equal(switchedSitePath('/sites/1/domains/ssl',sites[1]),'/sites/2/domains/ssl');

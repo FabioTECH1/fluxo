@@ -257,18 +257,22 @@ The environment routes are **GET and POST**, not PUT/DELETE.
 Saving the environment can succeed even when automatic configuration caching
 fails. Inspect `cache_status` before treating the operation as fully applied.
 
-Commands run as `fluxo` in the active application directory, with a two-minute
-execution timeout. Parsing uses whitespace-separated arguments, not a shell;
-pipes, redirection and shell quoting are not a shell execution contract.
+Fluxo runs commands as `fluxo` in the active application directory, with a
+two-minute execution timeout. Use single or double quotes to group arguments
+that contain spaces. Fluxo calls the executable directly, so pipes, redirection,
+globs, and variable expansion are unavailable.
 
 | Request | Input | Success | Additional errors |
 |---|---|---|---|
 | `GET /sites/{id}/commands` | Optional positive integer `page`, default 1; 10 records/page | `200 {"data":[],"total":0,"page":1,"per_page":10}` | `400` invalid IDs/page; `500` database |
 | `GET /sites/{id}/commands/{command_id}` | Positive integer IDs | `200` command object | `400` invalid IDs; `404 Command not found` |
-| `POST /sites/{id}/commands` | Required nonempty string `command`, no control characters; boolean `stream`, default false | `200` command object; streaming returns initial `running`, non-streaming waits for `success`/`failed` | `400 Invalid request` or `Invalid command`; `404` site; `409` native site not deployed; `500` launch/storage failure |
+| `POST /sites/{id}/commands` | Required nonempty string `command`, no control characters; boolean `stream`, default false | `200` command object; streaming returns initial `running`, non-streaming waits for `success`/`failed` | `400` invalid request or command, including incomplete quotes or escapes; `404` site; `409` native site not deployed; `500` launch/storage failure |
 | `DELETE /sites/{id}/commands/{command_id}` | Positive integer IDs | `204` removes history and cached stream | `400` invalid IDs; `404` entry; `500` database |
 
-For example, `POST /sites/4/commands` with
+For example, `{"command":"php -r 'echo PHP_VERSION;'"}` passes the PHP snippet as
+one argument. Incomplete quotes or escapes create no history entry.
+
+`POST /sites/4/commands` with
 `{"command":"php artisan about","stream":true}` returns:
 
 ```json
@@ -1887,8 +1891,9 @@ target defaults to 512 MiB. Node.js uses a 384 MiB V8 old-space target when
 the checkout-local Git exclude file so frontend discovery can skip managed
 artifacts without changing tracked repository files. The scope still bounds
 native allocations and the combined build processes. If memory is insufficient or the scope limit is
-exhausted, the deployment fails before switching the running artifact. The
-existing 10-minute deployment deadline also applies.
+exhausted, the deployment fails before switching the running artifact. See
+[deployment deadlines](../deployments/index.md#managed-deployment-phases) for
+the Laravel Go limit.
 The port and runtime/build settings are fixed after creation; repository,
 branch and environment retain their ordinary APIs.
 

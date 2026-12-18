@@ -2146,6 +2146,131 @@ PY_STAGED_PANEL
     cleanup_installer true
 }
 
+verify_release_bundle() {
+    local verifier_log="$ATTESTATION_TEMP_DIR/verifier.stderr"
+    local ipv4_log="$ATTESTATION_TEMP_DIR/verifier-ipv4.stderr"
+    local status
+
+    if installer_report_run "$@" 2>"$verifier_log"; then
+        if [ -s "$verifier_log" ]; then cat "$verifier_log" >&2; fi
+        return 0
+    else
+        status=$?
+    fi
+
+    # These errors indicate unavailable trust data rather than a failed
+    # signature or release policy. Respect any configured upstream proxy.
+    if [ -z "${HTTPS_PROXY:-}${https_proxy:-}${ALL_PROXY:-}${all_proxy:-}" ] &&
+        grep -Fq -e 'public good verifier is not available (initialization may have failed)' \
+            -e 'no valid Sigstore verifiers could be initialized' "$verifier_log"; then
+        echo "Retrying the Sigstore connection over IPv4..." >&2
+        # Limit address selection to the Sigstore connection made by this gh
+        # process. gh still performs TLS and verifies the signed TUF metadata.
+        if installer_report_run /usr/bin/python3 -I - "$@" 2>"$ipv4_log" <<'PY_ATTESTATION_IPV4'
+import base64
+import os
+import secrets
+import select
+import socket
+import socketserver
+import subprocess
+import sys
+import threading
+
+host = "tuf-repo-cdn.sigstore.dev"
+password = secrets.token_hex(24)
+authorization = b"Basic " + base64.b64encode(f"fluxo:{password}".encode("ascii"))
+
+
+class SigstoreTunnel(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.connection.settimeout(5)
+        try:
+            expected_request = f"CONNECT {host}:443 HTTP/1.1\r\n".encode("ascii")
+            if self.rfile.readline(1024) != expected_request:
+                return
+            credential = b""
+            for _ in range(16):
+                line = self.rfile.readline(4096)
+                if line == b"\r\n":
+                    break
+                if not line.endswith(b"\r\n"):
+                    return
+                name, _, value = line.partition(b":")
+                if name.lower() == b"proxy-authorization":
+                    credential = value.strip()
+            else:
+                return
+            if not secrets.compare_digest(credential, authorization):
+                return
+
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as upstream:
+                upstream.settimeout(5)
+                upstream.connect((socket.gethostbyname(host), 443))
+                self.connection.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                peers = {self.connection: upstream, upstream: self.connection}
+                while readable := select.select(list(peers), [], [], 15)[0]:
+                    for source in readable:
+                        data = source.recv(65536)
+                        if not data:
+                            return
+                        peers[source].sendall(data)
+        except OSError:
+            # An interrupted tunnel remains a network error to the verifier.
+            return
+
+
+class TunnelServer(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    slots = threading.BoundedSemaphore(8)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
+with TunnelServer(("127.0.0.1", 0), SigstoreTunnel) as server:
+    port = server.server_address[1]
+    env = dict(
+        os.environ,
+        HTTPS_PROXY=f"http://fluxo:{password}@127.0.0.1:{port}",
+        NO_PROXY="tuf-repo.github.com",
+    )
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+    try:
+        result = subprocess.run(sys.argv[1:], env=env, timeout=45, check=False)
+        status = result.returncode if result.returncode >= 0 else 128 - result.returncode
+    except subprocess.TimeoutExpired:
+        print("Sigstore IPv4 verification timed out.", file=sys.stderr)
+        status = 124
+    finally:
+        server.shutdown()
+    sys.exit(status)
+PY_ATTESTATION_IPV4
+        then
+            if [ -s "$ipv4_log" ]; then cat "$ipv4_log" >&2; fi
+            return 0
+        else
+            status=$?
+        fi
+        cat "$ipv4_log" >&2
+    fi
+    cat "$verifier_log" >&2
+    return "$status"
+}
+
 verify_release_attestation() {
     installer_report_context release release_provenance
     local release_version release_core gh_arch gh_sha gh_asset gh_url bundle_url actual gh_binary
@@ -2231,7 +2356,7 @@ PY_ATTESTATION_ANCESTRY
         fluxo_message error "ERROR: The pinned GitHub attestation verifier archive was incomplete."
         exit 1
     fi
-    if GH_CONFIG_DIR="$ATTESTATION_TEMP_DIR/config" GH_PROMPT_DISABLED=1 installer_report_run "$gh_binary" attestation verify \
+    if GH_CONFIG_DIR="$ATTESTATION_TEMP_DIR/config" GH_PROMPT_DISABLED=1 verify_release_bundle "$gh_binary" attestation verify \
         "$PREPARED_BINARY" \
         --repo "$FLUXO_REPO" \
         --bundle "$ATTESTATION_TEMP_DIR/fluxo-release-attestation.json" \
