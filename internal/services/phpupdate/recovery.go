@@ -230,7 +230,7 @@ func (m *Manager) ReviewRecovery(ctx context.Context, id, kind string) (Recovery
 		return review, err
 	}
 	if !matched {
-		if err = m.verifyRetainedArchives(ctx, "", g, goal); err != nil {
+		if err = m.checkRecoveryPackages(ctx, "", g, goal, ob.PolicyHash); err != nil {
 			return review, err
 		}
 	}
@@ -320,17 +320,12 @@ func (m *Manager) EnqueueRecovery(ctx context.Context, planID, requestID, userna
 		}
 		return Operation{}, err
 	}
-	g.Head = o.ID
-	g.Goal = p.Goal
-	g.Pending = true
-	raw, _ := json.Marshal(g)
-	result, err := tx.Exec("UPDATE php_update_generations SET head_operation_id=?,state=?,payload=? WHERE id=? AND head_operation_id=?", o.ID, generationState(g), string(raw), g.ID, p.Head)
-	if err != nil {
-		return Operation{}, err
-	}
-	n, _ := result.RowsAffected()
-	if n != 1 {
-		return Operation{}, ErrPlanChanged
+	// A shared rollback can become impossible when another branch needs the
+	// newer dependency. The worker checks before it changes this generation.
+	if p.Kind != "rollback" || !hasSharedRecoveryPackages(g) {
+		if err = advanceRecoveryHead(tx, &g, o.ID, p.Goal); err != nil {
+			return Operation{}, err
+		}
 	}
 	_, err = tx.Exec("INSERT INTO php_update_recovery_attempts(operation_id,generation_id,parent_id,recovery_plan_id) VALUES (?,?,?,?)", o.ID, g.ID, p.Head, planID)
 	if err != nil {
@@ -348,22 +343,81 @@ func (m *Manager) EnqueueRecovery(ctx context.Context, planID, requestID, userna
 	return o, nil
 }
 
-func (m *Manager) recover(ctx context.Context, o Operation) error {
-	g, err := currentGeneration(o.ID)
+func hasSharedRecoveryPackages(g recoveryGeneration) bool {
+	for _, p := range g.Archives.Packages {
+		if p.SharedDependency {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) checkRecoveryPackages(ctx context.Context, id string, g recoveryGeneration, goal, policy string) error {
+	if goal != "before" || !hasSharedRecoveryPackages(g) {
+		return m.verifyRetainedArchives(ctx, id, g, goal)
+	}
+	directory, err := m.archiveDirectory(g.ID)
 	if err != nil {
 		return err
 	}
-	if g.Head != o.ID {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	_, err = bridgeRaw(ctx, id, map[string]any{
+		"action": "check_recovery", "directory": directory, "manifest": g.Archives,
+		"goal": goal, "authorized_policy_hash": policy,
+	})
+	return err
+}
+
+func advanceRecoveryHead(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, g *recoveryGeneration, head, goal string) error {
+	next := *g
+	next.Head = head
+	next.Goal = goal
+	next.Pending = true
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	result, err := db.Exec("UPDATE php_update_generations SET head_operation_id=?,state=?,payload=? WHERE id=? AND head_operation_id=?", next.Head, generationState(next), string(raw), g.ID, g.Head)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
 		return ErrPlanChanged
 	}
-	g.SchedulerManaged = true
-	if err = saveGeneration(g); err != nil {
-		return err
-	}
-	if err = scheduler.Reclose(ctx, g.Version, g.ID); err != nil {
-		return err
-	}
+	*g = next
+	return nil
+}
 
+func recloseRecoveryScheduler(ctx context.Context, g *recoveryGeneration) error {
+	g.SchedulerManaged = true
+	if err := saveGeneration(*g); err != nil {
+		return err
+	}
+	return scheduler.Reclose(ctx, g.Version, g.ID)
+}
+
+func (m *Manager) recover(ctx context.Context, o Operation) error {
+	g, err := generationForOperation(o.ID)
+	if err != nil {
+		return err
+	}
+	deferredClaim := g.Head != o.ID && o.Kind == "rollback" && hasSharedRecoveryPackages(g)
+	if !deferredClaim {
+		g, err = currentGeneration(o.ID)
+		if err != nil {
+			return err
+		}
+		if err = recloseRecoveryScheduler(ctx, &g); err != nil {
+			return err
+		}
+	}
 	var reviewID string
 	if err = database.DB.QueryRow("SELECT recovery_plan_id FROM php_update_recovery_attempts WHERE operation_id=?", o.ID).Scan(&reviewID); err != nil {
 		return err
@@ -372,6 +426,17 @@ func (m *Manager) recover(ctx context.Context, o Operation) error {
 	if err != nil {
 		return err
 	}
+	if deferredClaim {
+		if review.Kind != "rollback" || review.Goal != "before" {
+			return ErrPlanChanged
+		}
+		g, err = admitRecovery(database.DB, review)
+		if err != nil {
+			return err
+		}
+	} else if review.Goal != g.Goal {
+		return ErrPlanChanged
+	}
 	ob, err := m.observePackages(ctx, o.ID, g.Version, g.Archives.Packages...)
 	if err != nil {
 		return err
@@ -379,12 +444,20 @@ func (m *Manager) recover(ctx context.Context, o Operation) error {
 	if digest(ob) != digest(review.Observation) {
 		return errors.New("Package state changed after recovery review; review it again before proceeding")
 	}
-	matched, err := validateRecoveryObservation(g, ob, g.Goal)
+	matched, err := validateRecoveryObservation(g, ob, review.Goal)
 	if err != nil {
 		return err
 	}
 	if !matched {
-		if err = m.verifyRetainedArchives(ctx, o.ID, g, g.Goal); err != nil {
+		if err = m.checkRecoveryPackages(ctx, o.ID, g, review.Goal, ob.PolicyHash); err != nil {
+			return err
+		}
+	}
+	if deferredClaim {
+		if err = advanceRecoveryHead(database.DB, &g, o.ID, review.Goal); err != nil {
+			return err
+		}
+		if err = recloseRecoveryScheduler(ctx, &g); err != nil {
 			return err
 		}
 	}

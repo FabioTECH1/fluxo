@@ -449,7 +449,7 @@ def load_manifest(directory, expected):
     return manifest
 
 
-def recover_packages(cache, request):
+def recover_packages(cache, request, check_only=False):
     directory = request["directory"]
     manifest = load_manifest(directory, request["manifest"])
     goal = request["goal"]
@@ -480,6 +480,26 @@ def recover_packages(cache, request):
         verify_archive(os.path.join(directory, metadata["sha256"] + ".deb"), metadata)
     verify_native_payloads(directory, targets, manifest.get("native_bindings", []))
 
+    if check_only:
+        with tempfile.TemporaryDirectory(prefix=".recovery-review-", dir=directory) as repo:
+            resolve_recovery(repo, directory, targets)
+        return
+
+    local = resolve_recovery(os.path.join(directory, "recovery-" + goal), directory, targets)
+    emit(dict(phase="applying", message="Applying the verified retained PHP package set"))
+    if not local.commit(apt.progress.base.AcquireProgress(), InstallProgress(), allow_unauthenticated=False):
+        raise RuntimeError("The retained package transaction did not complete")
+    local.open(apt.progress.base.OpProgress())
+    for target in targets:
+        pkg = local[target["name"] + ":" + target["architecture"]]
+        if not pkg.is_installed or pkg.installed.version != target["version"] or pkg._pkg.current_state != apt_pkg.CURSTATE_INSTALLED or pkg.is_auto_installed != original[(target["name"], target["architecture"])]["automatic"]:
+            raise RuntimeError("The recovered package set did not verify completely")
+    if local.broken_count or local.dpkg_journal_dirty:
+        raise RuntimeError("Package recovery left an unresolved package state")
+    emit(dict(phase="packages_updated", message="Retained PHP package revisions verified"))
+
+
+def resolve_recovery(repo, directory, targets):
     # An operation-private, offline repository contains only already authenticated
     # retained files. The resolver still uses the real installed status and holds.
     index = []
@@ -488,7 +508,6 @@ def recover_packages(cache, request):
         fields.update(Package=p["name"], Version=p["version"], Architecture=p["architecture"],
                       Filename=p["sha256"] + ".deb", Size=str(p["size"]), SHA256=p["sha256"])
         index.append("\n".join(key + ": " + value for key, value in fields.items() if value))
-    repo = os.path.join(directory, "recovery-" + goal)
     os.makedirs(repo, mode=0o700, exist_ok=True)
     private_directory(repo)
     # Avoid links: package bytes are copied and checked again in the private repo.
@@ -547,23 +566,13 @@ def recover_packages(cache, request):
         if pkg.is_installed and pkg.installed.version == version.version:
             local._depcache.set_reinstall(pkg._pkg, True)
     if local.broken_count:
-        raise RuntimeError("Retained PHP packages cannot satisfy the current dependencies")
+        raise RuntimeError("The retained PHP package revisions conflict with current installed dependencies")
     for pkg in local.get_changes():
         key = (pkg.shortname, pkg.candidate.architecture if pkg.candidate else "")
         target = next((p for p in targets if (p["name"], p["architecture"]) == key), None)
         if not target or pkg.marked_delete or not pkg.is_installed or not pkg.candidate or pkg.candidate.version != target["version"]:
             raise RuntimeError("The recovery resolver proposes changes outside the approved package set")
-    emit(dict(phase="applying", message="Applying the verified retained PHP package set"))
-    if not local.commit(apt.progress.base.AcquireProgress(), InstallProgress(), allow_unauthenticated=False):
-        raise RuntimeError("The retained package transaction did not complete")
-    local.open(apt.progress.base.OpProgress())
-    for target in targets:
-        pkg = local[target["name"] + ":" + target["architecture"]]
-        if not pkg.is_installed or pkg.installed.version != target["version"] or pkg._pkg.current_state != apt_pkg.CURSTATE_INSTALLED or pkg.is_auto_installed != original[(target["name"], target["architecture"])]["automatic"]:
-            raise RuntimeError("The recovered package set did not verify completely")
-    if local.broken_count or local.dpkg_journal_dirty:
-        raise RuntimeError("Package recovery left an unresolved package state")
-    emit(dict(phase="packages_updated", message="Retained PHP package revisions verified"))
+    return local
 
 
 def shared_dependency_updates(cache, changes, native):
@@ -761,8 +770,8 @@ def main():
         if action == "observe":
             emit(dict(observation=observe(cache, request["version"], request.get("shared_dependencies", ()))))
             return
-        if action == "recover":
-            recover_packages(cache, request)
+        if action in ("recover", "check_recovery"):
+            recover_packages(cache, request, check_only=action == "check_recovery")
             return
         if cache.dpkg_journal_dirty or cache.broken_count:
             raise RuntimeError("The package database requires operator repair before PHP maintenance")
