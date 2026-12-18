@@ -81,7 +81,7 @@ func HoldInstallerLease(dataDir string, parentPID int, output io.Writer) error {
 		func(ctx context.Context) (func(), error) { return packages.Lifecycle(ctx, false) },
 		func(ctx context.Context) (string, error) {
 			return prepareInstallerLease(ctx, dataDir, parentPID, parentKey)
-		}, scheduler.InstallerAdmissionPending,
+		}, installerAdmissionPending,
 		func(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
@@ -132,6 +132,10 @@ func installerAdmissionBudget(waited time.Duration) time.Duration {
 	return remaining
 }
 
+func installerAdmissionPending(err error) bool {
+	return scheduler.InstallerAdmissionPending(err) || maintenancetask.InstallerTaskDrainPending(err)
+}
+
 func prepareInstallerLease(ctx context.Context, dataDir string, parentPID int, parentKey string) (string, error) {
 	id, err := prepareInstallerLeaseOnce(ctx, dataDir, parentPID, parentKey)
 	if errors.Is(err, scheduler.ErrNoblePackageEvidenceNeeded) {
@@ -140,7 +144,7 @@ func prepareInstallerLease(ctx context.Context, dataDir string, parentPID int, p
 		}
 		id, err = prepareInstallerLeaseOnce(ctx, dataDir, parentPID, parentKey)
 	}
-	if scheduler.InstallerAdmissionPending(err) {
+	if installerAdmissionPending(err) {
 		// Transient cron/launch activity cannot mask a real PHP/Node operation,
 		// generation, migration or barrier while the installer waits.
 		if maintenanceErr := checkInstallerMaintenanceState(ctx, dataDir); maintenanceErr != nil {
@@ -220,7 +224,9 @@ func VerifyInstallerUpgradeAfterStop(ctx context.Context, dataDir, lease string,
 		func() error { return scheduler.VerifyInstallerLease(ctx, lease) },
 		func() error { return CheckInstallerUpgradeDatabase(ctx, dataDir) },
 		func() error { return checkInstallerMaintenanceState(ctx, dataDir) },
-		scheduler.InstallerCronDrainPending, progress)
+		func(err error) bool {
+			return scheduler.InstallerCronDrainPending(err) || maintenancetask.InstallerTaskDrainPending(err)
+		}, progress)
 }
 
 func verifyInstallerCronDrain(ctx context.Context, verify, check, maintenance func() error, pending func(error) bool, progress io.Writer) error {

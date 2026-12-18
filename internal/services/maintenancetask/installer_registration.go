@@ -3,7 +3,9 @@ package maintenancetask
 import (
 	"context"
 	"errors"
+	"fmt"
 
+	"fluxo/internal/services/executiondomain"
 	"fluxo/internal/services/scheduler"
 )
 
@@ -31,7 +33,7 @@ func InstallerQuiescent(ctx context.Context) error {
 		return installerHistoricalTasksQuiescent(ctx, j)
 	}
 	defer unlock()
-	if err = registrationRequalificationDomainsEmpty(ctx, j); err != nil {
+	if err = installerTaskDomainsEmpty(ctx, j, observeInvocationDomain); err != nil {
 		return err
 	}
 	original, err := readRegular(stateRoot+"/state.json", 8<<20)
@@ -51,6 +53,50 @@ func InstallerQuiescent(ctx context.Context) error {
 		if err = scheduler.VerifyCronBackendEmpty(ctx, current); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+var errInstallerTasksDraining = errors.New("Scheduled jobs are still finishing")
+
+// InstallerTaskDrainPending permits another full observation. Joined errors
+// may also contain a hard refusal and must be returned to the caller.
+func InstallerTaskDrainPending(err error) bool {
+	for err != nil {
+		if err == errInstallerTasksDraining {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
+}
+
+// Exclusive lifecycle admission is already held. A submitted helper can be
+// waiting for that lock, and a terminal helper can have released it before
+// systemd reports exit. Neither observation permits the upgrade to proceed.
+func installerTaskDomainsEmpty(ctx context.Context, j journal, observe func(context.Context, invocation) (map[string]string, int, error)) error {
+	pending := false
+	for _, v := range j.Invocations {
+		p, n, err := observe(ctx, v)
+		if err != nil {
+			return err
+		}
+		switch v.Status {
+		case "submitted":
+			if p["LoadState"] != "loaded" || n == 0 {
+				return errors.New("resolve outstanding task execution authority before backend requalification")
+			}
+			pending = true
+		case "completed", "blocked", "interrupted":
+			pending = pending || n != 0 || !executiondomain.UnitQuiescent(v.Adapter, p)
+		case "started", "failed":
+			return fmt.Errorf("System task %s has unconfirmed effects; reconcile it before runtime maintenance", v.Unit)
+		default:
+			return errors.New("resolve outstanding task execution authority before backend requalification")
+		}
+	}
+	if pending {
+		return errInstallerTasksDraining
 	}
 	return nil
 }
@@ -98,7 +144,7 @@ func installerHistoricalTasksQuiescent(ctx context.Context, j journal) error {
 	if j.Schema != 1 && j.Schema != 2 {
 		return errors.New("unsupported historical task core")
 	}
-	if err := registrationRequalificationDomainsEmpty(ctx, j); err != nil {
+	if err := installerTaskDomainsEmpty(ctx, j, observeInvocationDomain); err != nil {
 		return err
 	}
 	for _, r := range j.Entries {

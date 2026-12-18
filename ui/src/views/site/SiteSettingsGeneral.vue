@@ -253,14 +253,22 @@
           </span>
         </label>
         <p v-else class="text-sm text-gray-500 dark:text-gray-400">This site has no attached databases.</p>
-        <FormGroup :label="`Type or paste ${site.domain} to confirm`" for-attr="delete-site-domain" class="break-words">
-          <div class="flex gap-2">
-            <input id="delete-site-domain" ref="deleteDomainInput" v-model="typedDomain" type="text" class="min-w-0 flex-1 border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow font-mono text-sm" :placeholder="site.domain" autocomplete="off" />
-            <AppButton variant="secondary" size="sm" type="button" class="min-h-11 min-w-11 shrink-0 justify-center" title="Copy site domain" aria-label="Copy site domain" :disabled="deleting" @click="copySiteDomain">
-              <ClipboardDocumentIcon class="h-4 w-4" aria-hidden="true" />
-            </AppButton>
+        <div>
+          <div class="mb-1.5 wrap-anywhere text-sm font-bold text-gray-700 dark:text-gray-300">
+            <label for="delete-site-domain">Type or paste {{ site.domain }}</label>
+            <button
+              type="button"
+              class="ms-1 inline-flex size-6 items-center justify-center rounded align-middle text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+              title="Copy site domain"
+              aria-label="Copy site domain"
+              :disabled="deleting"
+              @click="copySiteDomain"
+            >
+              <Square2StackIcon class="size-4" aria-hidden="true" />
+            </button>
           </div>
-        </FormGroup>
+          <input id="delete-site-domain" ref="deleteDomainInput" v-model="typedDomain" type="text" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow font-mono text-sm" :placeholder="site.domain" autocomplete="off" />
+        </div>
       </div>
       <template #footer>
         <AppButton variant="secondary" :disabled="deleting" @click="showDeleteModal = false">Cancel</AppButton>
@@ -273,7 +281,7 @@
 </template>
 
 <script setup lang="ts">
-import { ClipboardDocumentIcon } from '@heroicons/vue/24/outline';
+import { Square2StackIcon } from '@heroicons/vue/24/outline';
 import AppTypeIcon from '../../components/AppTypeIcon.vue';
 import { apiErrorMessage } from '../../utils/apiError';
 import { ref, onMounted, onActivated, watch, computed, nextTick } from 'vue';
@@ -285,7 +293,6 @@ import { apiClient } from '../../api/client';
 import { useSiteStore } from '../../stores/site';
 import AppButton from '../../components/AppButton.vue';
 import BaseModal from '../../components/BaseModal.vue';
-import FormGroup from '../../components/FormGroup.vue';
 import SearchSelect from '../../components/SearchSelect.vue';
 import ErrorAlert from '../../components/ErrorAlert.vue';
 import NoticeBanner from '../../components/NoticeBanner.vue';

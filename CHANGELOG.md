@@ -1,5 +1,12 @@
 # Release notes
 
+## v0.4.68-test.3 — 2026-12-18 (opt-in test)
+
+### Fixed
+
+- Retry upgrade checks automatically while a scheduled job finishes. Installation continues once Fluxo verifies the job has exited.
+- Place the copy icon beside the domain in the **Delete Site** confirmation label.
+
 ## v0.4.68-test.2 — 2026-12-18 (opt-in test)
 
 ### Fixed

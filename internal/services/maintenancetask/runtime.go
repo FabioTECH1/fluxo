@@ -98,13 +98,18 @@ func domainCount(unit string) (int, error) {
 	return n, nil
 }
 
+func observeInvocationDomain(ctx context.Context, v invocation) (map[string]string, int, error) {
+	p, err := inspectInvocation(ctx, v)
+	if err != nil {
+		return nil, 0, err
+	}
+	n, err := domainCount(v.Unit)
+	return p, n, err
+}
+
 func settled(ctx context.Context, j *journal) error {
 	for _, v := range j.Invocations {
-		p, err := inspectInvocation(ctx, v)
-		if err != nil {
-			return err
-		}
-		n, err := domainCount(v.Unit)
+		p, n, err := observeInvocationDomain(ctx, v)
 		if err != nil {
 			return err
 		}

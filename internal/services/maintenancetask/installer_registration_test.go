@@ -1,7 +1,10 @@
 package maintenancetask
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +13,62 @@ import (
 	"fluxo/internal/services/scheduler"
 	"github.com/google/uuid"
 )
+
+func TestInstallerTaskDrainRequiresKnownOutcomeAndEmptyDomain(t *testing.T) {
+	running := map[string]string{"LoadState": "loaded", "ActiveState": "active", "MainPID": "123", "ControlPID": "0"}
+	exited := map[string]string{"LoadState": "loaded", "ActiveState": "active", "SubState": "exited", "MainPID": "0", "ControlPID": "0"}
+	absent := map[string]string{"LoadState": "not-found"}
+	for _, tc := range []struct {
+		name, status string
+		properties   map[string]string
+		count        int
+		ready, retry bool
+	}{
+		{"terminal helper still exiting", "completed", running, 1, false, true},
+		{"empty domain before systemd reports exit", "completed", running, 0, false, true},
+		{"unit gone with surviving processes", "interrupted", absent, 1, false, true},
+		{"terminal helper fully exited", "completed", exited, 0, true, false},
+		{"blocked helper fully collected", "blocked", absent, 0, true, false},
+		{"submitted helper waiting for lifecycle access", "submitted", running, 1, false, true},
+		{"empty submission still has launch authority", "submitted", absent, 0, false, false},
+		{"started job lost its guard", "started", running, 1, false, false},
+		{"started job with no remaining processes", "started", absent, 0, false, false},
+		{"failed job with unconfirmed effects", "failed", absent, 0, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := journal{Invocations: map[string]invocation{"job": {Status: tc.status, Adapter: executiondomain.PersistentV1}}}
+			err := installerTaskDomainsEmpty(t.Context(), j, func(context.Context, invocation) (map[string]string, int, error) {
+				return tc.properties, tc.count, nil
+			})
+			if (err == nil) != tc.ready || InstallerTaskDrainPending(err) != tc.retry {
+				t.Fatalf("unexpected installer admission result: %v", err)
+			}
+		})
+	}
+}
+
+func TestInstallerTaskDrainDoesNotHideInvalidEvidence(t *testing.T) {
+	inspectErr := errors.New("System-task invocation executable changed")
+	j := journal{Invocations: map[string]invocation{
+		"job1": {Status: "completed"},
+		"job2": {Status: "completed"},
+	}}
+	observed := 0
+	err := installerTaskDomainsEmpty(t.Context(), j, func(context.Context, invocation) (map[string]string, int, error) {
+		observed++
+		if observed == 2 {
+			return nil, 0, inspectErr
+		}
+		return map[string]string{"LoadState": "loaded"}, 1, nil
+	})
+	if err != inspectErr || InstallerTaskDrainPending(err) {
+		t.Fatalf("finishing helper hid changed evidence: %v", err)
+	}
+	if !InstallerTaskDrainPending(fmt.Errorf("recheck admission: %w", errInstallerTasksDraining)) ||
+		InstallerTaskDrainPending(errors.Join(errInstallerTasksDraining, inspectErr)) {
+		t.Fatal("installer task drain classification did not preserve hard refusals")
+	}
+}
 
 func installerRenewalProjection(t *testing.T, original []byte, next journal) ([]byte, string, []executiondomain.ActivationFile) {
 	t.Helper()
