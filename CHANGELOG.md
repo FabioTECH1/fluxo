@@ -1,32 +1,21 @@
 # Release notes
 
-## v0.4.68-test.3 — 2026-12-18 (opt-in test)
-
-### Fixed
-
-- Retry upgrade checks automatically while a scheduled job finishes. Installation continues once Fluxo verifies the job has exited.
-- Place the copy icon beside the domain in the **Delete Site** confirmation label.
-
-## v0.4.68-test.2 — 2026-12-18 (opt-in test)
-
-### Fixed
-
-- Restore page scrolling after you leave a page with an open dialog or close overlapping dialogs.
-
-## v0.4.68-test.1 — 2026-12-18 (opt-in test)
+## [v0.4.68](https://github.com/FabioTECH1/fluxo/compare/v0.4.67...v0.4.68) — 2026-12-18
 
 ### Changed
 
 - Allow 25 minutes for Laravel Go deployments, including checkout, build, and activation.
 - Select an AWS region when adding an S3 backup destination.
-- Copy the site domain from the delete confirmation dialog before typing or pasting it.
+- Copy the site domain using the icon beside it in the **Delete Site** confirmation.
 
 ### Fixed
 
-- Retry Sigstore trust-data requests over IPv4 when the verifier reports an initialization failure. Fluxo still verifies the release signature and build identity.
+- Retry Sigstore trust-data requests over IPv4 when the verifier fails to initialize. Fluxo verifies the release signature and build identity before installation.
+- Retry upgrade checks automatically while a scheduled job finishes. Installation continues once Fluxo verifies the job and its child processes have exited.
 - Show the installed Fluxo version after a temporary dashboard connection failure, with automatic retries.
 - Preserve quoted arguments in site commands such as `php -r`.
 - Show the Laravel Rust Scheduler as enabled after saving, while cron confirms the job in the background.
+- Restore page scrolling after you leave a page with an open dialog or close overlapping dialogs.
 - Keep the queue worker dialog above sticky navigation and align its connection warning with **Check again**.
 
 ## [v0.4.67](https://github.com/FabioTECH1/fluxo/compare/v0.4.66...v0.4.67) — 2026-12-10
