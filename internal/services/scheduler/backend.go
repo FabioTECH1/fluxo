@@ -346,7 +346,9 @@ func qualifyWithLoaderClosure(ctx context.Context, schema int, profile string, b
 	if err != nil || schema < loaderEpochSchema {
 		return host, err
 	}
-	if _, err = inspect(profile, host.PID); err != nil {
+	_, err = inspect(profile, host.PID)
+	stale, canRefresh := err.(*staleCronDaemonMapping)
+	if err != nil && (!canRefresh || !stale.reviewed) {
 		return legacyHost{}, err
 	}
 	after, err := basic(ctx)
@@ -355,6 +357,10 @@ func qualifyWithLoaderClosure(ctx context.Context, schema int, profile string, b
 	}
 	if after != host {
 		return legacyHost{}, diagnostic("backend_identity_changed", "The scheduling engine changed during full platform inspection.")
+	}
+	if canRefresh {
+		stale.host = host
+		return legacyHost{}, stale
 	}
 	return host, nil
 }

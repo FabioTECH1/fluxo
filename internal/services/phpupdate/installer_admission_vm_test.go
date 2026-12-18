@@ -111,6 +111,7 @@ func TestVMInstallerPendingLaunchAdmission(t *testing.T) {
 	}
 	parentKey := fields[19]
 	acquires, attempts, pending := 0, 0, 0
+	cronRestartAttempted := false
 	waitCtx, stopWaiting := context.WithTimeout(ctx, 90*time.Second)
 	defer stopWaiting()
 	release, id, err := retryInstallerLeaseAdmission(waitCtx,
@@ -123,7 +124,7 @@ func TestVMInstallerPendingLaunchAdmission(t *testing.T) {
 			return packages.Lifecycle(ctx, false)
 		}, func(ctx context.Context) (string, error) {
 			attempts++
-			id, err := prepareInstallerLease(ctx, "/var/lib/fluxo", parent, parentKey)
+			id, err := prepareInstallerLease(ctx, "/var/lib/fluxo", parent, parentKey, &cronRestartAttempted)
 			if scheduler.InstallerLaunchPending(err) {
 				pending++
 			}

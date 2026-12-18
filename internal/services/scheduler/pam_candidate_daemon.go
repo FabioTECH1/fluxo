@@ -4,16 +4,27 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
+type staleCronDaemonMapping struct {
+	unit, path string
+	reviewed   bool
+	host       legacyHost
+}
+
+func (e *staleCronDaemonMapping) Error() string {
+	return fmt.Sprintf("%s is still using a replaced or removed file (%q). A server administrator can restart the scheduler and retry the installer", e.unit, filepath.Base(e.path))
+}
+
 // The existing distribution candidate validates effective unit/cgroup/image.
 // Additionally inspect actual mapped vendor code and loader-affecting daemon
 // environment. Do not use ldd or run a reviewed binary to discover its closure.
-func (p *pamCandidateInspection) daemonLoaderInputs(pid int, binarySHA string) error {
+func (p *pamCandidateInspection) daemonLoaderInputs(pid int, candidate distributionCronCandidate) error {
 	if pid <= 1 {
 		return errors.New("candidate requires its identified live cron daemon")
 	}
@@ -25,7 +36,7 @@ func (p *pamCandidateInspection) daemonLoaderInputs(pid int, binarySHA string) e
 	if err != nil || !strings.Contains(string(raw), "Uid:\t0\t0\t0\t0\n") {
 		return errors.New("candidate cron daemon identity is not root")
 	}
-	if sum, e := fileDigest(fmt.Sprintf("/proc/%d/exe", pid)); e != nil || sum != binarySHA {
+	if sum, e := fileDigest(fmt.Sprintf("/proc/%d/exe", pid)); e != nil || sum != candidate.binary {
 		return errors.New("candidate cron mapped executable differs")
 	}
 	raw, err = os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
@@ -42,7 +53,20 @@ func (p *pamCandidateInspection) daemonLoaderInputs(pid int, binarySHA string) e
 	if err != nil {
 		return err
 	}
+	mappingErr := p.verifyDaemonExecutableMappings(maps, candidate.id)
+	if _, stale := mappingErr.(*staleCronDaemonMapping); mappingErr != nil && !stale {
+		return mappingErr
+	}
+	after, err := startKey(pid)
+	if err != nil || after != before {
+		return errors.New("candidate cron daemon changed during loader inspection")
+	}
+	return mappingErr
+}
+
+func (p *pamCandidateInspection) verifyDaemonExecutableMappings(maps []byte, candidateID string) error {
 	visiting := map[string]bool{}
+	var stale *staleCronDaemonMapping
 	for _, line := range strings.Split(string(maps), "\n") {
 		v := strings.Fields(line)
 		if len(v) < 2 || !strings.Contains(v[1], "x") {
@@ -54,11 +78,24 @@ func (p *pamCandidateInspection) daemonLoaderInputs(pid int, binarySHA string) e
 		if len(v) < 6 || !strings.HasPrefix(v[5], "/") {
 			return errors.New("candidate daemon has anonymous executable mappings")
 		}
+		if len(v) == 7 && v[6] == "(deleted)" {
+			unit := "cron.service"
+			if candidateID == cronieLoaderPAMProfileID {
+				unit = cronieAdapter.unit
+			}
+			mapping := &staleCronDaemonMapping{unit: unit, path: v[5]}
+			mapping.reviewed = candidateID == cronieLoaderPAMProfileID && p.reviewedReplacedPCRE2(v[5])
+			if !mapping.reviewed {
+				return mapping
+			}
+			stale = mapping
+			continue
+		}
 		if len(v) != 6 {
-			return errors.New("candidate daemon maps replaced or ambiguous code paths")
+			return errors.New("candidate daemon maps ambiguous code paths")
 		}
 		path := v[5]
-		if err = p.elfClosure(path, visiting); err != nil {
+		if err := p.elfClosure(path, visiting); err != nil {
 			return err
 		}
 		canonical, e := p.canonical(path)
@@ -69,13 +106,26 @@ func (p *pamCandidateInspection) daemonLoaderInputs(pid int, binarySHA string) e
 		if !pamCandidateMappedIdentity(p.observed[canonical], v[3], v[4]) {
 			return errors.New("candidate daemon mapped image no longer matches protected vendor device/inode")
 		}
-
 	}
-	after, err := startKey(pid)
-	if err != nil || after != before {
-		return errors.New("candidate cron daemon changed during loader inspection")
+	if stale != nil {
+		return stale
 	}
 	return nil
+}
+
+func (p *pamCandidateInspection) reviewedReplacedPCRE2(path string) bool {
+	a, err := nativePAMArchitecture()
+	if err != nil || filepath.Dir(path) != "/usr/lib/"+a.triplet {
+		return false
+	}
+	const soname = "libpcre2-8.so.0"
+	version, ok := strings.CutPrefix(filepath.Base(path), soname+".")
+	major, minor, dot := strings.Cut(version, ".")
+	_, majorErr := strconv.ParseUint(major, 10, 32)
+	_, minorErr := strconv.ParseUint(minor, 10, 32)
+	current := p.resolutions[soname]
+	return ok && dot && majorErr == nil && minorErr == nil &&
+		p.payload[current].Package == "libpcre2-8-0"
 }
 
 func pamCandidateMappedIdentity(observation pamCandidateObservation, device, inodeText string) bool {

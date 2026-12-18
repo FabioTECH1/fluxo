@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"encoding/binary"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -222,5 +223,71 @@ func TestPAMCandidateMappedLibraryRequiresSameDeviceAndInode(t *testing.T) {
 		if pamCandidateMappedIdentity(observation, pair[0], pair[1]) {
 			t.Fatal("different mapped image accepted")
 		}
+	}
+}
+
+func TestPAMCandidateReplacedExecutableMapping(t *testing.T) {
+	const maps = "7f000000-7f001000 r-xp 00000000 08:13 345 /usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.11.2 (deleted)\n"
+	inspection := &pamCandidateInspection{}
+	for _, entry := range []struct{ candidate, unit string }{
+		{cronieLoaderPAMProfileID, "cronie.service"},
+		{nobleLoaderPAMProfileID, "cron.service"},
+	} {
+		t.Run(entry.unit, func(t *testing.T) {
+			err := inspection.verifyDaemonExecutableMappings([]byte(maps), entry.candidate)
+			if err == nil || !strings.Contains(err.Error(), "libpcre2-8.so.0.11.2") ||
+				!strings.Contains(err.Error(), entry.unit) {
+				t.Fatalf("expected restart guidance for replaced mapping, got %v", err)
+			}
+		})
+	}
+
+	ambiguous := strings.Replace(maps, "(deleted)", "other field", 1)
+	if err := inspection.verifyDaemonExecutableMappings([]byte(ambiguous), cronieLoaderPAMProfileID); err == nil || !strings.Contains(err.Error(), "ambiguous code paths") {
+		t.Fatalf("expected ambiguous mapping refusal, got %v", err)
+	}
+	data := strings.Replace(maps, "r-xp", "r--p", 1)
+	if err := inspection.verifyDaemonExecutableMappings([]byte(data), cronieLoaderPAMProfileID); err != nil {
+		t.Fatalf("expected non-executable mapping to be skipped, got %v", err)
+	}
+}
+
+func TestPAMCandidateOnlyReviewedPCRE2IsRestartable(t *testing.T) {
+	a, err := nativePAMArchitecture()
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := filepath.Join("/usr/lib", a.triplet)
+	const library = "libpcre2-8.so.0"
+	installed := filepath.Join(dir, library+".14.0")
+	inspection := &pamCandidateInspection{
+		resolutions: map[string]string{library: installed},
+		payload:     map[string]pamCandidatePayload{installed: {Package: "libpcre2-8-0"}},
+	}
+	mapping := func(path string) string {
+		return "7f000000-7f001000 r-xp 00000000 08:13 345 " + path + " (deleted)\n"
+	}
+	old := mapping(filepath.Join(dir, library+".11.2"))
+	unknown := mapping(filepath.Join(dir, "unknown.so.0"))
+	for _, entry := range []struct {
+		profile, mappings string
+		reviewed          bool
+	}{
+		{cronieLoaderPAMProfileID, old, true},
+		{nobleLoaderPAMProfileID, old, false},
+		{cronieLoaderPAMProfileID, mapping("/opt/" + library + ".11.2"), false},
+		{cronieLoaderPAMProfileID, mapping(filepath.Join(dir, library+".invalid")), false},
+		{cronieLoaderPAMProfileID, old + unknown, false},
+	} {
+		err := inspection.verifyDaemonExecutableMappings([]byte(entry.mappings), entry.profile)
+		stale, ok := err.(*staleCronDaemonMapping)
+		if !ok || stale.reviewed != entry.reviewed {
+			t.Fatalf("unexpected classification of %q for %s: %#v", entry.mappings, entry.profile, err)
+		}
+	}
+	delete(inspection.payload, installed)
+	err = inspection.verifyDaemonExecutableMappings([]byte(old), cronieLoaderPAMProfileID)
+	if stale, ok := err.(*staleCronDaemonMapping); !ok || stale.reviewed {
+		t.Fatalf("replacement without a vendor payload was accepted: %#v", err)
 	}
 }

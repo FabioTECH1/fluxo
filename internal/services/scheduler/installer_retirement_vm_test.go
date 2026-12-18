@@ -50,8 +50,8 @@ func TestVMInstallerCronieGenerationRetirement(t *testing.T) {
 		t.Fatal("surviving old child was ignored")
 	}
 	vmWait(t, 30*time.Second, "natural child drain", func() bool { return VerifyCronBackendEmpty(ctx, replacement) == nil })
-	// Start a genuinely new empty domain only after natural drainage. The test
-	// restarts its isolated service; the production installer never restarts cron.
+	// Cycle the isolated service after natural drainage to test retirement
+	// against a replacement cgroup.
 	run("stop")
 	vmWait(t, 10*time.Second, "old cgroup removal", func() bool { _, err := os.Stat("/sys/fs/cgroup" + a.Group); return os.IsNotExist(err) })
 	run("start")

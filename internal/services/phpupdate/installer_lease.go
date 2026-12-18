@@ -76,11 +76,12 @@ func HoldInstallerLease(dataDir string, parentPID int, output io.Writer) error {
 			}
 		}
 	}()
+	cronRestartAttempted := false
 	release, id, err := retryInstallerLeaseAdmission(lockCtx,
 		func() bool { return sameInstallerParent(parentPID, parentKey) },
 		func(ctx context.Context) (func(), error) { return packages.Lifecycle(ctx, false) },
 		func(ctx context.Context) (string, error) {
-			return prepareInstallerLease(ctx, dataDir, parentPID, parentKey)
+			return prepareInstallerLease(ctx, dataDir, parentPID, parentKey, &cronRestartAttempted)
 		}, installerAdmissionPending,
 		func(ctx context.Context) error {
 			select {
@@ -136,13 +137,13 @@ func installerAdmissionPending(err error) bool {
 	return scheduler.InstallerAdmissionPending(err) || maintenancetask.InstallerTaskDrainPending(err)
 }
 
-func prepareInstallerLease(ctx context.Context, dataDir string, parentPID int, parentKey string) (string, error) {
-	id, err := prepareInstallerLeaseOnce(ctx, dataDir, parentPID, parentKey)
+func prepareInstallerLease(ctx context.Context, dataDir string, parentPID int, parentKey string, cronRestartAttempted *bool) (string, error) {
+	id, err := prepareInstallerLeaseOnce(ctx, dataDir, parentPID, parentKey, cronRestartAttempted)
 	if errors.Is(err, scheduler.ErrNoblePackageEvidenceNeeded) {
 		if proofErr := scheduler.PrepareNoblePackageEvidence(ctx, dataDir); proofErr != nil {
 			return "", proofErr
 		}
-		id, err = prepareInstallerLeaseOnce(ctx, dataDir, parentPID, parentKey)
+		id, err = prepareInstallerLeaseOnce(ctx, dataDir, parentPID, parentKey, cronRestartAttempted)
 	}
 	if installerAdmissionPending(err) {
 		// Transient cron/launch activity cannot mask a real PHP/Node operation,
@@ -154,17 +155,34 @@ func prepareInstallerLease(ctx context.Context, dataDir string, parentPID int, p
 	return id, err
 }
 
-func prepareInstallerLeaseOnce(ctx context.Context, dataDir string, parentPID int, parentKey string) (string, error) {
+func prepareInstallerLeaseOnce(ctx context.Context, dataDir string, parentPID int, parentKey string, cronRestartAttempted *bool) (string, error) {
 	if err := scheduler.ReconcileInstallerDomains(ctx); err != nil {
 		return "", err
 	}
-	if err := verifyInstallerCronDrain(ctx, func() error {
+	verifyParent := func() error {
 		if !sameInstallerParent(parentPID, parentKey) {
 			return errors.New("Installer exited while waiting for earlier cron activity; no upgrade lease was created")
 		}
 		return nil
-	},
-		func() error { return CheckInstallerUpgradeDatabase(ctx, dataDir) },
+	}
+	if err := verifyInstallerCronDrain(ctx, verifyParent,
+		func() error {
+			err := CheckInstallerUpgradeDatabase(ctx, dataDir)
+			if err == nil || *cronRestartAttempted || dataDir != "/var/lib/fluxo" {
+				return err
+			}
+			attempted, err := scheduler.RefreshInstallerCronie(ctx, err, func() error {
+				if err := checkInstallerMaintenanceState(ctx, dataDir); err != nil {
+					return err
+				}
+				return verifyParent()
+			}, os.Stderr)
+			*cronRestartAttempted = attempted
+			if err != nil {
+				return err
+			}
+			return CheckInstallerUpgradeDatabase(ctx, dataDir)
+		},
 		func() error { return checkInstallerMaintenanceState(ctx, dataDir) },
 		scheduler.InstallerCronDrainPending, os.Stderr); err != nil {
 		return "", err

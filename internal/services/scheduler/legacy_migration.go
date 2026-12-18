@@ -405,25 +405,12 @@ func verifyPanelBoundary(j journal) error {
 }
 
 func legacyDomainDrained(ctx context.Context, host legacyHost) error {
-	// pids.current is hierarchical and charged before a fork becomes runnable.
-	// Never subtract application/unknown jobs or infer quiescence from a PID scan.
-	fd, err := os.Open("/sys/fs/cgroup" + host.controlGroup())
+	fd, err := openCronBackendGroup(host)
 	if err != nil {
 		return err
 	}
 	defer fd.Close()
-	info, err := fd.Stat()
-	if err != nil {
-		return err
-	}
-	if info.Sys().(*syscall.Stat_t).Ino != host.GroupInode {
-		return errors.New("Scheduler cron execution domain changed")
-	}
-	raw, err := os.ReadFile(fmt.Sprintf("/proc/self/fd/%d/pids.current", fd.Fd()))
-	if err != nil {
-		return err
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	n, err := cronGroupTaskCount(fd)
 	if err != nil {
 		return err
 	}
@@ -438,4 +425,31 @@ func legacyDomainDrained(ctx context.Context, host legacyHost) error {
 		return diagnostic("waiting_for_legacy_jobs", "Scheduler setup is waiting for earlier cron jobs to finish. PHP has not been changed")
 	}
 	return nil
+}
+
+func openCronBackendGroup(host legacyHost) (*os.File, error) {
+	fd, err := os.Open("/sys/fs/cgroup" + host.controlGroup())
+	if err != nil {
+		return nil, err
+	}
+	info, err := fd.Stat()
+	if err != nil {
+		fd.Close()
+		return nil, err
+	}
+	if info.Sys().(*syscall.Stat_t).Ino != host.GroupInode {
+		fd.Close()
+		return nil, errors.New("Scheduler cron execution domain changed")
+	}
+	return fd, nil
+}
+
+func cronGroupTaskCount(fd *os.File) (int, error) {
+	// pids.current is hierarchical and charged before a fork becomes runnable.
+	// Never subtract application/unknown jobs or infer quiescence from a PID scan.
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/self/fd/%d/pids.current", fd.Fd()))
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(raw)))
 }

@@ -191,8 +191,9 @@ func (p *pamCandidateInspection) inspect(id string, pid int) error {
 			return err
 		}
 	}
-	if err = p.daemonLoaderInputs(pid, c.binary); err != nil {
-		return err
+	mappingErr := p.daemonLoaderInputs(pid, c)
+	if stale, ok := mappingErr.(*staleCronDaemonMapping); mappingErr != nil && (!ok || !stale.reviewed) {
+		return mappingErr
 	}
 	if id == nobleLoaderPAMProfileID || id == cronieLoaderPAMProfileID {
 		if err = p.nobleSELinuxInputs(pid); err != nil {
@@ -208,7 +209,10 @@ func (p *pamCandidateInspection) inspect(id string, pid int) error {
 			return errors.New("transitive loader resolution changed during closure")
 		}
 	}
-	return p.revalidate()
+	if err = p.revalidate(); err != nil {
+		return err
+	}
+	return mappingErr
 }
 
 func (p *pamCandidateInspection) configurations(release string) error {

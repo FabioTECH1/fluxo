@@ -4288,7 +4288,7 @@ begin_scheduler_installer_lease() {
         fi
         if ! kill -0 "$SCHEDULER_LEASE_PID" 2>/dev/null; then
             cat "$SCHEDULER_LEASE_DIR/error" >&2
-            fluxo_message error "ERROR: Could not obtain a safe PHP/Scheduler upgrade lease."
+            fluxo_message error "ERROR: Could not prepare scheduled jobs for the upgrade. Your installed Fluxo version is still in place."
             return 1
         fi
         if [ "$announced" = false ] && [ "$SECONDS" -ge "$announce_at" ]; then
@@ -4298,7 +4298,7 @@ begin_scheduler_installer_lease() {
         sleep 0.1
     done
     INSTALLER_RETRY_ADVICE=true
-    fluxo_message error "ERROR: Timed out waiting for the PHP/Scheduler upgrade lease."
+    fluxo_message error "ERROR: Timed out preparing scheduled jobs for the upgrade. Your installed Fluxo version is still in place."
     return 1
 }
 end_scheduler_installer_lease() {
