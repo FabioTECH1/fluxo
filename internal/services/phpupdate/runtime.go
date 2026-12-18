@@ -680,7 +680,7 @@ func (m *Manager) RunTransaction(id string) error {
 	if e != nil {
 		return e
 	}
-	ob, e := m.observePackages(context.Background(), id, g.Version)
+	ob, e := m.observePackages(context.Background(), id, g.Version, g.Archives.Packages...)
 	if e != nil {
 		return e
 	}

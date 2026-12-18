@@ -79,7 +79,7 @@ func (m *Manager) activateGeneration(ctx context.Context, o Operation, p Plan, g
 	if err := validateConsumerProtocols(p, *g); err != nil {
 		return err
 	}
-	ob, err := m.observePackages(ctx, o.ID, g.Version)
+	ob, err := m.observePackages(ctx, o.ID, g.Version, g.Archives.Packages...)
 	if err != nil {
 		return err
 	}

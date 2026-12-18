@@ -370,6 +370,11 @@ def repo_retain(directory):
     with system_lock():
         cache = apt.Cache(apt.progress.base.OpProgress())
         wanted = [p for p in cache if p.is_installed and PATTERN.match(p.shortname)]
+        if wanted:
+            # Once the old source is disabled, its shared PHP defaults package
+            # may be reachable only through retained rollback evidence.
+            wanted.extend(p for p in cache if p.is_installed and
+                          p.installed.source_name == SHARED_DEPENDENCY_SOURCES.get(p.shortname))
         total = sum(p.installed.size for p in wanted)
         if total > 2 * 1024**3 or shutil.disk_usage(retained).free < total * 3 + 256 * 1024**2:
             raise RuntimeError("Insufficient storage to preserve installed PHP rollback packages")

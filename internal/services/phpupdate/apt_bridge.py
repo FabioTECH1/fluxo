@@ -31,6 +31,7 @@ apt_pkg.config.set("APT::Install-Recommends", "false")
 apt_pkg.config.set("Dpkg::Use-Pty", "false")
 apt_pkg.config.set("DPkg::Options::", "--force-confold")
 PATTERN = re.compile(r"^php([0-9]+\.[0-9]+)(?:-|$)")
+SHARED_DEPENDENCY_SOURCES = {"php-common": "php-defaults", "libpcre2-8-0": "pcre2"}
 CONTROL_FIELDS = ("Package", "Version", "Architecture", "Source", "Depends", "Pre-Depends",
                   "Conflicts", "Breaks", "Replaces", "Provides", "Multi-Arch", "Essential")
 TRUSTED_ORIGINS = {"Ubuntu", "UbuntuESM", "UbuntuESMApps", "LP-PPA-ondrej-php", "deb.sury.org"}
@@ -58,7 +59,7 @@ def sury_revision(version, suite=None):
                 or re.search(rf"-[0-9]+\+debsuryorg{release}\.[0-9]+\+(?:php\+)?[0-9]+\Z", version))
 
 
-def signed_sury_revision(version, suite):
+def signed_sury_revision(version, suite, shared_source=None):
     # The approved repository and its authenticated package record establish
     # provenance. Build labels are maintainer-owned, not a Fluxo allowlist.
     # Still require the Ubuntu release to agree with the signed suite, and
@@ -66,8 +67,10 @@ def signed_sury_revision(version, suite):
     if not REPOSITORY_AUTHORIZED or suite not in SURY_UBUNTU_SUITES:
         return False
     release = re.escape(SURY_UBUNTU_SUITES[suite])
+    # php-defaults ships native Debian versions without a dash revision.
+    revision = r"(?:-[0-9A-Za-z+.~]+)?" if shared_source == "php-defaults" else r"-[0-9A-Za-z+.~]+"
     if (len(version.version) > 256
-            or not re.fullmatch(r"(?:[0-9]+:)?[0-9][0-9A-Za-z.+:~]*-[0-9A-Za-z+.~]+", version.version)
+            or not re.fullmatch(r"(?:[0-9]+:)?[0-9][0-9A-Za-z.+:~]*" + revision, version.version)
             or not re.search(rf"\+(?:ubuntu|debsuryorg){release}(?=[.+~]|\Z)", version.version)):
         return False
     metadata = archive_metadata(version)
@@ -79,7 +82,8 @@ def signed_sury_revision(version, suite):
                 and metadata["control"].get("Version") == version.version
                 and source and source.group(1) == version.source_name
                 and (source.group(2) or version.version) == version.source_version
-                and re.fullmatch(r"php(?:[0-9]+\.[0-9]+|-[a-z0-9][a-z0-9+.-]*)", version.source_name or "")
+                and (version.source_name == shared_source if shared_source else
+                     re.fullmatch(r"php(?:[0-9]+\.[0-9]+|-[a-z0-9][a-z0-9+.-]*)", version.source_name or ""))
                 and metadata["origins"]
                 and all(trusted_origin(o) and o["origin"] == "deb.sury.org"
                         and o["archive"] == suite for o in metadata["origins"]))
@@ -401,16 +405,28 @@ def prepare_archives(cache, expected, directory, acknowledge, native_bindings=No
     emit(dict(archives=manifest))
 
 
-def observe(cache, branch):
+def observe(cache, branch, recorded=()):
+    native = apt_pkg.config.find("APT::Architecture")
+    shared = {}
+    for p in recorded:
+        if not p.get("shared_dependency"):
+            continue
+        expected_architecture = "all" if p["name"] == "php-common" else native
+        if p["name"] not in SHARED_DEPENDENCY_SOURCES or p["architecture"] != expected_architecture:
+            raise RuntimeError("Invalid shared PHP dependency in the recorded transaction")
+        shared[p["name"]] = p["architecture"]
     packages = []
     unrelated = []
     ordinary_states = {apt_pkg.CURSTATE_NOT_INSTALLED, apt_pkg.CURSTATE_CONFIG_FILES, apt_pkg.CURSTATE_INSTALLED}
     for p in cache:
         matched = PATTERN.match(p.shortname)
-        affected = matched and matched.group(1) == branch
         state = p._pkg.current_state
+        affected = matched and matched.group(1) == branch
+        if affected or p.shortname in shared:
+            architecture = p.installed.architecture if p.installed else p.architecture()
+            affected = affected or shared.get(p.shortname) == architecture
         if affected and (p.is_installed or state not in (apt_pkg.CURSTATE_NOT_INSTALLED, apt_pkg.CURSTATE_CONFIG_FILES)):
-            packages.append(dict(name=p.shortname, architecture=p.installed.architecture if p.installed else p.architecture(),
+            packages.append(dict(name=p.shortname, architecture=architecture,
                                  installed=p.installed.version if p.installed else "", state=state,
                                  automatic=p.is_auto_installed, held=p._pkg.selected_state == apt_pkg.SELSTATE_HOLD))
         elif not affected and state not in ordinary_states:
@@ -442,7 +458,7 @@ def recover_packages(cache, request):
     targets = manifest[goal]
     if not targets or len(targets) != len(manifest["packages"]):
         raise RuntimeError("The retained package set is incomplete")
-    observation = observe(cache, manifest["version"])
+    observation = observe(cache, manifest["version"], manifest["packages"])
     if observation["journal_dirty"] or observation["unrelated_pending"]:
         raise RuntimeError("Package state requires operator repair outside the retained branch transaction")
     if observation["policy_hash"] not in {manifest["policy_hash"], request.get("authorized_policy_hash")}:
@@ -550,6 +566,59 @@ def recover_packages(cache, request):
     emit(dict(phase="packages_updated", message="Retained PHP package revisions verified"))
 
 
+def shared_dependency_updates(cache, changes, native):
+    # Derive only direct, mandatory upgrades of already installed packages.
+    # Keep libapt's normal candidate, pin and hold semantics. Never run its
+    # automatic dependency installer against this transaction.
+    updates, blocked = {}, []
+    for change in changes:
+        candidate = cache[change["name"] + ":" + change["architecture"]].candidate
+        for group in candidate.get_dependencies("Depends", "PreDepends"):
+            if len(group) != 1:
+                continue
+            dependency = group[0]
+            name = dependency.name
+            if name not in SHARED_DEPENDENCY_SOURCES or not dependency.version or dependency.installed_target_versions:
+                continue
+            try:
+                package_to_check = cache[name + ":" + native]
+            except KeyError:
+                blocked.append("No package candidate for required shared dependency " + name)
+                continue
+            source = SHARED_DEPENDENCY_SOURCES[name]
+            architecture = "all" if name == "php-common" else native
+            old, new = package_to_check.installed, package_to_check.candidate
+            if (not old or not new or old.architecture != architecture or new.architecture != architecture
+                    or package_to_check._pkg.current_state != apt_pkg.CURSTATE_INSTALLED
+                    or old.source_name != source or new.source_name != source
+                    or apt_pkg.version_compare(new.version, old.version) <= 0
+                    or not apt_pkg.check_dep(new.version, dependency.relation, dependency.version)):
+                blocked.append("No supported upgrade for " + dependency.rawstr)
+                continue
+            if package_to_check._pkg.selected_state == apt_pkg.SELSTATE_HOLD:
+                blocked.append("Required shared dependency " + name + " is held")
+                continue
+            # Cross-provider changes are limited to these exact package/source
+            # pairs and the same approved Sury suite as the PHP candidate.
+            suites = {o["archive"] for o in change["origins"] if o["origin"] == "deb.sury.org"}
+            suite = next(iter(suites)) if len(suites) == 1 else None
+            if (not signed_sury_revision(new, suite, source)
+                    or not re.fullmatch(r"[a-fA-F0-9]{64}", new.record.get("SHA256", ""))):
+                blocked.append("Unrecognized repository candidate for required shared dependency " + name)
+                continue
+            recorded = package(package_to_check)
+            previous_origins = recorded.get("installed_archive", {}).get("origins", [])
+            known_sury = sury_revision(old.version, suite) or signed_sury_revision(old, suite, source)
+            known_ubuntu = (previous_origins and all(o["origin"] in {"Ubuntu", "UbuntuESM", "UbuntuESMApps"}
+                                                      for o in previous_origins))
+            if not (known_sury or known_ubuntu):
+                blocked.append("Cannot establish the installed repository for required shared dependency " + name)
+                continue
+            recorded["shared_dependency"] = True
+            updates[name] = recorded
+    return sorted(updates.values(), key=lambda p: p["name"]), blocked
+
+
 def inspect(cache, branch):
     family = []
     blocked = []
@@ -624,6 +693,14 @@ def inspect(cache, branch):
     for p in changes:
         pkg = cache[p["name"] + ":" + p["architecture"]]
         pkg.mark_install(auto_fix=False, auto_inst=False, from_user=False)
+    if cache.broken_count and not blocked and REPOSITORY_AUTHORIZED:
+        shared, dependency_blockers = shared_dependency_updates(cache, changes, native)
+        blocked.extend(dependency_blockers)
+        if shared and not dependency_blockers:
+            for p in shared:
+                cache[p["name"] + ":" + p["architecture"]].mark_install(auto_fix=False, auto_inst=False, from_user=False)
+            family = sorted(family + shared, key=lambda p: (p["name"], p["architecture"]))
+            changes = sorted(changes + shared, key=lambda p: (p["name"], p["architecture"]))
     if cache.broken_count:
         blocked.append("The update requires dependency changes outside this package family")
     actual = cache.get_changes()
@@ -682,7 +759,7 @@ def main():
     with system_lock():
         cache = apt.Cache(apt.progress.base.OpProgress())
         if action == "observe":
-            emit(dict(observation=observe(cache, request["version"])))
+            emit(dict(observation=observe(cache, request["version"], request.get("shared_dependencies", ()))))
             return
         if action == "recover":
             recover_packages(cache, request)

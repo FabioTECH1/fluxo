@@ -77,7 +77,7 @@ func (m *Manager) repositoryRecoveryBindings(ctx context.Context, id, before str
 	}
 	result := []repositoryRecoveryBinding{}
 	for _, g := range generations {
-		ob, e := m.observePackages(ctx, id, g.Version)
+		ob, e := m.observePackages(ctx, id, g.Version, g.Archives.Packages...)
 		if e != nil {
 			return nil, e
 		}
@@ -108,7 +108,7 @@ func (m *Manager) authorizeRepositoryRecovery(ctx context.Context, id, planID, b
 		if digest(g.Archives) != b.ManifestHash {
 			return errors.New("Retained recovery manifest changed during repository migration")
 		}
-		ob, err := m.observePackages(ctx, id, g.Version)
+		ob, err := m.observePackages(ctx, id, g.Version, g.Archives.Packages...)
 		if err != nil {
 			return err
 		}

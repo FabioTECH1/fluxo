@@ -6,9 +6,11 @@ import { useToast } from './useToast';
 import { createRequestID } from '../utils/requestID';
 import { runtimeMaintenanceBusy, runtimeMaintenanceLocked, beginRuntimeSubmission, acceptRuntimeOperation, observeRuntimeMaintenance, finishRuntimeOperation } from './runtimeMaintenance';
 
+export type PackageOrigin = { origin: string; site: string; trusted: boolean };
+
 export interface PHPUpdatePlan {
   id: string; version: string; candidate_id: string; reviewed?: boolean; parent_plan_id?: string;
-  inventory: { changes: { name: string; installed: string; candidate: string; candidate_source?: string; candidate_source_version?: string; origins?: { origin: string; site: string; trusted: boolean }[] }[] };
+  inventory: { changes: { name: string; installed: string; candidate: string; candidate_source?: string; candidate_source_version?: string; origins?: PackageOrigin[]; installed_archive?: { origins: PackageOrigin[] }; shared_dependency?: boolean }[] };
   impact: { scheduled_tasks?: ScheduledTaskReceipt[]; sites: { id: number; domain: string }[]; workers: { id: number; name: string; kind?: string; protocol?: string }[]; schedulers?: { id: number; site_id: number; version: string }[]; phpmyadmin: boolean; notes?: string[]; blocked_reasons?: string[] };
   rollback?: { available: boolean; reason?: string };
 }

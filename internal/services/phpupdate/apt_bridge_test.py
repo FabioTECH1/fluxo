@@ -22,6 +22,10 @@ class Version:
         self.size = 100
         self.record = {"SHA256": "a" * 64}
         self.origins = [types.SimpleNamespace(origin=origin, label=origin, archive="noble-security", component="main", site="security.ubuntu.com", trusted=True)]
+        self.dependencies = []
+
+    def get_dependencies(self, *types):
+        return self.dependencies
 
 
 class Package:
@@ -38,9 +42,13 @@ class Package:
         assert not auto_fix and not auto_inst and not from_user
         self.marked_install = self.marked_upgrade = True
 
+    def architecture(self):
+        return self.installed.architecture
+
 
 class Cache(list):
     broken_count = 0
+    dpkg_journal_dirty = False
 
     def clear(self):
         for p in self:
@@ -51,6 +59,16 @@ class Cache(list):
 
     def get_changes(self):
         return [p for p in self if p.marked_upgrade]
+
+
+class DependencyCache(Cache):
+    @property
+    def broken_count(self):
+        for p in self.get_changes():
+            for group in p.candidate.dependencies:
+                if not any(dep.installed_target_versions or self[dep.name].marked_install for dep in group):
+                    return 1
+        return 0
 
 
 class Planner(unittest.TestCase):
@@ -128,6 +146,90 @@ class Planner(unittest.TestCase):
             pkg.candidate.origins = [types.SimpleNamespace(origin="deb.sury.org", label="", archive=suite, component="main", site="packages.sury.org", trusted=True)]
             for version in [pkg.installed, pkg.candidate]:
                 version.record.update(Package=pkg.shortname, Version=version.version, Source=version.source_name)
+
+    def shared_fixture(self):
+        self.vendor_cache("8.4.28-3+debsuryorg24.04.1+1", "8.4.29-1+debsuryorg24.04.1+1")
+        self.cache = DependencyCache(self.cache)
+        vendor = self.cache["php8.4-fpm"].candidate.origins
+        pcre = Package("libpcre2-8-0", "10.42-4ubuntu2.2", "10.49-1+debsuryorg24.04.1+1", "pcre2")
+        common = Package("php-common", "2:101~+ubuntu24.04.1+deb.sury.org+1", "2:108+debsuryorg24.04.1+1", "php-defaults")
+        for p in (pcre, common):
+            p.candidate.origins = vendor
+            for v in (p.installed, p.candidate):
+                v.record.update(Package=p.shortname, Architecture=v.architecture, Version=v.version, Source=v.source_name)
+        for v in (common.installed, common.candidate):
+            v.architecture = v.record["Architecture"] = "all"
+        pcre_dep = types.SimpleNamespace(name=pcre.shortname, version="10.47", relation=">=", installed_target_versions=[], rawstr="libpcre2-8-0 >= 10.47")
+        common_dep = types.SimpleNamespace(name=common.shortname, version="2:103~", relation=">=", installed_target_versions=[], rawstr="php-common >= 2:103~")
+        self.cache["php8.4-fpm"].candidate.dependencies = [[pcre_dep]]
+        self.cache["php8.4-common"].candidate.dependencies = [[common_dep]]
+        self.cache.extend((pcre, common))
+        return pcre, common
+
+    def test_required_shared_packages_are_reviewed_as_exact_upgrades(self):
+        pcre, common = self.shared_fixture()
+        with patch.dict(bridge["inspect"].__globals__, REPOSITORY_AUTHORIZED=True):
+            plan = self.plan()
+            self.assertEqual([], plan["blocked_reasons"])
+            self.assertEqual([pcre.shortname, common.shortname],
+                             [p["name"] for p in plan["changes"] if p.get("shared_dependency")])
+            self.assertEqual(6, len(plan["packages"]))
+            self.assertEqual(4, len(bridge["observe"](self.cache, "8.4")["packages"]))
+            observed = bridge["observe"](self.cache, "8.4", plan["packages"])
+            self.assertEqual(6, len(observed["packages"]))
+            self.assertEqual([], observed["unrelated_pending"])
+            self.cache["php8.4-fpm"].candidate.dependencies[0][0].installed_target_versions = [pcre.installed]
+            self.cache["php8.4-common"].candidate.dependencies[0][0].installed_target_versions = [common.installed]
+            ordinary = self.plan()
+            self.assertEqual([], ordinary["blocked_reasons"])
+            self.assertEqual(4, len(ordinary["changes"]))
+            self.assertFalse(pcre.marked_upgrade or common.marked_upgrade)
+
+    def test_signed_native_php_defaults_revision_can_be_replaced(self):
+        _, common = self.shared_fixture()
+        common.installed.version = common.installed.source_version = "2:102+debsuryorg24.04.1+1"
+        common.installed.record["Version"] = common.installed.version
+        common.installed.origins = list(common.candidate.origins)
+        with patch.dict(bridge["inspect"].__globals__, REPOSITORY_AUTHORIZED=True):
+            self.assertEqual([], self.plan()["blocked_reasons"])
+            common.installed.origins = []
+            self.assertIn("Cannot establish the installed repository for required shared dependency php-common",
+                          self.plan()["blocked_reasons"])
+
+    def test_shared_dependencies_keep_installation_boundaries(self):
+        for case in ("hold", "foreign", "untrusted", "wrong source", "outside cohort", "missing", "pin"):
+            with self.subTest(case=case):
+                pcre, _ = self.shared_fixture()
+                if case == "hold":
+                    pcre._pkg.selected_state = apt_pkg.SELSTATE_HOLD
+                elif case == "foreign":
+                    pcre.candidate.architecture = "armhf"
+                elif case == "untrusted":
+                    pcre.candidate.origins = []
+                elif case == "wrong source":
+                    pcre.candidate.source_name = "unrelated"
+                elif case == "outside cohort":
+                    self.cache.append(Package("unrelated"))
+                    self.cache["php8.4-cli"].candidate.dependencies = [[types.SimpleNamespace(name="unrelated", version="1", installed_target_versions=[])]]
+                elif case == "missing":
+                    pcre.is_installed = False
+                    pcre.installed = None
+                elif case == "pin":
+                    pcre.candidate = pcre.installed
+                with patch.dict(bridge["inspect"].__globals__, REPOSITORY_AUTHORIZED=True):
+                    plan = self.plan()
+                self.assertTrue(plan["blocked_reasons"])
+
+    def test_recovery_observes_only_recorded_shared_dependencies(self):
+        pcre, _ = self.shared_fixture()
+        pcre._pkg.current_state = apt_pkg.CURSTATE_UNPACKED
+        self.assertIn(pcre.shortname, bridge["observe"](self.cache, "8.4")["unrelated_pending"])
+        recorded = {"name": pcre.shortname, "architecture": pcre.architecture(), "shared_dependency": True}
+        observed = bridge["observe"](self.cache, "8.4", [recorded])
+        self.assertEqual([], observed["unrelated_pending"])
+        self.assertEqual(5, len(observed["packages"]))
+        with self.assertRaisesRegex(RuntimeError, "Invalid shared PHP dependency"):
+            bridge["observe"](self.cache, "8.4", [dict(recorded, name="libc6")])
 
     def test_reported_markerless_candidate_and_subsequent_updates(self):
         for installed, candidate in [

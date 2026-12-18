@@ -1447,12 +1447,13 @@ An empty successful snapshot is:
 
 A Plan has `id`, `reviewed` (boolean), optional `parent_plan_id` (discovery UUID for installation reviews), `version`, `candidate_id`, `created_at` (Unix seconds), `inventory`, `impact`, and `rollback: {"available":true}` or `{"available":false,"reason":"..."}`. The candidate fingerprint identifies selected package identities and target revisions rather than a check timestamp. Discovery plans have `reviewed: false` and empty runtime impact. Installation reviews expire after 15 minutes and cannot outlive or replace their parent discovery result. A failed or newer Check invalidates earlier reviews. GET remains a pure fetch and never converts discovery into installation authorization.
 
-`inventory` contains `version`, `packages` (the complete installed branch family), `changes` (proposed upgrades), `blocked_reasons`, and `policy_hash` (repository/pinning fingerprint). Each package contains:
+`inventory` contains `version`, `packages` (the complete installed branch family and any required shared upgrades), `changes` (proposed upgrades), `blocked_reasons`, and `policy_hash` (repository/pinning fingerprint). Each package contains:
 
 - `name`, `architecture`, `installed`, `candidate`: binary identity and full Debian revisions.
 - `source`, `source_version`, `candidate_source`, `candidate_source_version`: source/build identity; independently packaged extensions retain their own numbering.
 - `sha256`, `size`: candidate archive digest and byte size.
 - `held`, `automatic`, `configured`: hold, automatic-installation and fully-configured flags.
+- Optional `shared_dependency: true` identifies an installed `php-common` or `libpcre2-8-0` upgrade required by the selected PHP branch. The server binds the exact source, target, and repository evidence to the update and its recovery set.
 - `origins`: records with `origin`, `label`, `archive`, `component`, `site`, `trusted`. These are repository evidence, not proof of historical installed provenance.
 - Optional `installed_archive`: authenticated repository metadata for the installed revision, using the PackageArchive schema below. Omission means the old archive has not been established as available.
 

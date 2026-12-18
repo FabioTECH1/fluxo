@@ -144,10 +144,21 @@
           <AppButton variant="secondary" size="sm" to="/processes/scheduler">Review jobs</AppButton>
         </template>
       </ErrorAlert>
-      <div v-if="updatePlan?.inventory?.changes?.length" class="mt-3">
+      <div v-if="sharedPackageUpdates.length" class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+        <p class="font-semibold">Required shared package updates</p>
+        <ul class="mt-2 space-y-2 break-words text-xs">
+          <li v-for="c in sharedPackageUpdates" :key="c.name">
+            <span class="font-semibold">{{ c.name }}</span>
+            <p class="font-mono">{{ c.installed }} → {{ c.candidate }}</p>
+            <p>Repository {{ packageRepository(c.installed_archive?.origins) }} → {{ packageRepository(c.origins) }}</p>
+          </li>
+        </ul>
+        <p v-if="sharedPackageUpdates.some(c => c.name === 'libpcre2-8-0')" class="mt-2 text-xs">Other services using PCRE2 pick up the new library when they next restart. Fluxo restarts the PHP services listed below.</p>
+      </div>
+      <div v-if="branchPackageUpdates.length" class="mt-3">
         <p class="text-sm font-semibold text-gray-900 dark:text-gray-100">Package updates</p>
         <div class="mt-1 max-h-36 overflow-y-auto rounded border border-gray-100 bg-gray-50 p-2 text-xs text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400 space-y-1 font-mono">
-          <div v-for="c in updatePlan.inventory.changes" :key="c.name" class="flex justify-between gap-2">
+          <div v-for="c in branchPackageUpdates" :key="c.name" class="flex justify-between gap-2">
             <span>{{ c.name }}</span>
             <span class="text-gray-500">{{ c.installed }} → {{ c.candidate }}</span>
           </div>
@@ -179,6 +190,12 @@
         <p class="mt-3 text-sm font-semibold text-gray-900 dark:text-gray-100">Affected services</p>
         <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">{{ recoveryAffectedServices.join(', ') }}</p>
         <p v-if="recoveryPlan.impact.phpmyadmin" class="mt-3 text-sm text-gray-600 dark:text-gray-400">Also affected: phpMyAdmin</p>
+        <div v-if="sharedRollbackPackages.length" class="mt-3 text-sm text-gray-700 dark:text-gray-300">
+          <p class="font-semibold">Shared packages to restore</p>
+          <ul class="mt-1 space-y-1 break-words font-mono text-xs">
+            <li v-for="pkg in sharedRollbackPackages" :key="pkg.name">{{ pkg.name }} {{ pkg.version }}</li>
+          </ul>
+        </div>
         <p class="mt-3 text-sm font-semibold text-amber-800 dark:text-amber-200">Older packages may reintroduce security vulnerabilities.</p>
       </template>
       <template v-else>
@@ -222,7 +239,7 @@ import BaseModal from '../components/BaseModal.vue';
 import PHPVersionDetailsModal from '../components/PHPVersionDetailsModal.vue';
 import ErrorAlert from '../components/ErrorAlert.vue';
 import AppButton from '../components/AppButton.vue';
-import { phpUpdateError, usePHPUpdates, type PHPUpdatePlan, type PHPUpdateOperation, type PHPRecoveryPlan, type PHPRepositoryReview } from '../composables/usePHPUpdates';
+import { phpUpdateError, usePHPUpdates, type PackageOrigin, type PHPUpdatePlan, type PHPUpdateOperation, type PHPRecoveryPlan, type PHPRepositoryReview } from '../composables/usePHPUpdates';
 
 const phpUpdates = usePHPUpdates();
 const repositoryStatus = ref<{state: string; message: string; can_review: boolean; resume_plan_id?: string; review?: PHPRepositoryReview} | null>(null);
@@ -252,8 +269,19 @@ async function switchRepository() {
 onMounted(fetchRepository);
 watch(() => phpUpdates.state.value.active_operation, (current, previous) => { if (!current && previous?.kind.startsWith('repository_')) void fetchRepository(); });
 const updatePlan = ref<PHPUpdatePlan | null>(null);
+const branchPackageUpdates = computed(() => updatePlan.value?.inventory.changes.filter(pkg => !pkg.shared_dependency) ?? []);
+const sharedPackageUpdates = computed(() => updatePlan.value?.inventory.changes.filter(pkg => pkg.shared_dependency) ?? []);
 const report = ref<PHPUpdateOperation | null>(null);
 const recoveryPlan = ref<PHPRecoveryPlan | null>(null);
+const sharedRollbackPackages = computed(() => {
+  const branchPackage = `php${recoveryPlan.value?.version}`;
+  return recoveryPlan.value?.packages.filter(pkg => pkg.name !== branchPackage && !pkg.name.startsWith(`${branchPackage}-`)) ?? [];
+});
+
+function packageRepository(origins?: PackageOrigin[]): string {
+  if (!origins?.length) return 'unverified';
+  return [...new Set(origins.map(({ origin }) => origin === 'deb.sury.org' ? 'Surý' : origin))].join(', ');
+}
 const startingRecovery = ref(false);
 let recoveryRequestID = '';
 async function reviewRecovery(operationID: string, kind: 'repair' | 'rollback', beforeOpen?: () => void) {

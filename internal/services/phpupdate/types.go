@@ -28,6 +28,7 @@ type Origin struct {
 }
 type Package struct {
 	PreservedExtension     bool            `json:"preserved_extension,omitempty"`
+	SharedDependency       bool            `json:"shared_dependency,omitempty"`
 	Name                   string          `json:"name"`
 	Architecture           string          `json:"architecture"`
 	Installed              string          `json:"installed"`

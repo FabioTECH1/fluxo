@@ -52,11 +52,21 @@ type RecoveryPlan struct {
 	RetryFPMReload bool               `json:"retry_fpm_reload"`
 }
 
-func (m *Manager) observePackages(ctx context.Context, id, branch string) (packageObservation, error) {
+func (m *Manager) observePackages(ctx context.Context, id, branch string, approved ...Package) (packageObservation, error) {
 	var result struct {
 		Observation packageObservation `json:"observation"`
 	}
-	raw, err := bridgeRaw(ctx, id, map[string]any{"action": "observe", "version": branch})
+	request := map[string]any{"action": "observe", "version": branch}
+	var sharedDependencies []Package
+	for _, p := range approved {
+		if p.SharedDependency {
+			sharedDependencies = append(sharedDependencies, p)
+		}
+	}
+	if len(sharedDependencies) != 0 {
+		request["shared_dependencies"] = sharedDependencies
+	}
+	raw, err := bridgeRaw(ctx, id, request)
 	if err != nil {
 		return result.Observation, err
 	}
@@ -211,7 +221,7 @@ func (m *Manager) ReviewRecovery(ctx context.Context, id, kind string) (Recovery
 		}
 		goal = "before"
 	}
-	ob, err := m.observePackages(ctx, "", g.Version)
+	ob, err := m.observePackages(ctx, "", g.Version, g.Archives.Packages...)
 	if err != nil {
 		return review, err
 	}
@@ -362,7 +372,7 @@ func (m *Manager) recover(ctx context.Context, o Operation) error {
 	if err != nil {
 		return err
 	}
-	ob, err := m.observePackages(ctx, o.ID, g.Version)
+	ob, err := m.observePackages(ctx, o.ID, g.Version, g.Archives.Packages...)
 	if err != nil {
 		return err
 	}
