@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-6">
+  <div ref="runtimePage" class="space-y-6">
     <Card v-for="failure in phpUpdates.state.value.failures" :key="failure.id">
       <p class="font-semibold text-red-700 dark:text-red-300">{{ failure.kind.startsWith('repository_') ? 'PHP repository setup needs attention' : `PHP ${failure.version} update needs attention` }}</p>
       <p class="mt-2 text-sm text-gray-700 dark:text-gray-300">{{ failure.message }}</p>
@@ -249,6 +249,7 @@ import AppButton from '../components/AppButton.vue';
 import { phpUpdateError, usePHPUpdates, type PackageOrigin, type PHPUpdatePlan, type PHPUpdateOperation, type PHPRecoveryPlan, type PHPRepositoryReview } from '../composables/usePHPUpdates';
 
 const phpUpdates = usePHPUpdates();
+const runtimePage = ref<HTMLElement | null>(null);
 const repositoryStatus = ref<{state: string; message: string; can_review: boolean; resume_plan_id?: string; review?: PHPRepositoryReview} | null>(null);
 const repositoryReview = ref<PHPRepositoryReview | null>(null);
 const reviewingRepository = ref(false);
@@ -374,7 +375,7 @@ function versionMenu(item: PhpVersion) {
   const recovery = phpUpdates.state.value.recoveries.find(r => r.version === item.version);
   return [
     { id: 'details', label: 'Version details' },
-    { id: 'update', label: 'Update', disabled: item.status === 'unavailable' || !updateStatusReady.value || !branch?.update_available || !branch.plan || phpUpdates.locked.value || reviewingUpdate.value },
+    { id: 'update', label: 'Update', disabled: item.status === 'unavailable' || !updateStatusReady.value || !branch?.update_available || !branch.plan || phpUpdates.locked.value || reviewingUpdate.value || !!phpUpdates.updateReviewRequest.value },
     ...(recovery?.can_repair ? [{ id: 'repair', label: 'Repair', disabled: phpUpdates.busy.value }] : []),
     ...(recovery?.can_rollback ? [{ id: 'rollback', label: 'Roll back PHP packages', disabled: phpUpdates.busy.value }] : []),
     { id: 'check', label: 'Check for updates', disabled: item.status === 'unavailable' || phpUpdates.busy.value },
@@ -397,6 +398,7 @@ async function versionAction(action: string, item: PhpVersion, beforeOpen?: () =
     if (action === 'update') {
       const branch = phpUpdates.state.value.branches.find(b => b.version === item.version);
       if (!updateStatusReady.value || item.status === 'unavailable' || !branch?.update_available || !branch.plan || phpUpdates.locked.value || reviewingUpdate.value) return;
+      if (phpUpdates.updateReviewRequest.value && !beforeOpen) return;
       updateRequestID = createRequestID();
       acknowledgeNoRollback.value = false;
       reviewCleared.value = false;
@@ -404,11 +406,17 @@ async function versionAction(action: string, item: PhpVersion, beforeOpen?: () =
       const toast = showToast({ type: 'loading', title: `Reviewing PHP ${item.version} installation`, description: 'Checking affected services. Nothing will be stopped or installed.' });
       try {
         const reviewed = await requestUpdateReview(branch.plan.id);
-        beforeOpen?.();
-        updatePlan.value = reviewed;
+        if (runtimePage.value?.isConnected) {
+          beforeOpen?.();
+          updatePlan.value = reviewed;
+        }
         removeToast(toast);
       } catch (error) {
-        updateToast(toast, { type: 'error', title: 'Couldn’t review PHP installation', description: phpUpdateError(error) });
+        if (runtimePage.value?.isConnected) {
+          updateToast(toast, { type: 'error', title: 'Couldn’t review PHP installation', description: phpUpdateError(error) });
+        } else {
+          removeToast(toast);
+        }
       } finally { reviewingUpdate.value = false; }
       return;
     }
@@ -740,14 +748,21 @@ function refreshRuntime() {
 }
 onMounted(refreshRuntime);
 onActivated(refreshRuntime);
-watch(() => phpUpdates.updateReviewRequest.value, async request => {
- if(!request)return;
- try{
-  await refreshRuntime();
-  const branch=phpUpdates.state.value.branches.find(b=>b.version===request.version);
-  const item=availableVersions.value.find(v=>v.version===request.version);
-  if(!item||!updateStatusReady.value||branch?.plan?.id!==request.planID||!branch.update_available||phpUpdates.locked.value)throw Error('The update information changed. Check for updates and review it again.');
-  await versionAction('update',item,phpUpdates.updateReviewReady);
- }catch(e){showToast({type:'error',title:'Couldn’t review PHP update',description:phpUpdateError(e)});}finally{phpUpdates.finishUpdateReview();}
-},{immediate:true});
+watch([phpUpdates.updateReviewRequest, runtimePage], async ([request, page]) => {
+  // Cached router layouts can mount the same view in a detached container.
+  // Only the visible Runtime page should handle a notification's review.
+  if (!request || !page?.isConnected || !phpUpdates.claimUpdateReview(request)) return;
+  try {
+    await refreshRuntime();
+    if (!page.isConnected) return;
+    const branch = phpUpdates.state.value.branches.find(b => b.version === request.version);
+    const item = availableVersions.value.find(v => v.version === request.version);
+    if (!item || !updateStatusReady.value || branch?.plan?.id !== request.planID || !branch.update_available || phpUpdates.locked.value) {
+      throw new Error('The update information changed. Check for updates and review it again.');
+    }
+    await versionAction('update', item, () => phpUpdates.updateReviewReady(request));
+  } catch (error) {
+    if (page.isConnected) showToast({ type: 'error', title: 'Couldn’t review PHP update', description: phpUpdateError(error) });
+  } finally { phpUpdates.finishUpdateReview(request); }
+}, { flush: 'post', immediate: true });
 </script>

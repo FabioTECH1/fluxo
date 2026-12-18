@@ -38,11 +38,13 @@ export interface PHPRecoveryPlan {
  impact: PHPUpdatePlan['impact'];
 }
 interface UpdateState { branches: PHPUpdateBranch[]; active_operation: PHPUpdateOperation | null; failures: PHPUpdateOperation[]; recoveries: PHPRecoverySummary[] }
+interface UpdateReviewRequest { version: string; planID: string }
 const state = ref<UpdateState>({ branches: [], active_operation: null, failures: [], recoveries: [] });
 const repairReviewRequest = ref<string | null>(null);
 let beforeRepairConfirmation: (() => void) | null = null;
-const updateReviewRequest = ref<{version:string;planID:string}|null>(null);
-let beforeUpdateConfirmation: (()=>void)|null=null;
+const updateReviewRequest = ref<UpdateReviewRequest | null>(null);
+let updateReviewClaimed = false;
+let beforeUpdateConfirmation: (() => void) | null = null;
 const pendingRecovery = (recovery: PHPRecoverySummary) => !['succeeded', 'rolled_back'].includes(recovery.state);
 
 function failureAction(operation: PHPUpdateOperation): 'repair' | 'check' | null {
@@ -137,12 +139,29 @@ async function tick() {
 export function usePHPUpdates() {
   return {
     state, updateReviewRequest,
-    requestUpdateReview(version:string,planID:string,beforeOpen:()=>void):boolean {
-      if(runtimeMaintenanceLocked.value||state.value.active_operation||updateReviewRequest.value||repairReviewRequest.value||!state.value.branches.some(b=>b.version===version&&b.update_available&&b.plan?.id===planID))return false;
-      beforeUpdateConfirmation=beforeOpen;updateReviewRequest.value={version,planID};return true;
+    requestUpdateReview(version: string, planID: string, beforeOpen: () => void): boolean {
+      if (runtimeMaintenanceLocked.value || state.value.active_operation || updateReviewRequest.value || repairReviewRequest.value
+        || !state.value.branches.some(branch => branch.version === version && branch.update_available && branch.plan?.id === planID)) return false;
+      beforeUpdateConfirmation = beforeOpen;
+      updateReviewRequest.value = { version, planID };
+      return true;
     },
-    updateReviewReady() { beforeUpdateConfirmation?.();beforeUpdateConfirmation=null; },
-    finishUpdateReview() { beforeUpdateConfirmation=null;updateReviewRequest.value=null; },
+    claimUpdateReview(request: UpdateReviewRequest): boolean {
+      if (updateReviewRequest.value !== request || updateReviewClaimed) return false;
+      updateReviewClaimed = true;
+      return true;
+    },
+    updateReviewReady(request: UpdateReviewRequest) {
+      if (updateReviewRequest.value !== request || !updateReviewClaimed) return;
+      beforeUpdateConfirmation?.();
+      beforeUpdateConfirmation = null;
+    },
+    finishUpdateReview(request: UpdateReviewRequest) {
+      if (updateReviewRequest.value !== request || !updateReviewClaimed) return;
+      beforeUpdateConfirmation = null;
+      updateReviewClaimed = false;
+      updateReviewRequest.value = null;
+    },
     repairReviewRequest, failureAction,
     requestRepairReview(operationID: string, beforeOpen: () => void = () => {}): boolean {
       if (runtimeMaintenanceBusy.value || state.value.active_operation || updateReviewRequest.value || repairReviewRequest.value

@@ -40,6 +40,7 @@ const menu = { props: ['items'], emits: ['select'], setup: (props, { emit }) => 
 function node(type, text = '') {
   return { type, tagName: type.toUpperCase(), text, children: [], props: {}, parent: null,
     addEventListener() {}, removeEventListener() {}, getRootNode() { return { activeElement: null }; }, get options() { return this.children; },
+    get isConnected() { return this.type === 'root' || this.parent?.isConnected === true; },
   };
 }
 const renderer = createRenderer({
@@ -91,7 +92,12 @@ const errorAlert = await component('components/ErrorAlert.vue', { './NoticeBanne
 async function phpFixture(options = {}) {
   const requests = [];
   const toastUpdates = [];
-  const fixtureToast = { ...toast, updateToast(_id, result) { toastUpdates.push(result); } };
+  const shownToasts = [];
+  const fixtureToast = {
+    ...toast,
+    showToast(result) { shownToasts.push(result); return shownToasts.length; },
+    updateToast(_id, result) { toastUpdates.push(result); },
+  };
   let acceptedOperation;
   const discovery = { id: 'saved-discovery', version: '8.4', candidate_id: 'candidate', inventory: { changes: [{ name: 'php8.4-fpm', installed: '8.4.26', candidate: '8.4.27' }] }, impact: { sites: [], workers: [], blocked_reasons: [] } };
   const response = { branches: [{ version: '8.4', state: options.stale ? 'stale' : 'available', notice: true, update_available: !options.stale, plan: discovery, blocked_reasons: [] }], active_operation: null, failures: [], recoveries: [] };
@@ -173,7 +179,7 @@ async function phpFixture(options = {}) {
     '../components/ErrorAlert.vue': errorAlert, '../components/NoticeBanner.vue': noticeBanner, '../components/AppButton.vue': button,
     '../components/PHPVersionDetailsModal.vue': detailsModal,
   });
-  return { php, requests, toastUpdates, updates: updatesModule.usePHPUpdates(), nodeUpdates: nodeModule.useNodeUpdates(), response, nodeResponse, updatesModule, nodeModule };
+  return { php, requests, shownToasts, toastUpdates, updates: updatesModule.usePHPUpdates(), nodeUpdates: nodeModule.useNodeUpdates(), response, nodeResponse, updatesModule, nodeModule };
 }
 
 test('accepted PHP repair closes the modal and locks both runtimes through status read failures', async t => {
@@ -723,6 +729,40 @@ test('PHP update details hand off to a fresh review and preserve acknowledgement
  assert.equal(f.requests.filter(r=>r.method==='POST'&&r.path.endsWith('/apply')).length,0);
  assert.equal(nodes(root,n=>n.props['data-confirm'])[0].props.disabled,true,'no-rollback acknowledgement remains required');
 });
+
+test('cached router layouts consume a PHP update review only on the visible runtime page', async t => {
+  let complete;
+  const { php, requests, shownToasts, updates } = await phpFixture({
+    phpReviewGate: new Promise(resolve => { complete = resolve; }),
+  });
+  const cachedOutlet = () => h(vueRouter.RouterView, null, {
+    default: ({ Component }) => h(KeepAlive, null, { default: () => Component }),
+  });
+  const layout = name => ({ name, setup: () => cachedOutlet });
+  const router = vueRouter.createRouter({ history: vueRouter.createMemoryHistory(), routes: [
+    { path: '/settings', component: layout('SettingsLayout'), children: [{ path: 'general', component: box }] },
+    { path: '/storage', component: layout('StorageLayout'), children: [{ path: 'files', component: box }] },
+    { path: '/runtime', component: layout('RuntimeLayout'), children: [{ path: 'php', component: php }] },
+  ] });
+  await router.push('/settings/general');
+  const { root, app } = mount({ setup: () => cachedOutlet }, router);
+  t.after(() => { complete(); app.unmount(); });
+  await router.push('/storage/files'); await settle();
+  await router.push('/runtime/php'); await settle();
+
+  let closed = 0;
+  assert.equal(updates.requestUpdateReview('8.4', 'saved-discovery', () => closed++), true);
+  await settle();
+  assert.equal(requests.filter(r => r.path.endsWith('/review')).length, 1);
+  assert.equal(shownToasts.filter(t => t.title === 'Reviewing PHP 8.4 installation').length, 1);
+  assert.equal(updates.requestUpdateReview('8.4', 'saved-discovery', () => closed++), false);
+  complete(); await settle();
+  assert.equal(closed, 1);
+  assert.equal(nodes(root, n => n.props['data-modal'] === 'Update PHP 8.4').length, 1);
+  assert.equal(updates.updateReviewRequest.value, null);
+  assert.equal(requests.filter(r => r.path.endsWith('/apply')).length, 0);
+});
+
 test('Node details handoff rejects changed discoveries and only opens a freshly reviewed plan',async t=>{
  const f=await phpFixture();f.nodeResponse.snapshot={state:'available',discovery_id:'fresh-node',update_available:true,candidate:{version:'22.23.5'},installed:{release:{version:'22.23.1'}}};
  const oldPost=f.requests;const panel=await component('components/NodeUpdatePanel.vue',{'../composables/useNodeUpdates':f.nodeModule,'../utils/requestID':{createRequestID:()=> 'request'},'./StatusBadge.vue':box,'./RuntimeUpdateDetailsModal.vue':box,'./Card.vue':box,'./AppButton.vue':button,'./BaseModal.vue':modal,'./ErrorAlert.vue':errorAlert});

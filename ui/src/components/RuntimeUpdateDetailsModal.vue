@@ -12,7 +12,10 @@
    <p class="text-sm leading-6 text-gray-500 dark:text-gray-400">Review affected sites and services before installing.</p>
   </div>
   <p v-else class="text-sm">The update information changed. Check for updates again.</p>
-  <template #footer><AppButton variant="secondary" @click="emit('update:modelValue',false)">Close</AppButton><AppButton :loading="reviewing" :disabled="reviewDisabled || !summary?.id || !summary.changes.length" @click="summary && emit('review',summary)">Review update</AppButton></template>
+  <template #footer>
+   <AppButton variant="secondary" @click="emit('update:modelValue', false)">Close</AppButton>
+   <AppButton :disabled="!canReview" @click="reviewUpdate">{{ reviewing ? 'Reviewing…' : 'Review update' }}</AppButton>
+  </template>
  </BaseModal>
 </template>
 <script setup lang="ts">
@@ -31,6 +34,10 @@ const emit=defineEmits<{'update:modelValue':[value:boolean];review:[summary:Runt
 const selected=ref(''), packagesOpen=ref(false), notes=ref<ReleaseHighlights|null>(null), loading=ref(false);
 const selectID=`runtime-branch-${useId()}`,tableID=`runtime-changes-${useId()}`;
 const summary=computed(()=>props.summaries.find(s=>s.branch===selected.value)||props.summaries[0]);
+const canReview = computed(() => !props.reviewing && !props.reviewDisabled && !!summary.value?.id && summary.value.changes.length > 0);
+function reviewUpdate() {
+  if (canReview.value && summary.value) emit('review', summary.value);
+}
 watch(()=>props.summaries.map(s=>s.branch),branches=>{if(!branches.includes(selected.value))selected.value=branches[0] || '';},{immediate:true});
 const officialURL=computed(()=>!summary.value?.target?'':summary.value.runtime==='php'?`https://www.php.net/ChangeLog-${summary.value.target.split('.')[0]}.php#${summary.value.target}`:`https://nodejs.org/en/blog/release/v${summary.value.target}`);
 const columns=[{key:'name',label:'Component / source'},{key:'versions',label:'Installed / Available'}];

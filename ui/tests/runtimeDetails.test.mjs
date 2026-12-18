@@ -86,17 +86,32 @@ test('Node runtime and bundled npm use real snapshot values including legacy mig
  assert.equal(nodeSummary({candidate:null}).target,null);
 });
 async function fixture(t,summary){
- const open=vue.ref(false),summaries=vue.ref([summary]),calls=[],reviews=[],notes=vue.ref({state:'available',date:'2026-11-19',security:false,highlights:['<script>text is escaped</script>']});
+ const open=vue.ref(false),reviewing=vue.ref(false),summaries=vue.ref([summary]),calls=[],reviews=[],notes=vue.ref({state:'available',date:'2026-11-19',security:false,highlights:['<script>text is escaped</script>']});
  const button=(await import(await loadVue(new URL('../src/components/AppButton.vue',import.meta.url)))).default;
  const Details=await component('components/RuntimeUpdateDetailsModal.vue',{'@heroicons/vue/24/outline':{ArrowLongRightIcon:box},'../api/client':{apiClient:{get:async(path)=>{calls.push(path);return notes.value}}},'./BaseModal.vue':modal,'./AppButton.vue':button,'./AppTypeIcon.vue':box,'./DataTable.vue':{props:{scrollClass:String,stickyHeader:Boolean,items:Array},setup:p=>()=>vue.h('div',{'data-scroll':p.scrollClass,'data-sticky':p.stickyHeader},p.items.map(i=>vue.h('span',i.installed+' → '+i.candidate)))},'./StatusBadge.vue':{props:['label'],setup:p=>()=>vue.h('span',p.label)},'./FormGroup.vue':box});
- const h=host();const app=h.renderer.createApp({setup:()=>()=>vue.h(Details,{modelValue:open.value,summaries:summaries.value,'onUpdate:modelValue':v=>open.value=v,onReview:v=>reviews.push(v)})});app.mount(h.root);t.after(()=>app.unmount());await settle();
- return {...h,open,summaries,calls,reviews,notes};
+ const h=host();const app=h.renderer.createApp({setup:()=>()=>vue.h(Details,{modelValue:open.value,reviewing:reviewing.value,summaries:summaries.value,'onUpdate:modelValue':v=>open.value=v,onReview:v=>reviews.push(v)})});app.mount(h.root);t.after(()=>app.unmount());await settle();
+ return {...h,open,reviewing,summaries,calls,reviews,notes};
 }
 test('opening details fetches optional notes only, escapes them and retains bounded exact package changes',async t=>{
  const f=await fixture(t,phpSummary(branch([core('8.4.27-1','8.4.28-3')])));assert.equal(f.calls.length,0);f.open.value=true;await settle();assert.deepEqual(f.calls,['/api/v1/server/runtime-release-notes?runtime=php&version=8.4.28']);
  assert.match(f.text(),/8.4.27.*8.4.28/);assert.match(f.text(),/Target-release highlights/);assert.doesNotMatch(f.text(),/Security fixes/);assert.equal(f.all().some(n=>n.type==='script'),false);
  f.button('Show package changes (1)').props.onClick();await settle();assert.ok(f.find(n=>n.props['data-scroll']==='max-h-56 overflow-y-auto'&&n.props['data-sticky']===true));assert.match(f.text(),/8.4.27-1 → 8.4.28-3/);assert.equal(f.calls.length,1);
  f.button('Review update').props.onClick();assert.equal(f.reviews[0].id,'plan');assert.equal(f.calls.length,1,'review action does not apply or refresh APT');
+});
+test('the update details button stays disabled while reviewing and re-enables afterward', async t => {
+ const f = await fixture(t, phpSummary(branch([core('8.4.27-1','8.4.28-3')])));
+ f.open.value = true;
+ await settle();
+ f.button('Review update').props.onClick();
+ f.reviewing.value = true;
+ await settle();
+ const pendingButton = f.button('Reviewing…');
+ assert.equal(pendingButton.props.disabled, true);
+ pendingButton.props.onClick();
+ assert.equal(f.reviews.length, 1);
+ f.reviewing.value = false;
+ await settle();
+ assert.equal(f.button('Review update').props.disabled, false);
 });
 test('revision-only details do not fetch irrelevant upstream notes; unknown notes never become security claims',async t=>{
  const f=await fixture(t,phpSummary(branch([core('8.4.28-1','8.4.28-2')])));f.open.value=true;await settle();assert.equal(f.calls.length,0);assert.match(f.text(),/Package revision update/);assert.match(f.text(),/upstream version is unchanged/);
