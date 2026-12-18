@@ -1,5 +1,11 @@
 # Release notes
 
+## v0.4.68-test.2 — 2026-12-18 (opt-in test)
+
+### Fixed
+
+- Restore page scrolling after you leave a page with an open dialog or close overlapping dialogs.
+
 ## v0.4.68-test.1 — 2026-12-18 (opt-in test)
 
 ### Changed

@@ -5,7 +5,112 @@ import { compileScript, parse } from '@vue/compiler-sfc';
 import {component,host,box,load,settle} from './helpers/componentHarness.mjs';
 import {siteSummary,switchedSitePath} from '../src/utils/siteSwitcher.ts';
 import {siteRuntimeLabel} from '../src/utils/sitePresentation.ts';
+import { useModalScrollLock } from '../src/composables/useModalScrollLock.ts';
 const sites=[{id:1,domain:'laravel.test',app_type:'laravel',php_version:'8.4',repository:'org/api',branch:'main'},{id:2,domain:'wordpress.test',app_type:'wordpress',php_version:'8.3'}];
+
+async function loadModalLifecycle(name, bindings) {
+  const source = await readFile(new URL(`../src/components/${name}.vue`, import.meta.url), 'utf8');
+  const { descriptor } = parse(source);
+  const { default: modal } = await load(compileScript(descriptor, { id: name }).content, {
+    ...bindings,
+    '../composables/useModalScrollLock': { useModalScrollLock },
+  });
+  return { ...modal, render: () => null };
+}
+
+async function modalScrollFixture(t) {
+  const { document, window, HTMLElement } = globalThis;
+  const body = { style: { overflow: 'auto' } };
+  globalThis.document = { body, activeElement: null };
+  globalThis.window = new EventTarget();
+  globalThis.HTMLElement = class {};
+  const view = host();
+  let app;
+  t.after(() => {
+    app?.unmount();
+    Object.assign(globalThis, { document, window, HTMLElement });
+  });
+  const BaseModal = await loadModalLifecycle('BaseModal', {
+    '@heroicons/vue/24/outline': { XMarkIcon: box },
+    './AppButton.vue': box,
+  });
+  const confirmOpen = vue.ref(false);
+  const ConfirmModal = await loadModalLifecycle('ConfirmModal', {
+    '@heroicons/vue/24/outline': { ExclamationTriangleIcon: box, InformationCircleIcon: box },
+    '../composables/useConfirm': {
+      useConfirm: () => ({ isOpen: confirmOpen, options: {}, handleConfirm() {}, handleCancel() {} }),
+    },
+  });
+  return {
+    BaseModal, ConfirmModal, body, confirmOpen,
+    mount(render, router) {
+      app = view.renderer.createApp({ render });
+      if (router) app.use(router);
+      app.mount(view.root);
+    },
+    unmount() {
+      app?.unmount();
+      app = undefined;
+    },
+  };
+}
+
+test('leaving a cached page releases an open dialog scroll lock', async t => {
+  const { BaseModal, body, mount, unmount } = await modalScrollFixture(t);
+  const open = vue.ref(false);
+  const page = { render: () => vue.h(BaseModal, { modelValue: open.value, title: 'Review' }) };
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/runtime', component: page }, { path: '/overview', component: box }],
+  });
+  await router.push('/runtime');
+  mount(() => vue.h(RouterView, null, {
+    default: ({ Component }) => vue.h(vue.KeepAlive, null, { default: () => Component }),
+  }), router);
+  open.value = true;
+  await settle();
+  assert.equal(body.style.overflow, 'hidden');
+
+  await router.push('/overview');
+  await settle();
+  assert.equal(body.style.overflow, 'auto');
+
+  const escape = new Event('keydown', { cancelable: true });
+  Object.defineProperty(escape, 'key', { value: 'Escape' });
+  window.dispatchEvent(escape);
+  assert.equal(escape.defaultPrevented, false);
+
+  await router.push('/runtime');
+  await settle();
+  assert.equal(body.style.overflow, 'hidden');
+  open.value = false;
+  await settle();
+  assert.equal(body.style.overflow, 'auto');
+
+  open.value = true;
+  await settle();
+  unmount();
+  assert.equal(body.style.overflow, 'auto');
+});
+
+test('overlapping dialogs release the scroll lock only after both close', async t => {
+  const { BaseModal, ConfirmModal, body, confirmOpen, mount } = await modalScrollFixture(t);
+  const open = vue.ref(true);
+  mount(() => [
+    vue.h(BaseModal, { modelValue: open.value, title: 'Review' }),
+    vue.h(ConfirmModal),
+  ]);
+  await settle();
+  assert.equal(body.style.overflow, 'hidden');
+  confirmOpen.value = true;
+  await settle();
+  open.value = false;
+  await settle();
+  assert.equal(body.style.overflow, 'hidden');
+  confirmOpen.value = false;
+  await settle();
+  assert.equal(body.style.overflow, 'auto');
+});
 
 test('the header recovers from a failed version read and refreshes without reloading', async t => {
   const oldWindow = globalThis.window;

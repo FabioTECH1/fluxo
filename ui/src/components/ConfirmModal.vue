@@ -37,33 +37,33 @@
 import { ExclamationTriangleIcon, InformationCircleIcon } from '@heroicons/vue/24/outline';
 import { watch, ref, nextTick, onMounted, onUnmounted } from 'vue';
 import { useConfirm } from '../composables/useConfirm';
+import { useModalScrollLock } from '../composables/useModalScrollLock';
 
 const { isOpen, options, handleConfirm, handleCancel } = useConfirm();
 const modalPanel = ref<HTMLDivElement | null>(null);
 const cancelButton = ref<HTMLButtonElement | null>(null);
+const visible = useModalScrollLock(() => isOpen.value);
 let previouslyFocused: HTMLElement | null = null;
-let previousBodyOverflow = '';
 
-watch(isOpen, async (newValue) => {
-  if (newValue) {
+watch(visible, async (isOpen, _previous, onCleanup) => {
+  let cancelled = false;
+  onCleanup(() => { cancelled = true; });
+  if (isOpen) {
     previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    previousBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     await nextTick();
     // The non-destructive choice receives focus first, especially for danger confirmations.
-    cancelButton.value?.focus();
-  } else {
-    document.body.style.overflow = previousBodyOverflow;
-    if (previouslyFocused) {
-      await nextTick();
-      previouslyFocused.focus();
-    }
-    previouslyFocused = null;
+    if (!cancelled) cancelButton.value?.focus();
+    return;
   }
+
+  const focusTarget = previouslyFocused;
+  previouslyFocused = null;
+  await nextTick();
+  if (!cancelled && focusTarget?.isConnected) focusTarget.focus();
 });
 
 const handleKeyDown = (e: KeyboardEvent) => {
-  if (!isOpen.value) return;
+  if (!visible.value) return;
   if (e.key === 'Escape') {
     handleCancel();
     return;
@@ -93,8 +93,5 @@ onMounted(() => {
   window.addEventListener('keydown', handleKeyDown);
 });
 
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeyDown);
-  if (isOpen.value) document.body.style.overflow = previousBodyOverflow;
-});
+onUnmounted(() => window.removeEventListener('keydown', handleKeyDown));
 </script>

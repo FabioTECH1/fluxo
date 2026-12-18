@@ -47,6 +47,7 @@
 import { XMarkIcon } from '@heroicons/vue/24/outline';
 import { nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import AppButton from './AppButton.vue';
+import { useModalScrollLock } from '../composables/useModalScrollLock';
 
 const props = withDefaults(defineProps<{
   modelValue: boolean;
@@ -84,19 +85,20 @@ const emit = defineEmits<{
 const modalPanel = ref<HTMLDivElement | null>(null);
 const modalBody = ref<HTMLDivElement | null>(null);
 const titleId = `base-modal-title-${useId()}`;
+const visible = useModalScrollLock(() => props.modelValue);
 let previouslyFocused: HTMLElement | null = null;
-let previousBodyOverflow = '';
 
 const focusableElements = () => [...(modalPanel.value?.querySelectorAll<HTMLElement>(
   '[autofocus], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
 ) || [])].filter(element => !element.hasAttribute('aria-hidden'));
 
-watch(() => props.modelValue, async (isOpen) => {
+watch(visible, async (isOpen, _previous, onCleanup) => {
+  let cancelled = false;
+  onCleanup(() => { cancelled = true; });
   if (isOpen) {
     previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    previousBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     await nextTick();
+    if (cancelled) return;
     const bodyFocusTarget = modalBody.value?.querySelector<HTMLElement>(
       '[autofocus], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
     );
@@ -104,12 +106,10 @@ watch(() => props.modelValue, async (isOpen) => {
     return;
   }
 
-  document.body.style.overflow = previousBodyOverflow;
-  if (previouslyFocused) {
-    await nextTick();
-    previouslyFocused.focus();
-  }
+  const focusTarget = previouslyFocused;
   previouslyFocused = null;
+  await nextTick();
+  if (!cancelled && focusTarget?.isConnected) focusTarget.focus();
 });
 
 const cancel = () => {
@@ -124,7 +124,7 @@ const dismissFromBackdrop = () => {
 };
 
 const handleKeyDown = (e: KeyboardEvent) => {
-  if (!props.modelValue) return;
+  if (!visible.value) return;
   if (e.key === 'Escape') {
     if (props.dismissOnEscape) {
       e.preventDefault();
@@ -155,8 +155,5 @@ const handleKeyDown = (e: KeyboardEvent) => {
 };
 
 onMounted(() => window.addEventListener('keydown', handleKeyDown));
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeyDown);
-  if (props.modelValue) document.body.style.overflow = previousBodyOverflow;
-});
+onUnmounted(() => window.removeEventListener('keydown', handleKeyDown));
 </script>
