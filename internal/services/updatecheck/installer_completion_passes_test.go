@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -19,8 +20,22 @@ func TestInstallerUsesOneOrdinaryPassAndClosesRecoveryBeforeRenewal(t *testing.T
 		t.Fatal("installer completion routine missing")
 	}
 	for _, mode := range []string{"ordinary", "recover"} {
-		for _, failure := range []string{"none", "install", "health", "complete"} {
-			t.Run(mode+"/"+failure, func(t *testing.T) {
+		for _, scenario := range []struct {
+			name, failure, expectedDomain, actualDomain string
+			requireDomain                               bool
+			want                                        string
+			success                                     bool
+		}{
+			{name: "none", failure: "none", want: "install\nhealth\ncomplete\n", success: true},
+			{name: "install failed", failure: "install", want: "install\n"},
+			{name: "direct health failed", failure: "health", expectedDomain: "panel.example.test", actualDomain: "panel.example.test", want: "install\nhealth\n"},
+			{name: "complete failed", failure: "complete", want: "install\nhealth\ncomplete\n"},
+			{name: "already unhealthy domain", failure: "domain", expectedDomain: "panel.example.test", actualDomain: "panel.example.test", want: "install\nhealth\ncomplete\n", success: true},
+			{name: "healthy domain", failure: "none", expectedDomain: "panel.example.test", actualDomain: "panel.example.test", requireDomain: true, want: "install\nhealth\ndomain\ncomplete\n", success: true},
+			{name: "domain became unhealthy", failure: "domain", expectedDomain: "panel.example.test", actualDomain: "panel.example.test", requireDomain: true, want: "install\nhealth\ndomain\n"},
+			{name: "domain setting changed", failure: "none", expectedDomain: "panel.example.test", actualDomain: "other.example.test", want: "install\nhealth\n"},
+		} {
+			t.Run(mode+"/"+scenario.name, func(t *testing.T) {
 				root := t.TempDir()
 				trace := filepath.Join(root, "trace")
 				fixture := installerPresentationFixture(t) + `set -euo pipefail
@@ -42,22 +57,29 @@ sudo() {
  esac
 }
 wait_for_fluxo_dashboard() { echo health >> "$TRACE";[ "$FAIL_AT" != health ]; }
-read_active_panel_domain() { printf ''; }
+read_active_panel_domain() { printf '%s' "$ACTUAL_DOMAIN"; }
+wait_for_fluxo_panel_domain() {
+ [ "$1" = "$PANEL_DOMAIN_EXPECTED" ] && [ "$2" = "$INSTALLED_FLUXO_VERSION" ] || return 99
+ echo domain >> "$TRACE"
+ [ "$FAIL_AT" != domain ]
+}
 ` + "read_installer_execution_floor_id() {\n" + body + "\nfinish_installer_execution_setup \"$MODE\"\n"
 				path := filepath.Join(root, "finish.sh")
 				if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
 					t.Fatal(err)
 				}
 				cmd := exec.Command("bash", path)
-				cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "TRACE=" + trace, "FAIL_AT=" + failure, "MODE=" + mode}
+				cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "TRACE=" + trace, "FAIL_AT=" + scenario.failure, "MODE=" + mode,
+					"PANEL_DOMAIN_EXPECTED=" + scenario.expectedDomain, "ACTUAL_DOMAIN=" + scenario.actualDomain,
+					"PANEL_DOMAIN_HEALTH_REQUIRED=" + strconv.FormatBool(scenario.requireDomain)}
 				out, runErr := cmd.CombinedOutput()
 				got, _ := os.ReadFile(trace)
-				want := map[string]string{"none": "install\nhealth\ncomplete\n", "install": "install\n", "health": "install\nhealth\n", "complete": "install\nhealth\ncomplete\n"}[failure]
-				if mode == "recover" && failure == "none" {
+				want := scenario.want
+				if mode == "recover" && scenario.success {
 					want += want
 				}
-				if string(got) != want || (runErr == nil) != (failure == "none") || strings.Contains(string(out), "UNEXPECTED_") || strings.Contains(string(out), "FRESH_PASS_BEFORE") {
-					t.Fatalf("failure=%s trace=%q err=%v out=%s", failure, got, runErr, out)
+				if string(got) != want || (runErr == nil) != scenario.success || strings.Contains(string(out), "UNEXPECTED_") || strings.Contains(string(out), "FRESH_PASS_BEFORE") {
+					t.Fatalf("trace=%q want=%q err=%v out=%s", got, want, runErr, out)
 				}
 			})
 		}

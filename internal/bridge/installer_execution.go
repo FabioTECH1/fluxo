@@ -119,7 +119,7 @@ func installExecutionFormats(ctx context.Context, dataDir, version string, compl
 			return installExecutionFormatsOnce(ctx, dataDir, version, complete)
 		})
 		return err
-	}, scheduler.InstallerAdmissionPending, func(ctx context.Context) error {
+	}, installerSchedulerDrainPending, func(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

@@ -221,14 +221,22 @@ func sameInstallerParent(pid int, start string) bool {
 // Rechecked after the old panel stops: older releases can still enqueue checks
 // while the exclusive lease blocks their execution. Never snapshot that race.
 func CheckInstallerDatabase(ctx context.Context, dataDir string) error {
-	return checkInstallerDatabase(ctx, dataDir, false)
+	return checkInstallerDatabase(ctx, dataDir, maintenancetask.Quiescent)
+}
+
+// CheckInstallerSchedulerDatabase retains current registration readiness but
+// recognizes a verified maintenance unit finishing during Scheduler setup.
+func CheckInstallerSchedulerDatabase(ctx context.Context, dataDir string) error {
+	return checkInstallerDatabase(ctx, dataDir, func(ctx context.Context) error {
+		return maintenancetask.InstallerSchedulerQuiescent(ctx, true)
+	})
 }
 
 // Only the authenticated installer lease and installed orchestration phase use
 // this admission. Ordinary runtime maintenance still requires exact old
 // registration readiness through CheckInstallerDatabase.
 func CheckInstallerUpgradeDatabase(ctx context.Context, dataDir string) error {
-	return checkInstallerDatabase(ctx, dataDir, true)
+	return checkInstallerDatabase(ctx, dataDir, maintenancetask.InstallerQuiescent)
 }
 
 // VerifyInstallerUpgradeAfterStop is only for the installer's existing held
@@ -303,18 +311,12 @@ func installerOnlyChecks(ctx context.Context, db *sql.DB, table string) (bool, e
 	return mutations == 0, err
 }
 
-func checkInstallerDatabase(ctx context.Context, dataDir string, installer bool) error {
+func checkInstallerDatabase(ctx context.Context, dataDir string, checkTasks func(context.Context) error) error {
 	if err := scheduler.Quiescent(ctx); err != nil {
 		return err
 	}
-	var taskErr error
-	if installer {
-		taskErr = maintenancetask.InstallerQuiescent(ctx)
-	} else {
-		taskErr = maintenancetask.Quiescent(ctx)
-	}
-	if taskErr != nil {
-		return taskErr
+	if err := checkTasks(ctx); err != nil {
+		return err
 	}
 	return checkInstallerMaintenanceState(ctx, dataDir)
 }

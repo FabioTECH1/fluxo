@@ -2124,6 +2124,8 @@ PY_STAGED_PANEL
     if [ "$relation" = 0 ] &&
        [ "$(sudo /usr/local/bin/fluxo --installer-scheduler-support 2>/dev/null || true)" = 1 ]; then
         INSTALLED_FLUXO_VERSION="$installed_version"
+        PANEL_DOMAIN_EXPECTED="$panel_domain"
+        if [ -n "$panel_domain" ]; then PANEL_DOMAIN_HEALTH_REQUIRED=true; fi
         finish_installer_execution_setup
         INSTALLER_REPORT_OUTCOME=unchanged
         INSTALLER_REPORT_INSTALLED="$installed_version"
@@ -3206,6 +3208,18 @@ resume_installer_execution_setup() {
     fi
     INSTALLED_FLUXO_VERSION="$expected_version"
     detect_existing_dashboard_runtime false
+    PANEL_DOMAIN_EXPECTED="$(read_active_panel_domain)" || return 1
+    if [ -n "$PANEL_DOMAIN_EXPECTED" ]; then
+        PANEL_DOMAIN_HEALTH_REQUIRED=true
+        # If recovery starts with a healthy direct dashboard, assess the proxy
+        # against that exact version. A stopped/unhealthy panel cannot establish
+        # that the proxy was already failing.
+        if wait_for_fluxo_dashboard "$INSTALLED_FLUXO_VERSION" 5 &&
+           ! wait_for_fluxo_panel_domain "$PANEL_DOMAIN_EXPECTED" "$INSTALLED_FLUXO_VERSION" 5; then
+            PANEL_DOMAIN_HEALTH_REQUIRED=false
+            fluxo_message warning "WARNING: The existing panel domain is not healthy. Recovery will verify the direct dashboard and preserve the domain setting."
+        fi
+    fi
     finish_installer_execution_setup recover
     INSTALLER_REPORT_OUTCOME=success
     INSTALLER_REPORT_INSTALLED="$INSTALLED_FLUXO_VERSION"
@@ -3266,7 +3280,13 @@ finish_installer_execution_setup() {
         fi
         installer_report_context service panel_health
         panel_domain="$(read_active_panel_domain)" || return 1
-        if [ -n "$panel_domain" ] && ! wait_for_fluxo_panel_domain "$panel_domain" "$INSTALLED_FLUXO_VERSION" 30; then
+        if [ "$panel_domain" != "$PANEL_DOMAIN_EXPECTED" ]; then
+            installer_report_failure service_unhealthy
+            fluxo_message error "ERROR: The panel-domain setting changed during reader setup."
+            return 1
+        fi
+        if [ "$PANEL_DOMAIN_HEALTH_REQUIRED" = true ] &&
+           ! wait_for_fluxo_panel_domain "$panel_domain" "$INSTALLED_FLUXO_VERSION" 30; then
             installer_report_failure service_unhealthy
             fluxo_message error "ERROR: The preserved panel domain did not become healthy after reader setup."
             return 1

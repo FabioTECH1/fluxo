@@ -36,6 +36,9 @@ func TestInstallerExecutionRecoveryBeforeProvisioning(t *testing.T) {
 		exit int
 	}{
 		{"exact image", nil, "RECOVERED_WITHOUT_PROVISIONING", 0},
+		{"pre-existing broken domain", []string{"TEST_DOMAIN=panel.example.test", "TEST_PROXY=false"}, "HEALTH_POLICY panel.example.test false", 0},
+		{"healthy domain remains required", []string{"TEST_DOMAIN=panel.example.test"}, "HEALTH_POLICY panel.example.test true", 0},
+		{"cannot infer broken proxy when dashboard stopped", []string{"TEST_DOMAIN=panel.example.test", "TEST_DIRECT=false"}, "HEALTH_POLICY panel.example.test true", 0},
 		{"Scheduler-only recovery", []string{"TEST_SCHEDULER_ONLY=true"}, "RECOVERED_WITHOUT_PROVISIONING", 0},
 		{"different candidate", []string{"TEST_CANDIDATE=other"}, "exact original release", 1},
 		{"newer authenticated candidate", []string{"TEST_CANDIDATE=newer", "TEST_SUPPORT=1"}, "WITHDRAWAL_AUTHORIZED", 0},
@@ -85,8 +88,14 @@ run_maintenance_registration_command() {
     echo WITHDRAWAL_AUTHORIZED
 }
 detect_existing_dashboard_runtime() { :; }
+read_active_panel_domain() { printf '%s' "${TEST_DOMAIN:-}"; }
+wait_for_fluxo_dashboard() { [ "${TEST_DIRECT:-true}" = true ]; }
+wait_for_fluxo_panel_domain() { [ "${TEST_PROXY:-true}" = true ]; }
 ` + "resume_installer_execution_setup() {\n" + functions + `
-finish_installer_execution_setup() { echo RECOVERED_WITHOUT_PROVISIONING; }
+finish_installer_execution_setup() {
+    echo "HEALTH_POLICY $PANEL_DOMAIN_EXPECTED $PANEL_DOMAIN_HEALTH_REQUIRED"
+    echo RECOVERED_WITHOUT_PROVISIONING
+}
 resume_installer_execution_setup
 echo ORDINARY_PREFLIGHT
 `

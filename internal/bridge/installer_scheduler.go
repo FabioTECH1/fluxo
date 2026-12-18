@@ -235,7 +235,7 @@ func installSchedulerPolicyOnce(ctx context.Context, dataDir, version string, co
 		if e = scheduler.ReconcileInstallerDomains(ctx); e != nil {
 			return e
 		}
-		if e = phpupdate.CheckInstallerDatabase(ctx, dataDir); e != nil {
+		if e = phpupdate.CheckInstallerSchedulerDatabase(ctx, dataDir); e != nil {
 			return e
 		}
 		// No plan is synthesized while the panel can still mutate its core.
@@ -366,7 +366,7 @@ func withInstallerSchedulerGates(ctx context.Context, dataDir, publication strin
 	if err != nil {
 		return err
 	}
-	if err = maintenancetask.ExecutionDomainsQuiescent(ctx); err != nil {
+	if err = maintenancetask.InstallerSchedulerQuiescent(ctx, false); err != nil {
 		return err
 	}
 	unlock, err := lockCoordination(ctx)

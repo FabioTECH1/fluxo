@@ -6,12 +6,16 @@ import (
 	"log"
 	"time"
 
+	"fluxo/internal/services/maintenancetask"
 	"fluxo/internal/services/scheduler"
 )
 
-// The ordinary installer can observe a real cron child between qualification
-// and the empty-provider check. Retry only that typed observation, after the
-// entire attempt releases its lifecycle/package/native/journal/database gates.
+func installerSchedulerDrainPending(err error) bool {
+	return scheduler.InstallerAdmissionPending(err) || maintenancetask.InstallerTaskDrainPending(err)
+}
+
+// Retry only verified transitional cron work, after the entire attempt
+// releases its lifecycle/package/native/journal/database gates.
 // A retained preparing/pending operation is re-read and resumed with its exact
 // image, floor and archived plan; it is never discarded or replaced for a retry.
 func installSchedulerPolicy(ctx context.Context, dataDir, version string, complete bool) error {
@@ -19,7 +23,7 @@ func installSchedulerPolicy(ctx context.Context, dataDir, version string, comple
 	defer cancel()
 	return retryInstallerSchedulerDrain(waitCtx,
 		func() error { return installSchedulerPolicyOnce(ctx, dataDir, version, complete) },
-		scheduler.InstallerAdmissionPending,
+		installerSchedulerDrainPending,
 		func(waitCtx context.Context) error {
 			select {
 			case <-waitCtx.Done():

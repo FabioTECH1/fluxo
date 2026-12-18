@@ -33,7 +33,7 @@ func CompatibilityRequired() (bool, error) {
 // Quiescent is called with the exclusive lifecycle lease before installer or
 // runtime mutation. It performs no initialization, retirement or history edits.
 func Quiescent(ctx context.Context) error {
-	return quiescent(ctx, true)
+	return quiescent(ctx, true, false)
 }
 
 // ExecutionDomainsQuiescent checks execution obligations only. Repairing a
@@ -41,10 +41,18 @@ func Quiescent(ctx context.Context) error {
 // task registrations to a restarted cron provider. Runtime upgrades continue
 // to use Quiescent and its stronger registration/legacy-readiness contract.
 func ExecutionDomainsQuiescent(ctx context.Context) error {
-	return quiescent(ctx, false)
+	return quiescent(ctx, false, false)
 }
 
-func quiescent(ctx context.Context, requireRegistrations bool) error {
+// InstallerSchedulerQuiescent is called under the exclusive lifecycle lease.
+// A verified submitted unit can be waiting on that lease. A terminal unit can
+// be exiting after releasing it. Wait and recheck both without changing the
+// registration checks required at the calling Scheduler phase.
+func InstallerSchedulerQuiescent(ctx context.Context, requireRegistrations bool) error {
+	return quiescent(ctx, requireRegistrations, true)
+}
+
+func quiescent(ctx context.Context, requireRegistrations, installerDrain bool) error {
 	a, err := absent()
 	if err != nil || a {
 		return err
@@ -58,7 +66,12 @@ func quiescent(ctx context.Context, requireRegistrations bool) error {
 	if err != nil {
 		return err
 	}
-	if err = settled(ctx, &j); err != nil {
+	if installerDrain && j.Schema == 3 {
+		err = installerTaskDomainsEmpty(ctx, j, observeInvocationDomain)
+	} else {
+		err = settled(ctx, &j)
+	}
+	if err != nil {
 		return err
 	}
 	if !requireRegistrations {
