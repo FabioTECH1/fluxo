@@ -1,5 +1,17 @@
 # Release notes
 
+## [v0.4.69](https://github.com/FabioTECH1/fluxo/compare/v0.4.68...v0.4.69) — 2026-12-18
+
+### Changed
+
+- Review required updates to `php-common` and PCRE2 alongside PHP updates from the approved Surý repository. Fluxo shows the shared package revisions and affected services before you confirm.
+- Check whether the saved shared packages can still be restored before stopping services for a PHP rollback.
+
+### Fixed
+
+- Keep **Review update** disabled while PHP installation checks run. If earlier scheduled jobs are still finishing, retry from the same dialog with **Review again**.
+- Recover upgrades on Ubuntu 24.04 when Cronie still uses a replaced PCRE2 library. The installer waits for scheduled jobs, restarts Cronie once, and verifies the replacement before continuing.
+
 ## [v0.4.68](https://github.com/FabioTECH1/fluxo/compare/v0.4.67...v0.4.68) — 2026-12-18
 
 ### Changed

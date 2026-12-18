@@ -30,6 +30,11 @@ This selects the latest stable release. The installer verifies checksums and
 signed provenance, snapshots the current installation, applies the upgrade and
 checks the running version and dashboard health.
 
+On Ubuntu 24.04, the installer can restart a supported Cronie service that
+still uses a replaced PCRE2 library. It waits for earlier jobs to finish and
+verifies the new scheduler process before replacing Fluxo. If those checks
+cannot finish safely, the current Fluxo version stays installed.
+
 If that version is already installed and healthy, the normal run checks
 Scheduler compatibility without repeating component setup. Use `--reinstall`
 for explicit component/configuration changes even when already current:
