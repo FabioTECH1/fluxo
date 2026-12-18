@@ -28,8 +28,12 @@ async function component(path, bindings = {}) {
 const box = { setup: (_, { slots }) => () => h('div', slots.default?.()) };
 const button = { props: ['to', 'disabled', 'loading'], setup: (props, { slots, attrs }) => () => h(props.to ? 'a' : 'button', { ...attrs, href: props.to, disabled: props.disabled || props.loading }, slots.default?.()) };
 const modal = {
-  props: ['modelValue', 'title', 'confirmDisabled', 'loading'], emits: ['submit'],
-  setup: (props, { slots, emit }) => () => props.modelValue ? h('section', { 'data-modal': props.title }, [slots.default?.(), slots.footer?.(), h('button', { 'data-confirm': true, disabled: props.confirmDisabled || props.loading, onClick: () => emit('submit') }, 'Confirm')]) : null,
+  props: ['modelValue', 'title', 'confirmDisabled', 'loading'], emits: ['submit', 'update:modelValue'],
+  setup: (props, { slots, emit }) => () => props.modelValue ? h('section', { 'data-modal': props.title }, [
+    slots.default?.(), slots.footer?.(),
+    h('button', { onClick: () => emit('update:modelValue', false) }, 'Cancel'),
+    h('button', { 'data-confirm': true, disabled: props.confirmDisabled || props.loading, onClick: () => emit('submit') }, 'Confirm'),
+  ]) : null,
 };
 const table = { props: ['items'], setup: (props, { slots }) => () => h('div', props.items.map(item => h('div', slots.actions?.({ item })))) };
 const menu = { props: ['items'], emits: ['select'], setup: (props, { emit }) => () => h('div', props.items.map(item => h('button', { disabled: item.disabled, onClick: () => emit('select', item.id) }, item.label))) };
@@ -81,7 +85,7 @@ test('late GET and mutation 401 responses preserve a newer session and never rep
     assert.equal(auth.token,superseded?'new':'');
   }
 });
-const noticeBanner = await component('components/NoticeBanner.vue', { '@heroicons/vue/24/outline': { ArrowUpTrayIcon: box, XCircleIcon: box } });
+const noticeBanner = await component('components/NoticeBanner.vue', { '@heroicons/vue/24/outline': { ArrowUpTrayIcon: box, XCircleIcon: box, ExclamationTriangleIcon: box } });
 const errorAlert = await component('components/ErrorAlert.vue', { './NoticeBanner.vue': noticeBanner });
 
 async function phpFixture(options = {}) {
@@ -142,7 +146,9 @@ async function phpFixture(options = {}) {
         return {id:'node-reviewed',kind:'apply',before:{release:{version:'22.23.1',npm:'10.9.8'}},after:{version:'22.23.5',npm:'10.9.9'},impact:{sites:[],units:[],blocked_reasons:[]}};
       }
       assert.equal(path, '/api/v1/server/php/updates/plans/saved-discovery/review');
-      return { ...discovery, id: 'reviewed-plan', parent_plan_id: discovery.id, reviewed: options.reviewed !== false, rollback: { available: options.rollback !== false }, impact: { ...discovery.impact, blocked_reasons: options.blockers || [], scheduled_tasks: [{ name: 'Renew SSL Certificates', identity: 'ssl-job', notice: 'Older certificate hooks require separate SSH review.' }] } };
+      if (options.phpReviewGate) await options.phpReviewGate;
+      if (options.rejectPHPReview) throw new Error('Check for updates before reviewing again.');
+      return { ...discovery, id: options.phpReviewID || 'reviewed-plan', parent_plan_id: discovery.id, reviewed: options.reviewed !== false, rollback: { available: options.rollback !== false }, impact: { ...discovery.impact, blocked_reasons: options.blockers || [], scheduled_tasks: [{ name: 'Renew SSL Certificates', identity: 'ssl-job', notice: 'Older certificate hooks require separate SSH review.' }] } };
     },
     invalidate() {},
   };
@@ -164,7 +170,7 @@ async function phpFixture(options = {}) {
     '../api/client': { apiClient: client }, '../utils/requestID': { createRequestID: () => 'request-id' }, '../composables/usePHPUpdates': updatesModule,
     '../components/Card.vue': box, '../components/DataTable.vue': table, '../components/StatusBadge.vue': box, '../components/SkeletonLoader.vue': box,
     '../components/ToggleSwitch.vue': box, '../components/TableActionMenu.vue': menu, '../components/BaseModal.vue': modal,
-    '../components/ErrorAlert.vue': errorAlert, '../components/AppButton.vue': button,
+    '../components/ErrorAlert.vue': errorAlert, '../components/NoticeBanner.vue': noticeBanner, '../components/AppButton.vue': button,
     '../components/PHPVersionDetailsModal.vue': detailsModal,
   });
   return { php, requests, toastUpdates, updates: updatesModule.usePHPUpdates(), nodeUpdates: nodeModule.useNodeUpdates(), response, nodeResponse, updatesModule, nodeModule };
@@ -296,12 +302,81 @@ test('PHP blockers are compact with complete expandable text diagnostics and a j
   assert.ok(text(root).includes('Resolve 2 issues to continue.'));
   assert.ok(!text(root).includes(blockers[0]), 'diagnostics start collapsed');
   assert.ok(nodes(root, item => item.props.href === '/processes/scheduler' && text(item) === 'Review jobs').length);
+  assert.equal(findButton(root, 'Review again'), undefined);
   assert.equal(nodes(root, item => item.props['data-confirm'])[0].props.disabled, true);
   findButton(root, 'Show details').props.onClick(); await nextTick();
   assert.ok(text(root).includes(blockers.join('\n\n')), 'original diagnostic has no truncation or rewriting');
   assert.equal(nodes(root, item => item.type === 'script').length, 0, 'diagnostic is text, not interpreted HTML');
   await nodes(root, item => item.props['data-confirm'])[0].props.onClick();
   assert.equal(requests.filter(request => request.path.endsWith('/apply')).length, 0);
+});
+
+const cronBusy = 'Scheduler setup is waiting for earlier cron jobs to finish. PHP has not been changed';
+
+test('PHP groups cron-busy blockers and reviews in place without starting the update', async t => {
+  const options = { blockers: [
+    `Scheduled-job coordination: ${cronBusy}`,
+    `Scheduled task "Update Composer" (server-wide): ${cronBusy}`,
+    `Scheduled task "System Cleanup" (server-wide): ${cronBusy}`,
+    `Scheduled task "Renew SSL Certificates" (server-wide): ${cronBusy}`,
+  ] };
+  const { php, requests } = await phpFixture(options);
+  const { root, app } = mount(php); t.after(() => app.unmount()); await settle();
+  await findButton(root, 'Update').props.onClick(); await settle();
+  const dialog = nodes(root, item => item.props['data-modal'] === 'Update PHP 8.4')[0];
+  const confirm = () => nodes(dialog, item => item.props['data-confirm'])[0];
+  const retry = findButton(dialog, 'Review again');
+  assert.equal(text(dialog).split('Scheduled jobs are still running.').length - 1, 1);
+  assert.ok(!text(dialog).includes('Resolve 4 issues'));
+  assert.equal(confirm().props.disabled, true);
+
+  let complete;
+  options.phpReviewGate = new Promise(resolve => { complete = resolve; });
+  const pending = retry.props.onClick();
+  await settle();
+  assert.ok(text(dialog).includes('Checking scheduled jobs…'));
+  assert.equal(findButton(dialog, 'Review again').props.disabled, true);
+  await retry.props.onClick();
+  await confirm().props.onClick();
+  assert.equal(requests.filter(r => r.path.endsWith('/review')).length, 2);
+  assert.equal(requests.filter(r => r.path.endsWith('/apply')).length, 0);
+
+  options.blockers = [];
+  options.phpReviewID = 'fresh-review';
+  complete(); await pending; await settle();
+  assert.equal(nodes(root, item => item.props['data-modal'] === 'Update PHP 8.4')[0], dialog);
+  assert.ok(text(dialog).includes('Ready to update PHP.'));
+  assert.equal(confirm().props.disabled, false);
+  assert.equal(requests.filter(r => r.path.endsWith('/apply')).length, 0);
+  await confirm().props.onClick();
+  assert.equal(requests.find(r => r.path.endsWith('/apply')).body.plan_id, 'fresh-review');
+});
+
+test('PHP keeps other blockers visible and discards a retry result after the dialog closes', async t => {
+  const options = { blockers: [
+    `Scheduled task "System Cleanup" (server-wide): ${cronBusy}`,
+    'Scheduled task "Custom job" (server-wide) requires manual runtime maintenance',
+  ] };
+  const { php, requests } = await phpFixture(options);
+  const { root, app } = mount(php); t.after(() => app.unmount()); await settle();
+  await findButton(root, 'Update').props.onClick(); await settle();
+  const dialog = nodes(root, item => item.props['data-modal'] === 'Update PHP 8.4')[0];
+  assert.ok(text(dialog).includes('Resolve 1 issue to continue.'));
+  assert.ok(nodes(dialog, item => item.props.href === '/processes/scheduler' && text(item) === 'Review jobs').length);
+
+  options.rejectPHPReview = true;
+  await findButton(dialog, 'Review again').props.onClick(); await settle();
+  assert.equal(nodes(dialog, item => item.props['data-confirm'])[0].props.disabled, true);
+  assert.equal(findButton(dialog, 'Review again').props.disabled, false);
+  options.rejectPHPReview = false;
+  let complete;
+  options.phpReviewGate = new Promise(resolve => { complete = resolve; });
+  const pending = findButton(dialog, 'Review again').props.onClick();
+  await findButton(dialog, 'Cancel').props.onClick();
+  options.blockers = [];
+  complete(); await pending; await settle();
+  assert.equal(nodes(root, item => item.props['data-modal'] === 'Update PHP 8.4').length, 0);
+  assert.equal(requests.filter(r => r.path.endsWith('/apply')).length, 0);
 });
 
 test('PHP preserves unreviewed, rollback acknowledgement and busy/recovery gates', async () => {

@@ -137,9 +137,15 @@
       </div>
       <p v-if="availableVersions.some(v => v.status === 'unavailable')" class="mt-3 text-sm text-amber-700 dark:text-amber-300">A PHP-FPM runtime is incomplete or outside configured APT packages. Resolve its installation before starting it or checking for updates.</p>
     </Card>
-    <BaseModal :model-value="!!updatePlan" :title="`Update PHP ${updatePlan?.version || ''}`" confirm-text="Update PHP" :loading="startingUpdate" :confirm-disabled="phpUpdates.locked.value || !updatePlan?.reviewed || !!updatePlan?.impact.blocked_reasons?.length || (!!updatePlan && !updatePlan.rollback?.available && !acknowledgeNoRollback)" @update:model-value="value => { if (!value) updatePlan = null; }" @submit="applyUpdate">
+    <BaseModal :model-value="!!updatePlan" :title="`Update PHP ${updatePlan?.version || ''}`" confirm-text="Update PHP" :loading="startingUpdate" :confirm-disabled="!canApplyUpdate" @update:model-value="value => { if (!value) updatePlan = null; }" @submit="applyUpdate">
       <p class="text-sm text-gray-700 dark:text-gray-300">Update PHP and restart affected services. Brief downtime may occur.</p>
-      <ErrorAlert v-if="updatePlan?.impact.blocked_reasons?.length" class="mt-4" :message="`Resolve ${updatePlan.impact.blocked_reasons.length} ${updatePlan.impact.blocked_reasons.length === 1 ? 'issue' : 'issues'} to continue.`" :details="updatePlan.impact.blocked_reasons.join('\n\n')">
+      <NoticeBanner v-if="hasCronDrainBlocker" class="mt-4" tone="warning" :message="reviewingUpdate ? 'Checking scheduled jobs…' : 'Scheduled jobs are still running.'">
+        <template #actions>
+          <AppButton variant="secondary" size="sm" :loading="reviewingUpdate" :disabled="phpUpdates.locked.value || !updatePlan?.parent_plan_id" @click="reviewUpdateAgain">Review again</AppButton>
+        </template>
+      </NoticeBanner>
+      <NoticeBanner v-else-if="reviewCleared" class="mt-4" message="Ready to update PHP." />
+      <ErrorAlert v-if="otherUpdateBlockers.length" class="mt-4" :message="`Resolve ${otherUpdateBlockers.length} ${otherUpdateBlockers.length === 1 ? 'issue' : 'issues'} to continue.`" :details="otherUpdateBlockers.join('\n\n')">
         <template v-if="hasScheduledBlocker" #actions>
           <AppButton variant="secondary" size="sm" to="/processes/scheduler">Review jobs</AppButton>
         </template>
@@ -238,6 +244,7 @@ import TableActionMenu from '../components/TableActionMenu.vue';
 import BaseModal from '../components/BaseModal.vue';
 import PHPVersionDetailsModal from '../components/PHPVersionDetailsModal.vue';
 import ErrorAlert from '../components/ErrorAlert.vue';
+import NoticeBanner from '../components/NoticeBanner.vue';
 import AppButton from '../components/AppButton.vue';
 import { phpUpdateError, usePHPUpdates, type PackageOrigin, type PHPUpdatePlan, type PHPUpdateOperation, type PHPRecoveryPlan, type PHPRepositoryReview } from '../composables/usePHPUpdates';
 
@@ -308,6 +315,7 @@ async function applyRecovery() {
 }
 const startingUpdate = ref(false);
 const reviewingUpdate = ref(false);
+const reviewCleared = ref(false);
 const updateStatusReady = ref(false);
 const updateStatusError = ref('');
 const acknowledgeNoRollback = ref(false);
@@ -320,10 +328,47 @@ function servicesForImpact(impact?: PHPUpdatePlan['impact']) {
  if (impact?.schedulers?.length) services.add('Scheduler');
  return [...services];
 }
-const hasScheduledBlocker = computed(() => updatePlan.value?.impact.blocked_reasons?.some(reason => reason.startsWith('Scheduled task ')) ?? false);
+function isCronDrainBlocker(reason: string) {
+  const message = 'Scheduler setup is waiting for earlier cron jobs to finish. PHP has not been changed';
+  return reason === message || (
+    (reason.startsWith('Scheduled task ') || reason.startsWith('Scheduled-job coordination: ')) &&
+    reason.endsWith(`: ${message}`)
+  );
+}
+const updateBlockers = computed(() => updatePlan.value?.impact.blocked_reasons ?? []);
+const hasCronDrainBlocker = computed(() => updateBlockers.value.some(isCronDrainBlocker));
+const otherUpdateBlockers = computed(() => updateBlockers.value.filter(reason => !isCronDrainBlocker(reason)));
+const hasScheduledBlocker = computed(() => otherUpdateBlockers.value.some(reason => reason.startsWith('Scheduled task ')));
+const canApplyUpdate = computed(() => {
+  const plan = updatePlan.value;
+  return !!plan?.reviewed && !reviewingUpdate.value && !phpUpdates.locked.value && !updateBlockers.value.length
+    && (!!plan.rollback?.available || acknowledgeNoRollback.value);
+});
 const affectedServices = computed(() => servicesForImpact(updatePlan.value?.impact));
 const recoveryAffectedServices = computed(() => servicesForImpact(recoveryPlan.value?.impact));
 let updateRequestID = '';
+function requestUpdateReview(discoveryID: string): Promise<PHPUpdatePlan> {
+  return apiClient.post(`/api/v1/server/php/updates/plans/${discoveryID}/review`, {});
+}
+
+async function reviewUpdateAgain() {
+  const previous = updatePlan.value;
+  if (!previous?.parent_plan_id || !hasCronDrainBlocker.value || reviewingUpdate.value || phpUpdates.locked.value) return;
+  reviewingUpdate.value = true;
+  try {
+    const reviewed = await requestUpdateReview(previous.parent_plan_id);
+    if (updatePlan.value !== previous) return;
+    updatePlan.value = reviewed;
+    updateRequestID = createRequestID();
+    acknowledgeNoRollback.value = false;
+    reviewCleared.value = !!reviewed.reviewed && !!reviewed.rollback?.available && !updateBlockers.value.length;
+  } catch (error) {
+    if (updatePlan.value === previous) {
+      showToast({ type: 'error', title: 'Couldn’t review PHP installation', description: phpUpdateError(error) });
+    }
+  } finally { reviewingUpdate.value = false; }
+}
+
 function versionMenu(item: PhpVersion) {
   const branch = phpUpdates.state.value.branches.find(b => b.version === item.version);
   const recovery = phpUpdates.state.value.recoveries.find(r => r.version === item.version);
@@ -354,10 +399,11 @@ async function versionAction(action: string, item: PhpVersion, beforeOpen?: () =
       if (!updateStatusReady.value || item.status === 'unavailable' || !branch?.update_available || !branch.plan || phpUpdates.locked.value || reviewingUpdate.value) return;
       updateRequestID = createRequestID();
       acknowledgeNoRollback.value = false;
+      reviewCleared.value = false;
       reviewingUpdate.value = true;
       const toast = showToast({ type: 'loading', title: `Reviewing PHP ${item.version} installation`, description: 'Checking affected services. Nothing will be stopped or installed.' });
       try {
-        const reviewed: PHPUpdatePlan = await apiClient.post(`/api/v1/server/php/updates/plans/${branch.plan.id}/review`, {});
+        const reviewed = await requestUpdateReview(branch.plan.id);
         beforeOpen?.();
         updatePlan.value = reviewed;
         removeToast(toast);
@@ -371,7 +417,7 @@ async function versionAction(action: string, item: PhpVersion, beforeOpen?: () =
   } catch (error) { showToast({ type: 'error', title: 'PHP action could not be completed', description: phpUpdateError(error) }); }
 }
 async function applyUpdate() {
-  if (startingUpdate.value || phpUpdates.locked.value || !updatePlan.value?.reviewed || updatePlan.value.impact.blocked_reasons?.length || (!updatePlan.value.rollback?.available && !acknowledgeNoRollback.value)) return;
+  if (startingUpdate.value || !updatePlan.value || !canApplyUpdate.value) return;
   startingUpdate.value = true;
   try { await phpUpdates.apply(updatePlan.value, updateRequestID, acknowledgeNoRollback.value); updatePlan.value = null; }
   catch (error) { showToast({ type: 'error', title: 'PHP update could not be started', description: phpUpdateError(error) }); }
@@ -427,7 +473,10 @@ interface PhpVersion {
 
 const availableVersions = ref<PhpVersion[]>([]);
 const versionDetails = ref<PhpVersion | null>(null);
-onDeactivated(() => { versionDetails.value = null; });
+onDeactivated(() => {
+  versionDetails.value = null;
+  updatePlan.value = null;
+});
 
 const installedVersionsList = computed(() => availableVersions.value.filter(v => v.installed));
 
