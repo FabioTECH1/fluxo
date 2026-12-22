@@ -29,7 +29,7 @@ func TestSymlinkPublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if filepath.Dir(orphan) != enabled || !strings.HasPrefix(filepath.Base(orphan), ".") {
+			if filepath.Dir(orphan) != dir || !strings.HasPrefix(filepath.Base(orphan), ".") {
 				t.Fatalf("exposed staging link %s", orphan)
 			}
 			if got, err := os.Readlink(link); err != nil || got != "../old" {
@@ -50,7 +50,7 @@ func TestSymlinkPublication(t *testing.T) {
 			if err := ReplaceSymlink("bad", enabled); err == nil {
 				t.Fatal("replaced a directory")
 			}
-			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
 				t.Fatal("failed rename leaked staging entry")
 			}
 		})
@@ -90,5 +90,18 @@ func TestNginxIgnoresInterruptedLinks(t *testing.T) {
 	}
 	if strings.Count(string(dump), "# active ") != 3 {
 		t.Fatalf("missing active configurations: %s", dump)
+	}
+}
+
+func TestNginxWritePreservesNeighbouringSite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "example.test")
+	if err := os.WriteFile(path+".tmp", []byte("other site"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeNginxFile(path, []byte("updated"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path + ".tmp"); err != nil || string(b) != "other site" {
+		t.Fatal("changed neighbouring configuration")
 	}
 }

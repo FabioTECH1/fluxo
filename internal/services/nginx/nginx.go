@@ -253,12 +253,7 @@ func ensureDefaultServer(ctx context.Context, env defaultServerEnvironment) erro
 	}
 
 	writeConfig := func(contents []byte) error {
-		temporaryPath := availablePath + ".tmp"
-		defer os.Remove(temporaryPath)
-		if err := os.WriteFile(temporaryPath, contents, 0644); err != nil {
-			return err
-		}
-		return os.Rename(temporaryPath, availablePath)
+		return writeNginxFile(availablePath, contents, 0644)
 	}
 	if configModified {
 		if err := writeConfig(config); err != nil {
@@ -365,9 +360,15 @@ func migrateFallbackCertificateReferences(availableDir, fallbackRoot, certPath, 
 }
 
 func writeNginxFile(path string, contents []byte, mode os.FileMode) error {
-	temporaryPath := path + ".tmp"
+	// A neighbouring name ending in .tmp may itself be a valid site.
+	temporaryPath := filepath.Join(filepath.Dir(path), ".fluxo-config-"+rand.Text())
+	file, err := os.OpenFile(temporaryPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
 	defer os.Remove(temporaryPath)
-	if err := os.WriteFile(temporaryPath, contents, mode); err != nil {
+	_, err = file.Write(contents)
+	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
 	return os.Rename(temporaryPath, path)
@@ -657,7 +658,13 @@ func ReplaceSymlink(target, path string) error {
 }
 
 func stageSymlink(target, path string) (string, error) {
-	staged := filepath.Join(filepath.Dir(path), ".fluxo-link-"+rand.Text())
+	dir := filepath.Dir(path)
+	// Go globbing in renewal and upgrade checks also matches dotfiles.
+	// Stage outside the include tree, preserving atomic rename or failing closed.
+	if filepath.Base(dir) == "sites-enabled" {
+		dir = filepath.Dir(dir)
+	}
+	staged := filepath.Join(dir, ".fluxo-link-"+rand.Text())
 	if err := os.Symlink(target, staged); err != nil {
 		return "", err
 	}

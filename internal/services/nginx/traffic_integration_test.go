@@ -301,7 +301,7 @@ func TestTrafficNativePrivacyActivationAndDelayedWorkerRetirement(t *testing.T) 
 	}
 	// Simulate a fresh /run and a persistent Unix socket left by an
 	// unclean shutdown of the old release. No Fluxo process runs at boot.
-	if err := os.RemoveAll(env.probeDirectory()); err != nil {
+	if err := os.RemoveAll(env.socketDirectory()); err != nil {
 		t.Fatal(err)
 	}
 	legacy := filepath.Join(env.stateDir, "control.sock")

@@ -71,7 +71,7 @@ func TestTrafficMigrationRefusesUnsafeChanges(t *testing.T) {
 			case "invalid":
 				env.validate = func(context.Context) error { return errors.New("validation failed") }
 			case "symlink":
-				if err := os.Symlink(t.TempDir(), env.probeDirectory()); err != nil {
+				if err := os.Symlink(t.TempDir(), env.socketDirectory()); err != nil {
 					t.Fatal(err)
 				}
 			case "busy":
@@ -98,6 +98,9 @@ func TestTrafficTemporaryProbeRollback(t *testing.T) {
 	env, site, _, _ := trafficFixture(t)
 	var sockets, markers []string
 	env.probe = func(_ context.Context, socket, op string) error {
+		if filepath.Dir(socket) == env.probeDirectory() {
+			t.Fatal("renewal would track ephemeral sockets")
+		}
 		raw, err := os.ReadFile(filepath.Join(env.probeDirectory(), op+".conf"))
 		if err != nil || string(raw) != trafficProbeServer(socket, op) {
 			t.Fatal("wrong activation probe")
@@ -124,5 +127,24 @@ func TestTrafficTemporaryProbeRollback(t *testing.T) {
 	raw, err := os.ReadFile(env.httpPath)
 	if err != nil || !strings.Contains(string(raw), markers[0]) || bytes.Contains(raw, []byte("listen unix:")) {
 		t.Fatal("unsafe durable config")
+	}
+}
+
+func TestDisabledTrafficBootRestoresRenewalIncludeDirectory(t *testing.T) {
+	env, site, _, _ := trafficFixture(t)
+	if _, err := applyTraffic(t.Context(), env, []TrafficSite{site}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyTraffic(t.Context(), env, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(env.socketDirectory()); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateTrafficOnStartup(t.Context(), env); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(env.probeDirectory()); err != nil || len(entries) != 0 {
+		t.Fatalf("renewal include directory %v: %v", entries, err)
 	}
 }
