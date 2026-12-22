@@ -75,6 +75,8 @@ application or managed-service readiness.
 
 Authenticated clients can call `GET /update-status` with their Bearer token and no body. Use `GET /update-status?refresh=1` for a manual check. It bypasses the local cache, with repeated manual checks within five seconds sharing a result. Fluxo compares the installed version with the validated public manifest at `https://fluxo.fabiotech.dev/api/v1/releases/latest` and returns `current_version`, `latest_version`, `update_available`, `release_url`, optional `release_notes` (plain text from GitHub, omitted when unavailable or over 12 KiB encoded), and check metadata. Successful checks are cached for six hours; temporary failures are cached briefly and return `check_available: false` so update awareness never blocks normal dashboard use. The current base excludes the bridge lineage through stable v0.4.59 from its update channel: while public latest is that bridge or an earlier release, it returns `check_available: false`, `update_available: false` and omits latest-release fields. Later public base releases use normal version comparison; this does not install or promote a release.
 
+Stable installations only receive stable updates. An installed `X.Y.Z-test.N` build also checks the 20 most recent GitHub releases for a higher test number in the same series. Fluxo ignores drafts and mutable releases. A newer promoted stable release takes priority. Clients cannot select a channel in the request.
+
 Both endpoints are informational.
 
 ### Dashboard updates (experimental)
@@ -87,7 +89,7 @@ Only the experimental installed production build supports these routes. Both use
   `{"phase":"idle"}` before the first request. HEAD reads the same status.
 - `POST /panel-update` requires HTTPS, an exact matching dashboard `Origin`
   (including any nonstandard port), and `Content-Type: application/json`.
-  Send the current admin password (1–1024 bytes) and the newer stable version
+  Send the current admin password (1–1024 bytes) and the newer version
   offered by Fluxo (1–64 bytes, without a leading v). Extra fields are rejected.
   The following example uses illustrative versions.
 

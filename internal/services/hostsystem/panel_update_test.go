@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"fluxo/internal/services/updatecheck"
+
 	"github.com/google/uuid"
 )
 
@@ -18,10 +20,11 @@ func TestPanelReleaseSelection(t *testing.T) {
 		ok       bool
 	}{
 		{"0.4.70", "0.4.71", true}, {"0.4.71-test.2", "0.4.71", true}, {"0.4.70", "0.4.71-test.1", false},
+		{"0.4.72-test.2", "0.4.72-test.3", true}, {"0.4.72-test.3", "0.4.72-test.2", false}, {"0.4.72-test.2", "0.4.73-test.3", false}, {"0.4.72-test.2", "0.4.72-test.3+dev", false}, {"0.4.72-rc.2", "0.4.72-test.3", false},
 		{"0.4.71", "0.4.71", false}, {"0.4.71", "0.4.70", false}, {"dev", "0.4.71", false}, {"0.4.71", "1.0.0+build", false},
 		{"0.4.70", "0.4.71/../../other", false}, {"0.4.70", "v0.4.71", false}, {"0.4.70", "1.0", false},
 	} {
-		if stableUpgrade(tc.from, tc.to) != tc.ok {
+		if updatecheck.AllowsUpgrade(tc.from, tc.to) != tc.ok {
 			t.Errorf("unexpected offer %s -> %s", tc.from, tc.to)
 		}
 	}
@@ -110,6 +113,19 @@ func TestPublishedInstaller(t *testing.T) {
 	for _, bad := range []string{"{}", strings.ReplaceAll(release, "true", "false"), strings.ReplaceAll(release, "1.2.3", "1.2.4")} {
 		if matchInstaller(strings.NewReader(bad), "1.2.3", script) == nil {
 			t.Fatal("accepted unexpected release")
+		}
+	}
+}
+
+func TestPublishedTestInstaller(t *testing.T) {
+	script := []byte("test installer")
+	release := fmt.Sprintf(`{"tag_name":"v0.4.72-test.3","immutable":true,"prerelease":true,"assets":[{"name":"install.sh","digest":"sha256:%x"}]}`, sha256.Sum256(script))
+	if err := matchInstaller(strings.NewReader(release), "0.4.72-test.3", script); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{strings.Replace(release, `"prerelease":true`, `"prerelease":false`, 1), strings.Replace(release, "test.3", "test.4", 1), strings.Replace(release, "sha256:", "sha256:0", 1), strings.Replace(release, "true", `true,"draft":true`, 1)} {
+		if matchInstaller(strings.NewReader(bad), "0.4.72-test.3", script) == nil {
+			t.Fatal("accepted invalid test installer")
 		}
 	}
 }

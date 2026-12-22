@@ -6,10 +6,12 @@ description: Update the panel, preserve existing settings and recover interrupte
 # Upgrade Fluxo
 
 The experimental dashboard build offers **Review update** over HTTPS when
-a newer stable version is available. Read the release notes and confirm with
+a newer version is available. Read the release notes and confirm with
 your current Fluxo password. Keep SSH access available. The update runs
 independently of the browser and reuses your saved installer choices. The
 dashboard disconnects briefly while Fluxo restarts.
+
+Stable installations only receive stable releases. If you installed a test build, you can also update to a later test of the same version. Installing a stable release returns you to stable updates.
 
 After dismissing a notice, select the version badge or go to **Settings → System → Fluxo Updates**.
 Choose **Check for updates** to look for a release. When an update is available, **Review update** replaces that button and checks again before showing the version for you to confirm.

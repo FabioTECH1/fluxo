@@ -19,7 +19,6 @@ import (
 	"fluxo/internal/services/updatecheck"
 	"fluxo/internal/syscmd"
 	"github.com/google/uuid"
-	"golang.org/x/mod/semver"
 )
 
 const panelDir = "/var/lib/fluxo-panel-update"
@@ -38,10 +37,6 @@ func (p PanelUpdate) Active() bool {
 	return p.Phase == "queued" || p.Phase == "verifying" || p.Phase == "installing"
 }
 
-func stableUpgrade(from, to string) bool {
-	return semver.IsValid("v"+from) && semver.Canonical("v"+to) == "v"+to && semver.Prerelease("v"+to) == "" && semver.Compare("v"+to, "v"+from) > 0
-}
-
 func (h *Host) savePanel(p PanelUpdate) error {
 	b, e := json.Marshal(p)
 	if e != nil {
@@ -58,7 +53,7 @@ func (h *Host) readPanel() (PanelUpdate, error) {
 	if e != nil {
 		return p, e
 	}
-	if json.Unmarshal(b, &p) != nil || !stableUpgrade(p.From, p.Target) || p.Started.IsZero() {
+	if json.Unmarshal(b, &p) != nil || !updatecheck.AllowsUpgrade(p.From, p.Target) || p.Started.IsZero() {
 		return p, errors.New("Invalid panel update record")
 	}
 	switch p.Phase {
@@ -111,7 +106,12 @@ func (h *Host) PanelStatus(ctx context.Context) (PanelUpdate, error) {
 
 // The manifest is useful for discovery, but can lag a promotion.
 func verifyPublishedInstaller(ctx context.Context, target string, script []byte) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/FabioTECH1/fluxo/releases/latest", nil)
+	endpoint := "https://api.github.com/repos/FabioTECH1/fluxo/releases/"
+	path := "latest"
+	if updatecheck.IsTestVersion(target) {
+		path = "tags/v" + target
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", endpoint+path, nil)
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func matchInstaller(r io.Reader, target string, script []byte) error {
 		Immutable, Draft, Prerelease bool
 		Assets                       []struct{ Name, Digest string }
 	}
-	if json.NewDecoder(r).Decode(&release) == nil && release.Immutable && !release.Draft && !release.Prerelease && release.Tag == "v"+target {
+	if json.NewDecoder(r).Decode(&release) == nil && release.Immutable && !release.Draft && release.Prerelease == updatecheck.IsTestVersion(target) && release.Tag == "v"+target {
 		for _, a := range release.Assets {
 			if a.Name == "install.sh" && a.Digest == fmt.Sprintf("sha256:%x", sha256.Sum256(script)) {
 				return nil
@@ -144,8 +144,8 @@ func matchInstaller(r io.Reader, target string, script []byte) error {
 }
 
 func checkOffer(ctx context.Context, from, to string) error {
-	if !stableUpgrade(from, to) {
-		return errors.New("Choose a newer stable Fluxo release")
+	if !updatecheck.AllowsUpgrade(from, to) {
+		return errors.New("Choose a newer Fluxo release from your update channel")
 	}
 	offer := updatecheck.NewBase(from).Status(ctx)
 	if !offer.UpdateAvailable || offer.LatestVersion != to {

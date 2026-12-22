@@ -73,6 +73,10 @@ func New(currentVersion string) *Checker {
 func NewBase(currentVersion string) *Checker {
 	checker := New(currentVersion)
 	checker.releasesAfter = "v0.4.59"
+	if IsTestVersion(strings.TrimPrefix(checker.currentVersion, "v")) {
+		checker.client.Timeout = 8 * time.Second
+		checker.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	return checker
 }
 
@@ -114,6 +118,9 @@ func (c *Checker) status(ctx context.Context, manual bool) Status {
 
 	status := Status{CurrentVersion: strings.TrimPrefix(current, "v")}
 	manifest, err := c.fetch(ctx)
+	if err == nil && c.releasesAfter != "" && IsTestVersion(status.CurrentVersion) && !AllowsUpgrade(status.CurrentVersion, strings.TrimPrefix(manifest.Version, "v")) {
+		manifest, err = c.testOffer(ctx, status.CurrentVersion, manifest)
+	}
 	if err != nil {
 		c.cached = status
 		c.nextCheck = now.Add(c.failureTTL)
@@ -169,7 +176,7 @@ func (c *Checker) fetch(ctx context.Context) (releaseManifest, error) {
 	}
 	latest, validLatest := normalizeVersion(manifest.Version)
 	tag, validTag := normalizeVersion(manifest.Tag)
-	if !validLatest || !validTag || latest != tag {
+	if !validLatest || !validTag || latest != tag || semver.Prerelease(latest) != "" {
 		return releaseManifest{}, fmt.Errorf("latest release endpoint returned an invalid version")
 	}
 	if err := validateReleaseURL(manifest.ReleaseURL, manifest.Tag); err != nil {
