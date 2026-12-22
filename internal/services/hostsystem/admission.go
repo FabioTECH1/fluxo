@@ -104,10 +104,9 @@ func Admission(ctx context.Context) (func(), error) {
 		release()
 		return nil, errors.New("Complete the exact interrupted Fluxo installation before server maintenance")
 	}
-	busy, e := scheduler.UpgradeBusy()
-	if e != nil || busy {
+	if e = checkSchedulerUpgrade(ctx); e != nil {
 		release()
-		return nil, errors.New("Finish the current Fluxo installation before server maintenance")
+		return nil, e
 	}
 	if e = phpupdate.CheckInstallerUpgradeDatabase(ctx, "/var/lib/fluxo"); e != nil {
 		release()
@@ -180,4 +179,18 @@ func ExecuteInstalledReboot(ctx context.Context, id string) error {
 		}
 		return release, nil
 	})
+}
+
+func checkSchedulerUpgrade(ctx context.Context) error {
+	busy, err := scheduler.UpgradeBusyContext(ctx)
+	if err == scheduler.ErrUpgradeGateBusy {
+		return err
+	}
+	if err != nil {
+		return errors.New("Could not verify the scheduler state. Check the scheduler before continuing")
+	}
+	if busy {
+		return errors.New("Finish the current Fluxo installation before server maintenance")
+	}
+	return nil
 }

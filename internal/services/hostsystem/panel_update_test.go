@@ -3,14 +3,17 @@ package hostsystem
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	installer "fluxo"
+	"fluxo/internal/services/scheduler"
 	"fluxo/internal/services/updatecheck"
 
 	"github.com/google/uuid"
@@ -161,6 +164,76 @@ func TestEmbeddedPanelVerifierChannel(t *testing.T) {
 		cmd := exec.Command("/bin/bash", "-eu", "-c", "panel_release_allowed() {"+body+"\n}\npanel_release_allowed \"$1\" \"$2\"", "bash", tc.from, tc.to)
 		if err := cmd.Run(); (err == nil) != tc.allow {
 			t.Errorf("%s -> %s: %v", tc.from, tc.to, err)
+		}
+	}
+}
+
+func TestPanelSchedulerWait(t *testing.T) {
+	busy := scheduler.ErrUpgradeGateBusy
+	blocked := errors.New("active installer")
+	for _, tc := range []struct {
+		name                string
+		first, second, want error
+		calls               int
+	}{
+		{"resumes", busy, nil, nil, 2}, {"still checks blockers", busy, blocked, blocked, 2},
+		{"never retry active installation", blocked, nil, blocked, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls, notices := 0, 0
+			err := waitForPanelAdmission(context.Background(), func(context.Context) error {
+				calls++
+				if calls == 1 {
+					return tc.first
+				}
+				return tc.second
+			}, func() error { notices++; return nil })
+			if err != tc.want || calls != tc.calls || notices != tc.calls-1 {
+				t.Fatal(err, calls, notices)
+			}
+		})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	if err := waitForPanelAdmission(ctx, func(context.Context) error { return busy }, func() error { return nil }); err != errScheduledJobsBusy {
+		t.Fatal(err)
+	}
+}
+
+func TestPanelFailedLogsSurviveRetry(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 5; i++ {
+		f, err := os.CreateTemp(dir, "attempt-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.WriteString(fmt.Sprint(i)); err != nil {
+			t.Fatal(err)
+		}
+		if err = f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Rename(f.Name(), filepath.Join(dir, "last.log")); err != nil {
+			t.Fatal(err)
+		}
+		if i < 4 {
+			if err = retainPanelFailure(dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 4 {
+		t.Fatal(files, err)
+	}
+	for i, name := range []string{"last.log", "failed-1.log", "failed-2.log", "failed-3.log"} {
+		path := filepath.Join(dir, name)
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != fmt.Sprint(4-i) {
+			t.Fatal(name, string(data), err)
+		}
+		if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0600 {
+			t.Fatal(name, err)
 		}
 	}
 }

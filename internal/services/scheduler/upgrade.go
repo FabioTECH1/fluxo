@@ -158,13 +158,24 @@ func EndUpgrade(ctx context.Context, id string) error {
 	return save(j)
 }
 func UpgradeBusy() (bool, error) {
+	return UpgradeBusyContext(context.Background())
+}
+
+// ErrUpgradeGateBusy means only the scheduler gate timed out. A recorded
+// installation or unreadable journal must never be treated as contention.
+var ErrUpgradeGateBusy = errors.New("Scheduler is busy")
+
+func UpgradeBusyContext(parent context.Context) (bool, error) {
 	if absent() {
 		return false, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	unlock, err := lock(ctx)
 	if err != nil {
+		if err == context.DeadlineExceeded {
+			return false, ErrUpgradeGateBusy
+		}
 		return false, err
 	}
 	defer unlock()

@@ -28,11 +28,12 @@ const panelState = panelDir + "/state.json"
 const panelUnit = "fluxo-panel-update.service"
 
 type PanelUpdate struct {
-	ID      string    `json:"id,omitempty"`
-	From    string    `json:"from,omitempty"`
-	Target  string    `json:"target,omitempty"`
-	Phase   string    `json:"phase"`
-	Started time.Time `json:"started_at,omitzero"`
+	ID            string    `json:"id,omitempty"`
+	From          string    `json:"from,omitempty"`
+	Target        string    `json:"target,omitempty"`
+	Phase         string    `json:"phase"`
+	SchedulerWait bool      `json:"scheduler_wait,omitempty"`
+	Started       time.Time `json:"started_at,omitzero"`
 }
 
 func (p PanelUpdate) Active() bool {
@@ -195,7 +196,9 @@ func (h *Host) SchedulePanel(ctx context.Context, from, to string) (PanelUpdate,
 		return p, errors.New("Wait for backups to finish before updating")
 	}
 	defer releaseWork()
-	if err = h.panelAdmission(ctx); err != nil {
+	// Only the independent worker may wait. It repeats every admission
+	// check before installation, including checks after the scheduler gate.
+	if err = h.panelAdmission(ctx); err != nil && !temporarySchedulerWait(err) {
 		return p, err
 	}
 	p = PanelUpdate{ID: uuid.NewString(), From: from, Target: to, Phase: "queued", Started: time.Now().UTC()}
@@ -224,25 +227,59 @@ func (h *Host) panelAdmission(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	release, err := Admission(ctx)
+	if err != nil {
+		return err
+	}
+	release()
+	return nil
+}
+
+func temporarySchedulerWait(err error) bool {
+	return err == scheduler.ErrUpgradeGateBusy || scheduler.InstallerCronDrainPending(err) || maintenancetask.InstallerTaskDrainPending(err)
+}
+
+var errScheduledJobsBusy = errors.New("Scheduled jobs are still running. Try updating Fluxo again in a minute")
+
+func waitForPanelAdmission(ctx context.Context, check func(context.Context) error, waiting func() error) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	notified := false
 	for {
-		release, err := Admission(ctx)
+		err := check(ctx)
 		if err == nil {
-			// The installer acquires its own native and lifecycle locks.
-			release()
-			return nil
+			return ctx.Err()
 		}
-		if !scheduler.InstallerCronDrainPending(err) && !maintenancetask.InstallerTaskDrainPending(err) {
+		if !temporarySchedulerWait(err) {
 			return err
 		}
-		if deadline, _ := ctx.Deadline(); time.Until(deadline) < 2*time.Second {
-			return errors.New("Scheduled jobs are still running. Try updating Fluxo again in a minute.")
+		if !notified {
+			if err := waiting(); err != nil {
+				return err
+			}
+			notified = true
 		}
 		select {
 		case <-ctx.Done():
+			if ctx.Err() == context.DeadlineExceeded {
+				return errScheduledJobsBusy
+			}
 			return ctx.Err()
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// Keep the three most recent failed attempts even when the next run succeeds.
+// The worker owns the gate and last.log is a newly created private file.
+func retainPanelFailure(dir string) error {
+	for i := 3; i > 1; i-- {
+		err := os.Rename(filepath.Join(dir, fmt.Sprintf("failed-%d.log", i-1)), filepath.Join(dir, fmt.Sprintf("failed-%d.log", i)))
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return os.Link(filepath.Join(dir, "last.log"), filepath.Join(dir, "failed-1.log"))
 }
 
 func ExecutePanelUpdate(id, version string) error {
@@ -288,7 +325,7 @@ func (h *Host) runPanel(p PanelUpdate) (err error) {
 		return err
 	}
 	// Installer output may contain sensitive data. Never expose it to a browser
-	// or the system journal. Rotate the single root-only diagnostic on each run.
+	// or the system journal. Only root can read the current and retained logs.
 	log, err := os.CreateTemp(panelDir, "log-")
 	if err != nil {
 		return err
@@ -300,6 +337,12 @@ func (h *Host) runPanel(p PanelUpdate) (err error) {
 	if err = os.Rename(log.Name(), panelDir+"/last.log"); err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			fmt.Fprintf(log, "\nPanel update %s: %v\n", failed, err)
+			err = errors.Join(err, retainPanelFailure(panelDir))
+		}
+	}()
 	p.Phase = "verifying"
 	if err = h.savePanel(p); err != nil {
 		return err
@@ -339,8 +382,19 @@ func (h *Host) runPanel(p PanelUpdate) (err error) {
 	if err = checkOffer(ctx, p.From, p.Target); err != nil {
 		return err
 	}
-	if err = h.panelAdmission(ctx); err != nil {
+	err = waitForPanelAdmission(ctx, h.panelAdmission, func() error {
+		p.SchedulerWait = true
+		return h.savePanel(p)
+	})
+	if err != nil {
+		p.SchedulerWait = err == errScheduledJobsBusy
 		return err
+	}
+	if p.SchedulerWait {
+		p.SchedulerWait = false
+		if err = checkOffer(ctx, p.From, p.Target); err != nil {
+			return err
+		}
 	}
 	if err = sameInstalledImage(); err != nil {
 		return err

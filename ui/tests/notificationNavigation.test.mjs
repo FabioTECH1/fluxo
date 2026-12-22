@@ -382,6 +382,17 @@ test('panel update requires a password, submits once and resumes a running job w
   const failed=await mount(view);
   assert.match(text(failed.root), /setup did not finish/);
   failed.app.unmount();
+  job.phase='verifying';
+  job.scheduler_wait=true;
+  const waiting=await mount(view);
+  assert.match(text(waiting.root),/Waiting for scheduled tasks to finish/);
+  assert.equal(buttons(waiting.root,'Review update').length,0);
+  waiting.app.unmount();
+  job.phase='blocked';
+  const busy=await mount(view);
+  assert.match(text(busy.root),/Try again in a minute/);
+  busy.app.unmount();
+  delete job.scheduler_wait;
   job.phase='installing';
   const second = await mount(view); t.after(()=>second.app.unmount());
   assert.match(text(second.root),/Installing Fluxo v0.4.71/);

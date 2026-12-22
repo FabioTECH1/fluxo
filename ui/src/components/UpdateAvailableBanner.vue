@@ -128,6 +128,7 @@ const completed = computed(() => phase.value === 'completed');
 const failure = computed(() => ['incompatible', 'blocked', 'verification_failed', 'installation_failed', 'interrupted', 'unconfirmed'].includes(phase.value));
 const progressOpen = ref(false), updateFrom = ref(''), updateTo = ref('');
 const lastStage = ref(0);
+const schedulerWait = ref(false);
 const steps = computed(() => {
   const labels = ['Update requested', 'Installer verified', 'Update installed', 'Dashboard reconnected', 'Installed version confirmed'];
   const stage = completed.value ? labels.length : lastStage.value;
@@ -140,13 +141,13 @@ const message = computed(() => {
     case 'launch_unconfirmed': return 'Checking whether the update started…';
     case 'incompatible': return 'This release needs the SSH installer. No update was applied.';
     case 'queued': return 'Preparing the Fluxo update…';
-    case 'verifying': return 'Verifying the Fluxo installer…';
+    case 'verifying': return schedulerWait.value ? 'Waiting for scheduled tasks to finish…' : 'Verifying the Fluxo installer…';
     case 'installing': return `Installing Fluxo v${latestVersion.value}. The dashboard may disconnect briefly.`;
     case 'confirming': return 'Confirming the installed version…';
     case 'reconnecting': return 'Reconnecting to Fluxo…';
     case 'completed': return `You’re now running Fluxo v${updateTo.value}.`;
     case 'verification_failed': return 'Could not verify the installer. No update was applied.';
-    case 'blocked': return 'Server maintenance or a release change blocked the update. Review it again.';
+    case 'blocked': return schedulerWait.value ? 'Scheduled tasks are still running. Try again in a minute.' : 'Server maintenance or a release change blocked the update. Review it again.';
     case 'interrupted': return `Fluxo could not confirm that setup for v${updateTo.value} finished. Check the service over SSH before retrying.`;
     case 'installation_failed': return `Fluxo v${updateTo.value} setup did not finish. Check /var/lib/fluxo-panel-update/last.log over SSH before retrying.`;
     case 'unconfirmed': return detail.value;
@@ -199,9 +200,10 @@ async function readStatus() {
       phase.value = '';
       lastStage.value = 0;
     }
+    schedulerWait.value = result.scheduler_wait === true;
     if (operation || ['queued', 'verifying', 'installing'].includes(result.phase)) {
       track(result.id, result.from, result.target);
-      if (result.phase === 'installing' || result.phase === 'installation_failed') lastStage.value = 2;
+      if (result.phase === 'installing' || result.phase === 'installation_failed' || schedulerWait.value) lastStage.value = 2;
       else if (['queued','verifying','verification_failed','incompatible'].includes(result.phase)) lastStage.value = 1;
       else if (result.phase === 'blocked') lastStage.value = 2;
     }

@@ -106,7 +106,10 @@ same ID, including after the dashboard reconnects. Never repeat POST automatical
 
 A POST phase of `launch_unconfirmed` means the service launch has not been
 acknowledged. GET reports `queued`, `verifying` or `installing` while work is
-pending. Confirm `completed` against `GET /version` before reporting success.
+pending. During `verifying`, an optional `scheduler_wait: true` means the installer
+has passed verification and Fluxo is waiting up to 60 seconds for scheduled work.
+If the wait expires, GET returns `blocked` with `scheduler_wait: true`. Review the
+update again once the scheduled work finishes. Confirm `completed` against `GET /version` before reporting success.
 For `incompatible`, use the SSH installer. For `verification_failed` or
 `blocked`, check the release and server activity before retrying. For
 `installation_failed` or `interrupted`, inspect the service journal and compare
