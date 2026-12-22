@@ -1,5 +1,15 @@
 # Release notes
 
+## [v0.4.72](https://github.com/FabioTECH1/fluxo/compare/v0.4.71...v0.4.72) — 2026-12-22
+
+### Update Fluxo from your dashboard
+
+- Check for updates, read release notes and install new versions from Settings → System → Fluxo Updates.
+- Track update progress and reconnect automatically when Fluxo restarts.
+- Updates continue even if you close your browser.
+
+If you’re running v0.4.71 or earlier, upgrade through SSH once to enable dashboard updates.
+
 ## [v0.4.71](https://github.com/FabioTECH1/fluxo/compare/v0.4.70...v0.4.71) — 2026-12-22
 
 ### Added

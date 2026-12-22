@@ -5,20 +5,9 @@ description: Update the panel, preserve existing settings and recover interrupte
 
 # Upgrade Fluxo
 
-The experimental dashboard build offers **Review update** over HTTPS when
-a newer version is available. Read the release notes and confirm with
-your current Fluxo password. Keep SSH access available. The update runs
-independently of the browser and reuses your saved installer choices. The
-dashboard disconnects briefly while Fluxo restarts.
+Starting with v0.4.72, you can install future Fluxo releases from the dashboard over HTTPS. If you run v0.4.71 or earlier, [run the installer](#run-the-installer) over SSH to upgrade to a version that includes dashboard updates.
 
-Stable installations only receive stable releases. If you installed a test build, you can also update to a later test of the same version. Installing a stable release returns you to stable updates.
-
-After dismissing a notice, select the version badge or go to **Settings → System → Fluxo Updates**.
-Choose **Check for updates** to look for a release. When an update is available, **Review update** replaces that button and checks again before showing the version for you to confirm.
-
-Only releases that support dashboard updates can use this flow. Use the
-terminal instructions below for earlier releases or if setup needs recovery.
-PHP and Node.js updates have separate dashboard workflows.
+Stable installations only receive stable releases. Test builds can also update to a later test of the same version. Installing a stable release returns you to stable updates.
 
 ## Before upgrading
 
@@ -31,6 +20,18 @@ PHP and Node.js updates have separate dashboard workflows.
 Older installations that have not entered the base must first follow
 [Upgrade an older installation](../operations/baseline-bridge). Existing base
 installations update directly.
+
+## Update from the dashboard
+
+1. Open **Settings > System > Fluxo Updates** over HTTPS.
+2. Select **Check for updates**. If you already see **Review update**, skip this step.
+3. Read the **Release notes**, then select **Review update**. Fluxo checks again, so confirm the target version before continuing.
+4. Enter your current Fluxo password and select **Update Fluxo**.
+5. After Fluxo confirms the installed version, select **Refresh dashboard**. Check that the version badge shows the release you selected.
+
+Fluxo verifies the installer and reuses your saved installation choices. The dashboard briefly disconnects while Fluxo restarts. Closing the tab doesn't stop the update. Reopen the dashboard to check progress.
+
+If scheduled tasks block the update, let them finish and select **Review update** again. If Fluxo asks you to use SSH, follow the installer instructions below.
 
 ## Run the installer
 

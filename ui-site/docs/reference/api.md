@@ -79,9 +79,9 @@ Stable installations only receive stable updates. An installed `X.Y.Z-test.N` bu
 
 Both endpoints are informational.
 
-### Dashboard updates (experimental)
+### Dashboard updates
 
-Only the experimental installed production build supports these routes. Both use
+Production installations support these routes starting with v0.4.72. Both use
 `Authorization: Bearer <admin JWT>` and take no query parameters. Responses use
 `Cache-Control: no-store`. No installer output or credentials are returned.
 

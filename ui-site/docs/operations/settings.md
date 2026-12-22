@@ -71,8 +71,15 @@ Do not expose the dashboard through a CDN configuration that weakens origin auth
 
 ## System
 
-Open **Settings > System** for security-update settings, the running kernel and
-server restart controls.
+Open **Settings > System** to update Fluxo, manage Ubuntu security updates, check the running kernel, or restart the server.
+
+### Fluxo Updates
+
+The **Fluxo Updates** card shows your installed version and when Fluxo last checked for updates. Select the version badge in the dashboard header to jump to this card, even if you dismissed the update banner.
+
+Select **Check for updates** to check manually. When a release is available, the card shows **Release notes** and **Review update**. Reviewing checks for a newer release again. Installation starts only after you confirm with your Fluxo password.
+
+See [Upgrade Fluxo](../getting-started/upgrade#update-from-the-dashboard) for the full procedure. Ubuntu security updates, PHP updates, and Node.js updates have separate controls.
 
 ### Automatic security updates
 
