@@ -4,6 +4,7 @@ package nginx
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -588,7 +589,7 @@ func installSiteConfigWithOptions(ctx context.Context, env siteConfigEnvironment
 		var rollbackErr error
 		if linkModified {
 			if hadEnabledLink {
-				if err := replaceNginxSymlink(previousTarget, enabledPath); err != nil {
+				if err := ReplaceSymlink(previousTarget, enabledPath); err != nil {
 					rollbackErr = errors.Join(rollbackErr, err)
 				}
 			} else if err := os.Remove(enabledPath); err != nil && !os.IsNotExist(err) {
@@ -619,7 +620,7 @@ func installSiteConfigWithOptions(ctx context.Context, env siteConfigEnvironment
 		}
 	}
 	if linkModified {
-		if err := replaceNginxSymlink(availablePath, enabledPath); err != nil {
+		if err := ReplaceSymlink(availablePath, enabledPath); err != nil {
 			return rollbackError("failed to enable Nginx site config", err)
 		}
 	}
@@ -642,16 +643,25 @@ func installSiteConfigWithOptions(ctx context.Context, env siteConfigEnvironment
 	return nil
 }
 
-func replaceNginxSymlink(target, path string) error {
-	temporaryPath := path + ".tmp"
-	defer os.Remove(temporaryPath)
-	if err := os.Remove(temporaryPath); err != nil && !os.IsNotExist(err) {
+// ReplaceSymlink publishes a link atomically. Nginx includes sites-enabled/*,
+// so an interrupted publication must leave only a hidden staging entry.
+func ReplaceSymlink(target, path string) error {
+	staged, err := stageSymlink(target, path)
+	if err != nil {
 		return err
 	}
-	if err := os.Symlink(target, temporaryPath); err != nil {
-		return err
+	if err := os.Rename(staged, path); err != nil {
+		return errors.Join(err, os.Remove(staged))
 	}
-	return os.Rename(temporaryPath, path)
+	return nil
+}
+
+func stageSymlink(target, path string) (string, error) {
+	staged := filepath.Join(filepath.Dir(path), ".fluxo-link-"+rand.Text())
+	if err := os.Symlink(target, staged); err != nil {
+		return "", err
+	}
+	return staged, nil
 }
 
 func renderHostGroups(domain, webRoot, phpVersion, appType string, appPort int, fallbackCertPath, fallbackKeyPath string, groups []hostGroup) string {

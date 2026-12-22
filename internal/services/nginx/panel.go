@@ -431,7 +431,7 @@ func applyPanelConfigFiles(env panelConfigEnvironment, config []byte) error {
 	if err := writeNginxFile(availablePath, config, 0644); err != nil {
 		return fmt.Errorf("write panel Nginx configuration: %w", err)
 	}
-	if err := replaceNginxSymlink(availablePath, enabledPath); err != nil {
+	if err := ReplaceSymlink(availablePath, enabledPath); err != nil {
 		return fmt.Errorf("enable panel Nginx configuration: %w", err)
 	}
 	return nil
@@ -451,7 +451,7 @@ func restorePanelSnapshot(ctx context.Context, env panelConfigEnvironment, snaps
 	}
 
 	if snapshot.enabledExists {
-		if err := replaceNginxSymlink(snapshot.enabledTarget, enabledPath); err != nil {
+		if err := ReplaceSymlink(snapshot.enabledTarget, enabledPath); err != nil {
 			restoreErr = errors.Join(restoreErr, fmt.Errorf("restore panel Nginx symlink: %w", err))
 		}
 	} else if err := os.Remove(enabledPath); err != nil && !os.IsNotExist(err) {

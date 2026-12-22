@@ -407,13 +407,7 @@ func replaceSymlink(target, link string) error {
 	if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
 		return err
 	}
-	temporary := link + ".tmp"
-	os.Remove(temporary)
-	if err := os.Symlink(target, temporary); err != nil {
-		return fmt.Errorf("create phpMyAdmin link: %w", err)
-	}
-	if err := os.Rename(temporary, link); err != nil {
-		os.Remove(temporary)
+	if err := nginx.ReplaceSymlink(target, link); err != nil {
 		return fmt.Errorf("activate phpMyAdmin link: %w", err)
 	}
 	return nil
