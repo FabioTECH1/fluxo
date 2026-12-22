@@ -151,7 +151,7 @@
         <main class="min-w-0 flex-1 bg-gray-50 dark:bg-gray-950">
           <div class="contents" :class="{ 'xl:[&_.max-w-6xl]:max-w-7xl': activeSiteId !== null }">
             <ServerSystemNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
-            <UpdateAvailableBanner :settings-target="route.path === '/settings/system' ? updateTarget : null" v-if="$route.path !== '/login' && authStore.isAuthenticated" />
+            <UpdateAvailableBanner v-if="$route.path !== '/login' && authStore.isAuthenticated" />
             <PHPUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
             <NginxUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
             <NodeUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
@@ -216,17 +216,10 @@ import { useDeploymentsStore } from './stores/deployments';
 import { useSiteStore } from './stores/site';
 
 const route = useRoute();
-const updateTarget = ref<HTMLElement | null>(null);
-provide('fluxoUpdateTarget', updateTarget);
 function goToUpdates() {
   mobileMenuOpen.value = false;
-  if (route.path === '/settings/system') updateTarget.value?.scrollIntoView({ block: 'start' });
+  if (route.path === '/settings/system') document.getElementById('fluxo-updates')?.scrollIntoView({ block: 'start' });
 }
-watch([updateTarget, () => route.fullPath], ([target]) => {
-  if (target && route.path === '/settings/system' && route.hash === '#fluxo-updates') {
-    target.scrollIntoView({ block: 'start' });
-  }
-}, { flush: 'post' });
 const { theme } = useTheme();
 const { addToast } = useToast();
 const { confirm } = useConfirm();

@@ -33,7 +33,11 @@ async function loadModule(source, bindings = {}) {
     delete globalThis[key];
   }
 }
+const updateSource = await readFile(new URL('../src/composables/usePanelUpdates.ts', import.meta.url), 'utf8');
 async function component(path, bindings = {}) {
+  if (path === 'UpdateAvailableBanner' && !bindings['../composables/usePanelUpdates']) {
+    bindings['../composables/usePanelUpdates'] = await loadModule(updateSource, bindings);
+  }
   const { descriptor } = parse(await readFile(new URL(`../src/components/${path}.vue`, import.meta.url), 'utf8'));
   const compiled = compileScript(descriptor, { id: path, inlineTemplate: true });
   return (await loadModule(compiled.content, bindings)).default;
@@ -463,4 +467,54 @@ test('new Fluxo offers discard old pre-install warnings but identify unresolved 
     assert.equal(buttons(page.root,'Review update').length,1);
     page.app.unmount();
   }
+});
+
+test('System owns the update card and shares one check and global dialogs across cached navigation', async t => {
+  const status = ref(null);
+  const checks = [];
+  const apiClient = {
+    getUpdateStatus: async manual => {
+      checks.push(manual);
+      return {check_available: true, current_version: '0.4.72', update_available: manual,
+        latest_version: '0.4.73', release_url: 'https://github.com/FabioTECH1/fluxo/releases/tag/v0.4.73',
+        release_notes: 'Shared notes'};
+    },
+    get: async () => ({phase:'idle'}),
+  };
+  const updates = await loadModule(updateSource, {'../api/client': {apiClient}});
+  const system = await component('../views/SettingsSystem', {
+    '../components/Card.vue': box, '../components/ToggleSwitch.vue': box,
+    '../components/StatusBadge.vue': box, '../components/AppButton.vue': appButton,
+    '../components/StatusNotice.vue': box, '../composables/usePanelUpdates': updates,
+    '../composables/useServerSystem': { useServerSystem: () => ({status, refresh: () => {}}) },
+  });
+  const banner = await component('UpdateAvailableBanner', {...common, '../composables/usePanelUpdates': updates});
+  const page = await mount({setup() {
+    const route = vueRouter.useRoute();
+    return () => h('main', [
+      h(banner),
+      h(vue.KeepAlive, null, {default: () => h(route.path === '/settings/system' ? system : box)}),
+    ]);
+  }}, '/settings/system');
+  t.after(() => page.app.unmount());
+  for (let i = 0; i < 3; i++) {
+    assert.equal(buttons(page.root, 'Check for updates').length, 1);
+    assert.match(text(page.root), /Fluxo Updates.*Security Updates/);
+    await navigate(page.router, '/overview');
+    status.value = {updates: {state: 'enabled', editable: true}, running_kernel: String(i)};
+    await settle();
+    assert.doesNotMatch(text(page.root), /Fluxo Updates/);
+    await navigate(page.router, '/settings/system');
+  }
+  buttons(page.root, 'Check for updates')[0].props.onClick();
+  await settle();
+  assert.equal(buttons(page.root, 'Release notes').length, 1);
+  assert.equal(labelled(page.root, 'Fluxo update').length, 0);
+  buttons(page.root, 'Release notes')[0].props.onClick();
+  await settle();
+  assert.match(text(page.root), /Shared notes/);
+  buttons(page.root, 'Close')[0].props.onClick();
+  await navigate(page.router, '/overview');
+  assert.equal(labelled(page.root, 'Fluxo update').length, 1);
+  assert.deepEqual(checks, [false, true]);
 });
