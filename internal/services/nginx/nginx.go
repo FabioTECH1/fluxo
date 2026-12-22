@@ -40,6 +40,7 @@ type defaultServerEnvironment struct {
 	validate       func(context.Context) error
 	reload         func(context.Context) error
 	reloadRequired bool
+	start          func(context.Context) error
 }
 
 type siteConfigEnvironment struct {
@@ -97,6 +98,10 @@ func EnsureDefaultServer(ctx context.Context) error {
 }
 
 func ensureDefaultServerProduction(ctx context.Context) error {
+	return applyDefaultServer(ctx, nil)
+}
+
+func applyDefaultServer(ctx context.Context, start func(context.Context) error) error {
 	if err := TrafficRecoveryReady(); err != nil {
 		return err
 	}
@@ -127,7 +132,8 @@ func ensureDefaultServerProduction(ctx context.Context) error {
 			ensureCert:     sslservice.EnsureNginxFallbackCertificate,
 			validate:       validateConfig,
 			reload:         reloadService,
-			reloadRequired: !defaultServerLoaded,
+			reloadRequired: !defaultServerLoaded || start != nil,
+			start:          start,
 		})
 	}
 	if err == nil {
@@ -300,6 +306,9 @@ func ensureDefaultServer(ctx context.Context, env defaultServerEnvironment) erro
 	}
 	if validationErr != nil {
 		return rollbackError("default Nginx config validation failed", validationErr)
+	}
+	if env.start != nil {
+		return env.start(ctx)
 	}
 	if err := env.reload(ctx); err != nil {
 		// Keep a valid guard installed. A later Nginx start or retry will load it.

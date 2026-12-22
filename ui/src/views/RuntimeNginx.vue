@@ -3,8 +3,13 @@
     <ErrorAlert :message="updates.error.value || infoError" />
     <Card>
       <div class="mb-6 flex flex-wrap items-start justify-between gap-3">
-        <div><h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Nginx</h2></div>
-        <AppButton variant="primary" :loading="reloading" :disabled="reloading || confirming" @click="reloadNginx">{{ reloading ? 'Reloading…' : 'Reload Nginx' }}</AppButton>
+        <div class="flex items-center gap-2">
+          <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Nginx</h2>
+          <StatusBadge v-if="!loading" :label="statusLabel" :variant="status === 'running' ? 'green' : status === 'failed' ? 'red' : 'gray'" />
+        </div>
+        <AppButton v-if="!loading" :variant="action ? 'primary' : 'secondary'" :loading="working" :disabled="confirming || reading" @click="manageNginx">
+          {{ working ? (starting ? 'Starting…' : 'Reloading…') : action || 'Check status' }}
+        </AppButton>
       </div>
       <SkeletonLoader v-if="loading" type="card" />
       <dl v-else class="grid grid-cols-1 gap-5 sm:grid-cols-2 text-sm text-gray-900 dark:text-gray-100">
@@ -37,6 +42,7 @@ import { useToast } from '../composables/useToast';
 import { useConfirm } from '../composables/useConfirm';
 import { useNginxUpdates, nginxCheckMessage } from '../composables/useNginxUpdates';
 import SkeletonLoader from '../components/SkeletonLoader.vue';
+import StatusBadge from '../components/StatusBadge.vue';
 import Card from '../components/Card.vue';
 import AppButton from '../components/AppButton.vue';
 import ErrorAlert from '../components/ErrorAlert.vue';
@@ -45,19 +51,71 @@ const snapshot = computed(() => updates.state.value?.snapshot);
 const updateAvailable = computed(() => snapshot.value?.state === 'update_available' && !updates.state.value?.stale && !updates.state.value?.error);
 const upToDate = computed(() => snapshot.value?.state === 'current' && !updates.state.value?.stale && !updates.state.value?.error);
 const { addToast } = useToast(); const { confirm } = useConfirm();
-const info = ref<any>({}); const loading = ref(true); const infoError = ref(''); const reloading = ref(false); const confirming = ref(false);
-async function fetchInfo() { try { info.value = await apiClient.get('/api/v1/server/nginx/info', { bypassCache: true, useCache: false }); infoError.value = ''; } catch (e: any) { infoError.value = apiErrorMessage(e, 'Nginx information is unavailable.'); } finally { loading.value = false; } }
-async function check() { const status = await updates.check(); await fetchInfo(); if (status && !status.error) addToast(nginxCheckMessage(status), status.snapshot?.state === 'current' ? 'success' : 'info'); }
-async function reloadNginx() {
-  if (reloading.value || confirming.value) return;
+const info = ref<any>({});
+const loading = ref(true);
+const reading = ref(false);
+const infoError = ref('');
+const working = ref(false);
+const confirming = ref(false);
+const status = computed(() => info.value.service_status);
+const statusLabel = computed(() => {
+  switch (status.value) {
+    case 'running': return 'Running';
+    case 'failed': return 'Failed';
+    case 'stopped': return 'Stopped';
+    case 'busy': return 'Busy';
+    default: return 'Status unavailable';
+  }
+});
+const starting = computed(() => status.value === 'stopped' || status.value === 'failed');
+const action = computed(() => starting.value ? 'Start Nginx' : status.value === 'running' ? 'Reload Nginx' : '');
+let readId = 0;
+async function fetchInfo() {
+  const id = ++readId;
+  reading.value = true;
+  try {
+    const result = await apiClient.get('/api/v1/server/nginx/info', { bypassCache: true, useCache: false });
+    if (id !== readId) return;
+    info.value = result;
+    infoError.value = '';
+  } catch (e) {
+    if (id !== readId) return;
+    info.value = {};
+    infoError.value = apiErrorMessage(e, 'Nginx information is unavailable.');
+  } finally {
+    if (id === readId) reading.value = loading.value = false;
+  }
+}
+async function check() { const result = await updates.check(); await fetchInfo(); if (result && !result.error) addToast(nginxCheckMessage(result), result.snapshot?.state === 'current' ? 'success' : 'info'); }
+async function manageNginx() {
+  if (working.value || confirming.value || reading.value) return;
+  if (!action.value) return fetchInfo();
+  const start = starting.value;
+  const label = action.value;
   confirming.value = true;
-  const ok = await confirm({ title: 'Reload Nginx?', message: 'Validate and reload the Nginx configuration. This does not perform a process restart or confirm adoption of an updated binary.', confirmText: 'Reload Nginx', cancelText: 'Cancel', variant: 'info' });
-  confirming.value = false; if (!ok) return;
-  reloading.value = true;
-  try { await apiClient.post('/api/v1/server/nginx/restart'); addToast('Nginx configuration reloaded', 'success'); await fetchInfo(); }
-  catch (e: any) { addToast(apiErrorMessage(e, 'Failed to reload Nginx'), 'error'); }
-  finally { reloading.value = false; }
+  try {
+    const ok = await confirm({
+      title: label + '?',
+      message: start
+        ? 'Fluxo will check the configuration and start Nginx if it passes.'
+        : 'Validate and reload the configuration without restarting Nginx.',
+      confirmText: label, cancelText: 'Cancel', variant: 'info',
+    });
+    if (!ok || action.value !== label) return;
+    working.value = true;
+    if (start) await apiClient.post('/api/v1/server/nginx/start', {});
+    else await apiClient.post('/api/v1/server/nginx/restart');
+    addToast(start ? 'Nginx started' : 'Nginx configuration reloaded', 'success');
+  } catch (e) {
+    addToast(apiErrorMessage(e, start ? 'Failed to start Nginx' : 'Failed to reload Nginx'), 'error');
+  } finally {
+    confirming.value = false;
+    if (working.value) {
+      await fetchInfo();
+      working.value = false;
+    }
+  }
 }
 onMounted(() => { void fetchInfo(); void updates.refresh(); });
-onActivated(() => { if (info.value.binary) { void fetchInfo(); void updates.refresh(); } });
+onActivated(() => { if (!loading.value) { void fetchInfo(); void updates.refresh(); } });
 </script>

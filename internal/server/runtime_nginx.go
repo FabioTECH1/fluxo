@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,29 @@ import (
 )
 
 var reloadNginxConfiguration = nginx.Reload
+var startNginxService = nginx.Start
+
+func (s *Server) handleStartNginx() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req *struct{}
+		if !decodePHPRequest(w, r, &req) {
+			return
+		}
+		if req == nil {
+			http.Error(w, "Expected an empty JSON object", 400)
+			return
+		}
+		if err := startNginxService(r.Context()); err != nil {
+			code := http.StatusInternalServerError
+			if errors.Is(err, nginx.ErrNotStartable) {
+				code = http.StatusConflict
+			}
+			http.Error(w, "Failed to start Nginx: "+err.Error(), code)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
 
 // handleRestartNginx reloads the Nginx configuration.
 func (s *Server) handleRestartNginx() http.HandlerFunc {
@@ -42,6 +66,8 @@ func (s *Server) handleGetNginxInfo() http.HandlerFunc {
 			info["version"] = strings.TrimSpace(out)
 		}
 
+		w.Header().Set("Cache-Control", "no-store")
+		info["service_status"] = nginx.ServiceStatus(r.Context())
 		info["version_scope"] = "on_disk_binary"
 		info["running_adoption"] = "not_verified"
 		info["config_dir"] = "/etc/nginx"

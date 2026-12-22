@@ -399,6 +399,7 @@ export class MockApiClient {
   private domainRevision(siteId:number,domain:any):string { return `demo-domain-${siteId}-${domain.id}-${domain.www_redirect}-${Boolean(domain.wildcard)}-${Boolean(mockVhostStates[siteId]?.customized)}` }
 
   private systemEnabled = true;
+  nginxServiceStatus = 'running';
   nginxDismissed = '';
   nginxDiscovery: any = { snapshot: null, last_successful_check: 0, attempted_at: 0, error: '', stale: true, checking: false, notice: false, running_adoption: 'not_verified' };
   async getServerSystem() { return {boot_id:'00000000-0000-4000-8000-000000000001',running_kernel:'6.8.0-demo',updates:{state:this.systemEnabled?'enabled':'disabled',editable:true,automatic_reboot:'disabled',last_result:'unknown',detail:'Demo only. No server settings are changed.'},restart_required:{state:'not_required',packages:[],detail:'Simulated status; no actual server is inspected.'},reboot:null}; }
@@ -706,6 +707,11 @@ export class MockApiClient {
     if (pathname === '/api/v1/server/nginx/updates/notices/dismiss' && method === 'POST') {
       if (!body?.identity || body.identity !== this.nginxDiscovery.snapshot?.identity) throw new Error('The available Nginx update changed; refresh before dismissing it');
       this.nginxDismissed = body.identity; this.nginxDiscovery.notice = false; return structuredClone(this.nginxDiscovery);
+    }
+    if (pathname === '/api/v1/server/nginx/start' && method === 'POST') {
+      if (!['stopped', 'failed'].includes(this.nginxServiceStatus)) throw new Error('Check the Nginx service status and try again.');
+      this.nginxServiceStatus = 'running';
+      return null;
     }
     if (pathname === '/api/v1/server/nginx/restart' && method === 'POST') return null;
     if (pathname === '/api/v1/server/system' && method === 'GET') return this.getServerSystem()
@@ -1474,7 +1480,7 @@ export class MockApiClient {
         return {
           binary: '/usr/sbin/nginx',
           version: 'nginx/1.24.0',
-          version_scope: 'on_disk_binary', running_adoption: 'not_verified',
+          service_status: this.nginxServiceStatus, version_scope: 'on_disk_binary', running_adoption: 'not_verified',
           config_dir: '/etc/nginx',
           sites_available: '/etc/nginx/sites-available',
           sites_enabled: '/etc/nginx/sites-enabled'

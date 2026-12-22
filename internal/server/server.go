@@ -367,6 +367,7 @@ func (s *Server) routes() {
 	// Nginx, application runtimes, and database runtime info
 	s.mux.HandleFunc("GET /api/v1/server/nginx/info", s.handleGetNginxInfo())
 	s.nginxUpdateRoutes()
+	s.mux.HandleFunc("POST /api/v1/server/nginx/start", s.handleStartNginx())
 	s.mux.HandleFunc("POST /api/v1/server/nginx/restart", s.handleRestartNginx())
 	s.mux.HandleFunc("POST /api/v1/server/php/restart/{version}", s.handleRestartPHP())
 	s.mux.HandleFunc("POST /api/v1/server/php/start/{version}", s.handleStartPHP())

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fluxo/internal/services/nginx"
 	"fluxo/internal/services/nginxupdate"
 	"net/http/httptest"
 	"strings"
@@ -87,5 +88,39 @@ func TestNginxLegacyRestartRouteStillReloadsConfiguration(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "Failed to reload Nginx") || strings.Contains(w.Body.String(), "restart Nginx") {
 		t.Fatal(w.Body.String())
+	}
+}
+
+func TestNginxExplicitStart(t *testing.T) {
+	id := setupSiteVhostTest(t)
+	s := NewServer(nil, t.TempDir(), false)
+	old := startNginxService
+	t.Cleanup(func() { startNginxService = old })
+	calls := 0
+	var result error
+	startNginxService = func(context.Context) error { calls++; return result }
+	const path = "/api/v1/server/nginx/start"
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, vhostRequest("POST", path, id, map[string]any{}))
+	if w.Code != 401 || calls != 0 {
+		t.Fatal("unauthenticated start", w.Code, calls)
+	}
+	for _, tc := range []struct {
+		body            any
+		err             error
+		code, wantCalls int
+	}{
+		{map[string]any{"force": true}, nil, 400, 0},
+		{json.RawMessage("null"), nil, 400, 0},
+		{map[string]any{}, nil, 204, 1},
+		{map[string]any{}, nginx.ErrNotStartable, 409, 2},
+		{map[string]any{}, errors.New("invalid configuration"), 500, 3},
+	} {
+		result = tc.err
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, vhostRequest("POST", path, id, tc.body))
+		if w.Code != tc.code || calls != tc.wantCalls {
+			t.Fatalf("expected %d and %d calls, got %d and %d calls: %s", tc.code, tc.wantCalls, w.Code, calls, w.Body.String())
+		}
 	}
 }

@@ -317,9 +317,13 @@ The Python interpreter and command-line tools use storage but no idle RAM. Each 
 
 ## Nginx
 
-**Runtime > Nginx** shows the on-disk binary version, configuration path and
-package-update status. **Reload Nginx** validates and reloads configuration;
-it is not a process restart. Running-binary adoption remains **Not verified**.
+Open **Runtime > Nginx** to see the service status, configuration path, on-disk binary version and package updates.
+
+- **Stopped** or **Failed** — Select **Start Nginx** and confirm. Fluxo checks the configuration before starting the service. If validation fails, correct the reported problem and try again.
+- **Running** — Select **Reload Nginx** to validate and apply configuration changes without restarting the service.
+- **Busy** or **Status unavailable** — Select **Check status** to refresh the service state.
+
+The version on disk can differ from the version serving requests. Running-binary adoption remains **Not verified**.
 
 ### Check for package updates
 

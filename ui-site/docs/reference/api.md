@@ -2156,7 +2156,44 @@ Automatic discovery runs daily after a two-to-five-minute startup delay, reusing
 
 Malformed requests return `400`, missing/expired authentication `401`, duplicate/check-in-progress or changed dismissal `409` (`{"message":"The available Nginx update changed; refresh before dismissing it"}`), and persistence/internal failures `500`. No request supports installation or caller-supplied commands. Candidate identity binds package/architecture/installed revision, candidate, configured policy/repositories and binary content; dismissal survives reopen and applies only to that identity. External SSH changes are observed on the next manual or scheduled discovery. Polling saved status is inexpensive and never refreshes APT metadata. Dependency transaction success is not certified.
 
-`GET /server/nginx/info` retains `binary`, `version`, `config_dir`, `sites_available`, `sites_enabled` and adds `version_scope:"on_disk_binary"`, `running_adoption:"not_verified"`. `version` from `nginx -v` is an on-disk observation, not running master/worker version. The legacy route **`POST /server/nginx/restart` performs configuration validation/reload**, returns `204`, and reports reload errors with `500`; its URL is retained for compatibility. The UI labels it **Reload Nginx**. No caller is silently switched to a real process restart. See [Nginx instructions](../operations/runtimes.md#nginx).
+### Nginx service status and actions
+
+Use `Authorization: Bearer <JWT>` for all three requests. Missing or expired credentials return `401`. None of these routes takes query parameters.
+
+`GET /api/v1/server/nginx/info` takes no body. Example `200` response
+
+```json
+{
+  "binary": "/usr/sbin/nginx",
+  "version": "nginx version: nginx/1.24.0 (Ubuntu)",
+  "version_scope": "on_disk_binary",
+  "running_adoption": "not_verified",
+  "service_status": "failed",
+  "config_dir": "/etc/nginx",
+  "sites_available": "/etc/nginx/sites-available",
+  "sites_enabled": "/etc/nginx/sites-enabled"
+}
+```
+
+The binary path is empty if Fluxo cannot locate Nginx. The version is omitted if the version check fails. It describes the file on disk. The running process may use a different version.
+
+For `stopped` or `failed`, send the following request after the operator confirms startup.
+
+```http
+POST /api/v1/server/nginx/start HTTP/1.1
+Authorization: Bearer <JWT>
+Content-Type: application/json
+
+{}
+```
+
+Fluxo checks the service state and validates the configuration before starting Nginx. It returns `204` with no body once it confirms the service is running.
+
+- `400` — Send one empty JSON object (maximum 4,096 bytes). Extra fields return `{"code":"invalid_request","message":"Invalid JSON request"}`.
+- `409` — Refresh the service state. Example response text is `Failed to start Nginx: Nginx is no longer stopped or failed. Check its status and try again`.
+- `500` — Configuration preparation, validation, startup or verification failed. For example, `Failed to start Nginx: could not confirm that Nginx is running. Check the service status`.
+
+For `running`, **Reload Nginx** uses the legacy `POST /api/v1/server/nginx/restart` route with no body. It validates and reloads configuration without restarting the process. Success returns `204` and failures return `500`. For `busy` or `unknown`, repeat the status request before offering an action. See [Nginx instructions](../operations/runtimes.md#nginx).
 
 ## SSH access security
 

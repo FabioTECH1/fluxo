@@ -41,10 +41,61 @@ test('API discovery explicitly bypasses inventory cache and keeps JSON bodies sc
 });
 async function component(path,bindings={}){const {descriptor}=parse(await readFile(new URL(`../src/${path}.vue`,import.meta.url),'utf8'));return(await module(compileScript(descriptor,{id:path,inlineTemplate:true}).content,bindings)).default}
 const box={setup:(_,{slots})=>()=>vue.h('div',[slots.default?.(),slots.actions?.(),slots.footer?.()])};
-test('runtime retains reload/check controls and instructions after notice dismissal',async()=>{
- const f=await fixture();await f.flow.refresh();const c=await component('views/RuntimeNginx',{'../api/client':{apiClient:{}},'../composables/useToast':{useToast:()=>({addToast:()=>{}})},'../composables/useConfirm':{useConfirm:()=>({confirm:async()=>false})},'../composables/useNginxUpdates':{...f.mod,useNginxUpdates:()=>f.flow},'../components/SkeletonLoader.vue':box,'../components/Card.vue':box,'../components/AppButton.vue':box,'../components/ErrorAlert.vue':box});const html=await renderToString(vue.createSSRApp(c));assert.match(html,/Reload Nginx/);assert.match(html,/Check for updates/);assert.match(html,/Update available/);assert.match(html,/View instructions/);assert.match(html,/1\.24\.0-2ubuntu7\.15/);assert.match(html,/1\.24\.0-2ubuntu7\.21/);assert.doesNotMatch(html,/Restart Nginx|Update now|Install update/);await f.flow.dismiss();const dismissed=await renderToString(vue.createSSRApp(c));assert.match(dismissed,/View instructions/);assert.match(dismissed,/Update available/);for(const v of [status({stale:true,notice:false}),status({error:'refresh failed',notice:false}),status({snapshot:{...snapshot,state:'current',installed_version:snapshot.candidate_version},notice:false})]){f.set(v);await f.flow.refresh();const other=await renderToString(vue.createSSRApp(c));assert.doesNotMatch(other,/Update available/);if(v.snapshot?.state==='current'){assert.match(other,/No Nginx updates available/);assert.doesNotMatch(other,/View instructions|Candidate version/);}}
+test('runtime waits for service status and retains update controls and instructions after notice dismissal',async()=>{
+ const f=await fixture();await f.flow.refresh();const c=await component('views/RuntimeNginx',{'../api/client':{apiClient:{}},'../composables/useToast':{useToast:()=>({addToast:()=>{}})},'../composables/useConfirm':{useConfirm:()=>({confirm:async()=>false})},'../composables/useNginxUpdates':{...f.mod,useNginxUpdates:()=>f.flow},'../components/StatusBadge.vue':box,'../components/SkeletonLoader.vue':box,'../components/Card.vue':box,'../components/AppButton.vue':box,'../components/ErrorAlert.vue':box});const html=await renderToString(vue.createSSRApp(c));assert.doesNotMatch(html,/Start Nginx|Reload Nginx/);assert.match(html,/Check for updates/);assert.match(html,/Update available/);assert.match(html,/View instructions/);assert.match(html,/1\.24\.0-2ubuntu7\.15/);assert.match(html,/1\.24\.0-2ubuntu7\.21/);assert.doesNotMatch(html,/Restart Nginx|Update now|Install update/);await f.flow.dismiss();const dismissed=await renderToString(vue.createSSRApp(c));assert.match(dismissed,/View instructions/);assert.match(dismissed,/Update available/);for(const v of [status({stale:true,notice:false}),status({error:'refresh failed',notice:false}),status({snapshot:{...snapshot,state:'current',installed_version:snapshot.candidate_version},notice:false})]){f.set(v);await f.flow.refresh();const other=await renderToString(vue.createSSRApp(c));assert.doesNotMatch(other,/Update available/);if(v.snapshot?.state==='current'){assert.match(other,/No Nginx updates available/);assert.doesNotMatch(other,/View instructions|Candidate version/);}}
 });
 test('actual shared notice opens instructions and keeps its separate dismiss event',async()=>{
  const s=await readFile(new URL('../src/components/UpdateNotice.vue',import.meta.url),'utf8');assert.match(s,/\$emit\('action'\)/);assert.match(s,/\$emit\('dismiss'\)/);assert.doesNotMatch(s,/→|➜/);
  const f=await fixture();await f.flow.refresh();const c=await component('components/NginxUpdateNotice',{'../composables/useNginxUpdates':{...f.mod,useNginxUpdates:()=>f.flow},'./UpdateNotice.vue':box,'./BaseModal.vue':box,'./AppButton.vue':box});const html=await renderToString(vue.createSSRApp(c));assert.match(html,/nginx-core/);assert.match(html,/1\.24\.0-2ubuntu7\.15/);assert.match(html,/1\.24\.0-2ubuntu7\.21/);assert.match(html,/apt-get --simulate install --only-upgrade/);assert.match(html,/nginx -t &amp;&amp; sudo systemctl restart nginx/);assert.match(html,/Updating Nginx may briefly interrupt sites/);
+});
+
+const node=(type,text='')=>({type,text,children:[],props:{},style:{},parent:null,tagName:type.toUpperCase(),addEventListener(){},removeEventListener(){},get options(){return this.children}});
+const renderer=vue.createRenderer({
+ createElement:type=>node(type),createText:text=>node('#text',text),createComment:text=>node('#comment',text),
+ setText:(n,text)=>n.text=text,setElementText:(n,text)=>{n.text=text;n.children=[]},parentNode:n=>n.parent,nextSibling:n=>n.parent?.children[n.parent.children.indexOf(n)+1]||null,
+ patchProp:(n,key,_old,value)=>n.props[key]=value,
+ insert(n,parent,anchor=null){if(n.parent)n.parent.children.splice(n.parent.children.indexOf(n),1);n.parent=parent;const i=anchor?parent.children.indexOf(anchor):-1;parent.children.splice(i<0?parent.children.length:i,0,n)},
+ remove(n){n.parent?.children.splice(n.parent.children.indexOf(n),1);n.parent=null},
+});
+const nodes=(root,predicate)=>[...(predicate(root)?[root]:[]),...root.children.flatMap(n=>nodes(n,predicate))];
+const text=root=>(root.type==='#comment'?'':root.text)+root.children.map(text).join('');
+const settle=async()=>{await new Promise(r=>setImmediate(r));await vue.nextTick()};
+
+test('Runtime offers a confirmed start only for stopped or failed Nginx and refreshes after starting',async()=>{
+ const f=await fixture();
+ let state='unknown', approve=false;
+ const calls=[];
+ const api={
+  get:async()=>({service_status:state}),
+  post:async(path,body)=>{calls.push([path,body]);state='running'},
+ };
+ const button={setup:(_,{slots})=>()=>vue.h('button',slots.default?.())};
+ const c=await component('views/RuntimeNginx',{
+  '../api/client':{apiClient:api},
+  '../composables/useToast':{useToast:()=>({addToast:()=>{}})},
+  '../composables/useConfirm':{useConfirm:()=>({confirm:async()=>approve})},
+  '../composables/useNginxUpdates':{...f.mod,useNginxUpdates:()=>f.flow},
+  '../components/SkeletonLoader.vue':box,'../components/Card.vue':box,
+  '../components/AppButton.vue':button,'../components/ErrorAlert.vue':box,'../components/StatusBadge.vue':box,
+ });
+ for(const initial of ['failed','stopped']){
+  state='unknown';approve=false;calls.length=0;
+  const root=node('root'),app=renderer.createApp(c);
+  app.mount(root);await settle();
+  const btn=()=>nodes(root,n=>n.type==='button')[0];
+  for(const next of ['busy',initial]){
+   assert.equal(text(btn()),'Check status');
+   state=next;await btn().props.onClick();await settle();
+  }
+  assert.equal(text(btn()),'Start Nginx');
+  await btn().props.onClick();
+  assert.deepEqual(calls,[]);
+  approve=true;
+  await Promise.all([btn().props.onClick(),btn().props.onClick()]);await settle();
+  assert.deepEqual(calls,[['/api/v1/server/nginx/start',{}]]);
+  assert.equal(text(btn()),'Reload Nginx');
+  await btn().props.onClick();
+  assert.deepEqual(calls[1],['/api/v1/server/nginx/restart',undefined]);
+  app.unmount();
+ }
 });
