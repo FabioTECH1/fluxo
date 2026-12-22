@@ -1,5 +1,17 @@
 # Release notes
 
+## [v0.4.71](https://github.com/FabioTECH1/fluxo/compare/v0.4.70...v0.4.71) — 2026-12-22
+
+### Added
+
+- Start a stopped or failed Nginx service from **Runtime > Nginx**. Fluxo validates the configuration before starting the service and confirms that it is running. Running services still offer **Reload Nginx**.
+
+### Fixed
+
+- Prevent a leftover traffic monitoring socket from blocking Nginx startup after a reboot. Fluxo migrates the old listener configuration during startup.
+- Keep temporary configuration links out of Nginx checks during site, panel domain and phpMyAdmin changes.
+- Show a clearer warning on Overview when Nginx is offline and cannot reload.
+
 ## [v0.4.70](https://github.com/FabioTECH1/fluxo/compare/v0.4.69...v0.4.70) — 2026-12-18
 
 ### Fixed
