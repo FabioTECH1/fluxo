@@ -864,6 +864,13 @@ normalStartup:
 			}
 		}()
 	}
+	if cfg.Env == "prod" {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		if err := nginx.MigrateTrafficListener(ctx); err != nil {
+			log.Printf("Warning: Nginx traffic listener migration pending: %v", err)
+		}
+		cancel()
+	}
 	ensureNginxUnknownHostGuard()
 
 	// pprof debugging server bound to loopback only — not exposed externally.

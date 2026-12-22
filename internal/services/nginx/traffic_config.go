@@ -63,7 +63,7 @@ map $fluxo_traffic_referrer_candidate $fluxo_traffic_referrer {
 }
 `
 
-func renderTrafficHTTP(sites []TrafficSite, socket, operation string) string {
+func trafficHTTPBase(sites []TrafficSite) string {
 	var out strings.Builder
 	out.WriteString(trafficHTTPHeader)
 	if len(sites) > 0 {
@@ -72,6 +72,17 @@ func renderTrafficHTTP(sites []TrafficSite, socket, operation string) string {
 			fmt.Fprintf(&out, "log_format %s escape=json '{\"v\":1,\"generation\":\"%s\",\"ts\":$msec,\"method\":\"$fluxo_traffic_method\",\"path\":\"$fluxo_traffic_path\",\"status\":$status,\"bytes\":$body_bytes_sent,\"request_time\":$request_time,\"bot\":$fluxo_traffic_bot,\"html\":$fluxo_traffic_html,\"referrer\":\"$fluxo_traffic_referrer\"}';\n", trafficFormat(site), site.Generation)
 		}
 	}
+	return out.String()
+}
+
+func renderTrafficHTTP(sites []TrafficSite, dir, operation string) string {
+	// An unmatched glob is optional, even on a cold boot with an empty /run.
+	// Match only this operation's exact filename.
+	return trafficHTTPBase(sites) + "include " + filepath.Join(dir, operation+".[c]onf") + ";\n"
+}
+
+func trafficProbeServer(socket, operation string) string {
+	var out strings.Builder
 	// This socket is reachable only by the root control plane. A fresh marker
 	// proves the complete transaction was loaded, including OFF transactions.
 	fmt.Fprintf(&out, "server {\n    listen unix:%s;\n    server_name fluxo-traffic-control;\n    access_log off;\n    location = /activation { return 200 '%s'; }\n    location / { return 404; }\n}\n", socket, operation)

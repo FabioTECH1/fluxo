@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -297,6 +298,20 @@ func TestTrafficNativePrivacyActivationAndDelayedWorkerRetirement(t *testing.T) 
 			t.Fatal("isolated Nginx did not stop for restart test")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	// Simulate a fresh /run and a persistent Unix socket left by an
+	// unclean shutdown of the old release. No Fluxo process runs at boot.
+	if err := os.RemoveAll(env.probeDirectory()); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(env.stateDir, "control.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: legacy, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener.SetUnlinkOnClose(false)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := run(context.Background()); err != nil {
 		t.Fatal(err)

@@ -112,31 +112,19 @@ func applyTraffic(ctx context.Context, env trafficEnvironment, sites []TrafficSi
 	if err := trafficEnsurePrivateDirectory(env.stateDir, env.strict); err != nil {
 		return result, err
 	}
-	lock, err := trafficOpenFile(env.stateDir, "lock", unix.O_CREAT|unix.O_RDWR, 0600, env.strict, true)
+	lock, err := lockTrafficState(ctx, env)
 	if err != nil {
 		return result, err
 	}
 	defer lock.Close()
-	for {
-		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EAGAIN) {
-			return result, err
-		}
-		select {
-		case <-ctx.Done():
-			return result, ctx.Err()
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
 	state, err := readTrafficState(env)
 	if err != nil {
 		return result, err
 	}
 	if err := recoverTrafficIntent(ctx, env, &state); err != nil {
+		return result, err
+	}
+	if err := migrateTrafficListener(ctx, env, state); err != nil {
 		return result, err
 	}
 	snapshot, err := env.processes(ctx)
@@ -176,6 +164,11 @@ func applyTraffic(ctx context.Context, env trafficEnvironment, sites []TrafficSi
 			return result, err
 		}
 	}
+	socket, cleanup, err := stageTrafficProbe(env, operation)
+	if err != nil {
+		return result, err
+	}
+	defer cleanup()
 	intent := trafficIntent{Version: 1, Operation: operation, Changes: changes, Workers: workers}
 	if err := writeTrafficJSON(env, "intent.json", intent); err != nil {
 		return result, err
@@ -193,7 +186,7 @@ func applyTraffic(ctx context.Context, env trafficEnvironment, sites []TrafficSi
 	if err := env.reload(ctx); err != nil {
 		return result, rollbackTrafficError(ctx, env, state, intent, true, fmt.Errorf("traffic Nginx reload failed: %w", err))
 	}
-	if err := env.probe(ctx, filepath.Join(env.stateDir, "control.sock"), operation); err != nil {
+	if err := env.probe(ctx, socket, operation); err != nil {
 		return result, rollbackTrafficError(ctx, env, state, intent, true, err)
 	}
 	if env.awaitShutdown != nil {
@@ -310,7 +303,7 @@ func planTrafficChanges(env trafficEnvironment, before, after trafficState) ([]t
 	if mode == 0 {
 		mode = 0644
 	}
-	updated := []byte(renderTrafficHTTP(after.Sites, filepath.Join(env.stateDir, "control.sock"), after.Operation))
+	updated := []byte(renderTrafficHTTP(after.Sites, env.probeDirectory(), after.Operation))
 	changes = append(changes, trafficChange{Path: env.httpPath, Before: raw, After: updated, Mode: uint32(mode), GID: trafficFileGroup(env.httpPath)})
 	return changes, nil
 }
@@ -342,6 +335,21 @@ func restoreTrafficIntent(ctx context.Context, env trafficEnvironment, state tra
 		}
 	}
 	if reload {
+		socket := filepath.Join(env.stateDir, "control.sock")
+		if state.Operation != "" {
+			raw, _, err := readTrafficFile(env.httpPath, env.strict, true)
+			if err != nil {
+				return err
+			}
+			if bytes.Equal(raw, []byte(renderTrafficHTTP(state.Sites, env.probeDirectory(), state.Operation))) {
+				staged, cleanup, err := stageTrafficProbe(env, state.Operation)
+				if err != nil {
+					return err
+				}
+				defer cleanup()
+				socket = staged
+			}
+		}
 		current, err := env.processes(ctx)
 		if err != nil {
 			return err
@@ -354,7 +362,7 @@ func restoreTrafficIntent(ctx context.Context, env trafficEnvironment, state tra
 			return err
 		}
 		if state.Operation != "" {
-			if err := env.probe(ctx, filepath.Join(env.stateDir, "control.sock"), state.Operation); err != nil {
+			if err := env.probe(ctx, socket, state.Operation); err != nil {
 				return err
 			}
 		}
@@ -725,4 +733,29 @@ func trafficFileGroup(path string) uint32 {
 		}
 	}
 	return uint32(os.Getegid())
+}
+
+func lockTrafficState(ctx context.Context, env trafficEnvironment) (*os.File, error) {
+	lock, err := trafficOpenFile(env.stateDir, "lock", unix.O_CREAT|unix.O_RDWR, 0600, env.strict, true)
+	if err != nil {
+		return nil, err
+	}
+
+	for {
+		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EAGAIN) {
+			lock.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			lock.Close()
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	return lock, nil
 }

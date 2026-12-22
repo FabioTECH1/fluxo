@@ -3,10 +3,12 @@
     <h1 class="hidden text-2xl font-bold md:block">Overview</h1>
     <PersistentFailureBanner
       v-if="metrics.nginx_guard_error"
-      title="Nginx hostname protection is not active."
-      reason="Unknown domains may reach an existing site. Fluxo will keep retrying automatically."
+      :title="nginxStopped ? 'Nginx is not running.' : 'Nginx hostname protection is not active.'"
+      :reason="nginxStopped
+        ? 'Sites and the panel domain may be offline. Check the Nginx error log before starting the service.'
+        : 'Unknown domains may reach an existing site. Fluxo will keep retrying automatically.'"
       :output="metrics.nginx_guard_error"
-      modal-title="Nginx Hostname Protection Error Details"
+      :modal-title="nginxStopped ? 'Nginx service error' : 'Nginx Hostname Protection Error Details'"
       :dismissible="false"
     />
 
@@ -358,6 +360,10 @@ const metrics = ref<any>({
   disk_used: '',
   disk_usage: '0%'
 });
+
+const nginxStopped = computed(() =>
+  /nginx\.service (?:is not active|.*cannot be reloaded because it is inactive)/i.test(metrics.value.nginx_guard_error ?? '')
+);
 
 const copied = ref(false);
 
