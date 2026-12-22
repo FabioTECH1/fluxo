@@ -75,7 +75,48 @@ application or managed-service readiness.
 
 Authenticated clients can call `GET /update-status`. Fluxo compares the installed version with the validated public manifest at `https://fluxo.fabiotech.dev/api/v1/releases/latest` and returns `current_version`, `latest_version`, `update_available`, `release_url`, and check metadata. Successful checks are cached for six hours; temporary failures are cached briefly and return `check_available: false` so update awareness never blocks normal dashboard use. The current base excludes the bridge lineage through stable v0.4.59 from its update channel: while public latest is that bridge or an earlier release, it returns `check_available: false`, `update_available: false` and omits latest-release fields. Later public base releases use normal version comparison; this does not install or promote a release.
 
-These endpoints are informational. They cannot download, install, or activate a release. Administrators must review the release notes and perform upgrades from the server terminal.
+Both endpoints are informational.
+
+### Dashboard updates (experimental)
+
+Only the experimental installed production build supports these routes. Both use
+`Authorization: Bearer <admin JWT>` and take no query parameters. Responses use
+`Cache-Control: no-store`. No installer output or credentials are returned.
+
+- `GET /panel-update` returns HTTP 200 and the latest operation, or
+  `{"phase":"idle"}` before the first request. HEAD reads the same status.
+- `POST /panel-update` requires HTTPS, an exact matching dashboard `Origin`
+  (including any nonstandard port), and `Content-Type: application/json`.
+  Send the current admin password (1–1024 bytes) and the newer stable version
+  offered by Fluxo (1–64 bytes, without a leading v). Extra fields are rejected.
+  The following example uses illustrative versions.
+
+```json
+{"target":"0.4.73","password":"<current admin password>"}
+```
+
+HTTP 202 acknowledges a recorded request. Poll GET every few seconds for the
+same ID, including after the dashboard reconnects. Never repeat POST automatically.
+
+```json
+{"id":"416ac593-a508-47d4-b21c-d28421975231","from":"0.4.72","target":"0.4.73","phase":"queued","started_at":"2026-12-22T12:00:00Z"}
+```
+
+A POST phase of `launch_unconfirmed` means the service launch has not been
+acknowledged. GET reports `queued`, `verifying` or `installing` while work is
+pending. Confirm `completed` against `GET /version` before reporting success.
+For `incompatible`, use the SSH installer. For `verification_failed` or
+`blocked`, check the release and server activity before retrying. For
+`installation_failed` or `interrupted`, inspect the service journal and compare
+the operation ID with the first line of the root-only
+`/var/lib/fluxo-panel-update/last.log`. An interrupted launch might have no log.
+
+Invalid JSON or fields return 400, missing authentication 401, invalid origin
+or password 403, unsupported content type 415 and excessive attempts 429.
+A busy server or stale release returns 409, for example
+`{"code":"system_management_blocked","message":"A Fluxo update is already running"}`.
+A status read failure returns 503 with `Cannot read Fluxo update status`.
+Errors may be plain text.
 
 ## Main resource groups
 

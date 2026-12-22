@@ -73,6 +73,15 @@ func ensureNginxUnknownHostGuard() {
 
 // main initializes the Fluxo daemon: database, encryption, admin token, and HTTP server.
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "panel-update-worker" {
+		if len(os.Args) != 3 {
+			os.Exit(2)
+		}
+		if err := hostsystem.ExecutePanelUpdate(os.Args[2], version); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := validateFixedCommandArguments(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

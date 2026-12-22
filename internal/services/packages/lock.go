@@ -156,3 +156,8 @@ func tinkerDomainsIdle() error {
 // TinkerDomainsIdle observes every live interactive domain, including sessions
 // owned by this process. It performs no cancellation or registration changes.
 func TinkerDomainsIdle() error { return tinkerDomainsIdle() }
+
+// PanelWork protects asynchronous tasks that outlive the HTTP request.
+func PanelWork(ctx context.Context, shared bool) (func(), error) {
+	return acquire(ctx, "/run/fluxo-panel-work.lock", shared)
+}

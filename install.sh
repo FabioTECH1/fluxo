@@ -1930,6 +1930,7 @@ PY_INSTALLED_FLUXO_VERSION
 }
 
 show_installer_current_version() {
+    if [ "${FLUXO_PANEL_VERIFY_ONLY:-}" = 1 ]; then return 0; fi
     local current_version
     if ! current_version="$(installer_current_fluxo_version)" || [ -z "$current_version" ]; then
         current_version='Unable to determine'
@@ -2376,6 +2377,25 @@ PY_ATTESTATION_ANCESTRY
     rm -rf -- "$ATTESTATION_TEMP_DIR"
     ATTESTATION_TEMP_DIR=""
 }
+
+# Only the installed worker uses this entry point, with a clean environment.
+# Verify the downloaded installer as data before it can run as root.
+if [ "${FLUXO_PANEL_VERIFY_ONLY:-}" = 1 ]; then
+    [[ "$EUID" = 0 && "$FLUXO_REPO" = FabioTECH1/fluxo && "$FLUXO_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    [[ -z "$LOCAL_BINARY" && -z "${FLUXO_BINARY_URL:-}" && "$SKIP_RELEASE_ATTESTATION" = false ]]
+    [[ "$FLUXO_PANEL_STAGE" =~ ^/var/lib/fluxo-panel-update/stage-[0-9]+$ ]]
+    for directory in /var/lib/fluxo-panel-update "$FLUXO_PANEL_STAGE"; do
+        [[ -d "$directory" && ! -L "$directory" && "$(stat -c '%u:%g:%a' "$directory")" = 0:0:700 ]]
+    done
+    PREPARED_BINARY="$FLUXO_PANEL_STAGE/download"
+    [[ ! -e "$PREPARED_BINARY" && ! -L "$PREPARED_BINARY" ]]
+    curl_fetch "$PREPARED_BINARY" "https://github.com/$FLUXO_REPO/releases/download/$FLUXO_VERSION/install.sh" 90
+    verify_release_attestation
+    [[ "$ARTIFACT_MAINTENANCE_AUTHORITY" = verified-release ]]
+    mv -T -- "$PREPARED_BINARY" "$FLUXO_PANEL_STAGE/install.sh"
+    PREPARED_BINARY=""
+    exit 0
+fi
 
 prepare_fluxo_binary() {
     installer_report_context release release_download
@@ -3387,6 +3407,17 @@ preflight_base_installation() {
         fluxo_message success "Completed bridge verified. Continuing to the base automatically."
     fi
 }
+
+# Fluxo panel update protocol: 1
+# Serialize root installations, including terminal and dashboard upgrades.
+# The verifier above never holds this lock while handing off to the installer.
+if [ "$EUID" = 0 ]; then
+    exec {fluxo_install_fd}>>/run/fluxo-installer.lock
+    if ! /usr/bin/flock -n "$fluxo_install_fd"; then
+        echo "Another Fluxo installation is running. Wait for it to finish." >&2
+        exit 1
+    fi
+fi
 
 INSTALLER_REPORT_STAGE=compatibility
 installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" compatibility

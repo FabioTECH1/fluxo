@@ -1,0 +1,356 @@
+package hostsystem
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	installer "fluxo"
+	"fluxo/internal/services/packages"
+	"fluxo/internal/services/updatecheck"
+	"fluxo/internal/syscmd"
+	"github.com/google/uuid"
+	"golang.org/x/mod/semver"
+)
+
+const panelDir = "/var/lib/fluxo-panel-update"
+const panelState = panelDir + "/state.json"
+const panelUnit = "fluxo-panel-update.service"
+
+type PanelUpdate struct {
+	ID      string    `json:"id,omitempty"`
+	From    string    `json:"from,omitempty"`
+	Target  string    `json:"target,omitempty"`
+	Phase   string    `json:"phase"`
+	Started time.Time `json:"started_at,omitzero"`
+}
+
+func (p PanelUpdate) Active() bool {
+	return p.Phase == "queued" || p.Phase == "verifying" || p.Phase == "installing"
+}
+
+func stableUpgrade(from, to string) bool {
+	return semver.IsValid("v"+from) && semver.Canonical("v"+to) == "v"+to && semver.Prerelease("v"+to) == "" && semver.Compare("v"+to, "v"+from) > 0
+}
+
+func (h *Host) savePanel(p PanelUpdate) error {
+	b, e := json.Marshal(p)
+	if e != nil {
+		return e
+	}
+	return h.write(panelState, b, 0600)
+}
+func (h *Host) readPanel() (PanelUpdate, error) {
+	b, e := h.read(panelState)
+	if os.IsNotExist(e) {
+		return PanelUpdate{Phase: "idle"}, nil
+	}
+	var p PanelUpdate
+	if e != nil {
+		return p, e
+	}
+	if json.Unmarshal(b, &p) != nil || !stableUpgrade(p.From, p.Target) || p.Started.IsZero() {
+		return p, errors.New("Invalid panel update record")
+	}
+	switch p.Phase {
+	case "queued", "verifying", "installing", "incompatible", "interrupted", "blocked", "installation_failed", "verification_failed", "completed":
+	default:
+		return p, errors.New("Invalid panel update phase")
+	}
+	if _, e = uuid.Parse(p.ID); e != nil {
+		return p, e
+	}
+	return p, nil
+}
+
+// A killed worker cannot mark itself failed. Never infer success from a new
+// binary alone or replay a transaction after a reboot.
+func (h *Host) PanelStatus(ctx context.Context) (PanelUpdate, error) {
+	p, e := h.readPanel()
+	if e != nil || !p.Active() {
+		return p, e
+	}
+	raw, e := h.Run(ctx, "/usr/bin/systemctl", "show", panelUnit, "--property=ActiveState", "--value")
+	if e != nil {
+		return p, e
+	}
+	switch strings.TrimSpace(raw) {
+	case "active", "activating", "deactivating", "reloading":
+		return p, nil
+	case "inactive", "failed":
+		if p.Phase == "queued" && time.Since(p.Started) < time.Minute {
+			return p, nil
+		}
+		// Fence the ticket before admitting writes, including a delayed launch.
+		lockCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		release, err := h.Gate(lockCtx)
+		if err != nil {
+			return p, err
+		}
+		defer release()
+		latest, e := h.readPanel()
+		if e != nil || latest != p {
+			return latest, e
+		}
+		p.Phase = "interrupted"
+		return p, h.savePanel(p)
+	default:
+		return p, errors.New("Cannot confirm update service status")
+	}
+}
+
+// The manifest is useful for discovery, but can lag a promotion.
+func verifyPublishedInstaller(ctx context.Context, target string, script []byte) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/FabioTECH1/fluxo/releases/latest", nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return errors.New("Cannot confirm the latest release")
+	}
+	return matchInstaller(io.LimitReader(res.Body, 2<<20), target, script)
+}
+
+func matchInstaller(r io.Reader, target string, script []byte) error {
+	var release struct {
+		Tag                          string `json:"tag_name"`
+		Immutable, Draft, Prerelease bool
+		Assets                       []struct{ Name, Digest string }
+	}
+	if json.NewDecoder(r).Decode(&release) == nil && release.Immutable && !release.Draft && !release.Prerelease && release.Tag == "v"+target {
+		for _, a := range release.Assets {
+			if a.Name == "install.sh" && a.Digest == fmt.Sprintf("sha256:%x", sha256.Sum256(script)) {
+				return nil
+			}
+		}
+	}
+	return errors.New("Cannot confirm the published installer")
+}
+
+func checkOffer(ctx context.Context, from, to string) error {
+	if !stableUpgrade(from, to) {
+		return errors.New("Choose a newer stable Fluxo release")
+	}
+	offer := updatecheck.NewBase(from).Status(ctx)
+	if !offer.UpdateAvailable || offer.LatestVersion != to {
+		return errors.New("Could not confirm the latest release. Refresh and try again")
+	}
+	return nil
+}
+
+func (h *Host) SchedulePanel(ctx context.Context, from, to string) (PanelUpdate, error) {
+	var p PanelUpdate
+	if prior, err := h.PanelStatus(ctx); err != nil {
+		return p, err
+	} else if prior.Active() {
+		return p, errors.New("A Fluxo update is already running")
+	}
+	if err := checkOffer(ctx, from, to); err != nil {
+		return p, err
+	}
+	unlock, err := h.Gate(ctx)
+	if err != nil {
+		return p, err
+	}
+	defer unlock()
+	if err = sameInstalledImage(); err != nil {
+		return p, err
+	}
+	if err = h.directory("/var/lib"); err != nil {
+		return p, err
+	}
+	if err = os.Mkdir(panelDir, 0700); err != nil && !os.IsExist(err) {
+		return p, err
+	}
+	if err = h.directory(panelDir); err != nil {
+		return p, err
+	}
+	old, err := h.readPanel()
+	if err != nil {
+		return p, err
+	}
+	if old.Active() {
+		return p, errors.New("A Fluxo update is already running")
+	}
+	releaseWork, err := packages.PanelWork(ctx, false)
+	if err != nil {
+		return p, errors.New("Wait for backups to finish before updating")
+	}
+	defer releaseWork()
+	if err = h.panelAdmission(ctx); err != nil {
+		return p, err
+	}
+	p = PanelUpdate{ID: uuid.NewString(), From: from, Target: to, Phase: "queued", Started: time.Now().UTC()}
+	if err = h.savePanel(p); err != nil {
+		return PanelUpdate{}, err
+	}
+	// Keep the durable ID even on a lost acknowledgement. The worker cannot
+	// enter the gate until this request releases it.
+	_, err = h.Run(ctx, "/usr/bin/systemd-run", "--unit="+panelUnit, "--collect", "--property=Type=exec", "--property=Restart=no", "--property=TimeoutStopSec=infinity", "--setenv=FLUXO_ENV=prod", "--setenv=FLUXO_DATA_DIR=/var/lib/fluxo", "/usr/local/bin/fluxo", "panel-update-worker", p.ID)
+	return p, err
+}
+
+func (h *Host) panelAdmission(ctx context.Context) error {
+	reboot, e := h.RebootState()
+	if e != nil {
+		return e
+	}
+	if reboot != nil && reboot.Phase != "failed" {
+		boot, e := h.BootID()
+		if e != nil || boot == reboot.BootID {
+			return errors.New("Check the pending server restart first")
+		}
+	}
+	if _, e = h.read("/var/lib/fluxo-installer/preferences.json"); e != nil {
+		return errors.New("Installer choices are unavailable. Update through SSH first")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	release, e := Admission(ctx)
+	if e != nil {
+		return e
+	}
+	// The installer acquires its own native and lifecycle locks.
+	release()
+	return nil
+}
+
+func ExecutePanelUpdate(id, version string) error {
+	if os.Geteuid() != 0 || os.Getenv("FLUXO_ENV") != "prod" || os.Getenv("FLUXO_DATA_DIR") != "/var/lib/fluxo" {
+		return errors.New("Installed service required")
+	}
+	h := New()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	unlock, e := h.Gate(ctx)
+	if e != nil {
+		return e
+	}
+	defer unlock()
+	p, e := h.readPanel()
+	if e != nil {
+		return e
+	}
+	if p.ID != id || p.From != version || p.Phase != "queued" || time.Since(p.Started) > time.Minute || time.Since(p.Started) < 0 {
+		return errors.New("Stale panel update request")
+	}
+	return h.runPanel(p)
+}
+
+func (h *Host) runPanel(p PanelUpdate) (err error) {
+	failed := "verification_failed"
+	defer func() {
+		if err != nil {
+			p.Phase = failed
+			err = errors.Join(err, h.savePanel(p))
+		}
+	}()
+	if err = sameInstalledImage(); err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(panelDir, "stage-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	verifier := filepath.Join(dir, "verify.sh")
+	if err = os.WriteFile(verifier, []byte(installer.Script), 0600); err != nil {
+		return err
+	}
+	// Installer output may contain sensitive data. Never expose it to a browser
+	// or the system journal. Rotate the single root-only diagnostic on each run.
+	log, err := os.CreateTemp(panelDir, "log-")
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	if _, err = fmt.Fprintln(log, "Panel update", p.ID); err != nil {
+		return err
+	}
+	if err = os.Rename(log.Name(), panelDir+"/last.log"); err != nil {
+		return err
+	}
+	p.Phase = "verifying"
+	if err = h.savePanel(p); err != nil {
+		return err
+	}
+	env := []string{"FLUXO_VERSION=v" + p.Target, "DEBIAN_FRONTEND=noninteractive"}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	defer cancel()
+	if err = syscmd.RunMaintenance(ctx, "", log, append(env, "FLUXO_PANEL_VERIFY_ONLY=1", "FLUXO_PANEL_STAGE="+dir), "/bin/bash", verifier); err != nil {
+		return fmt.Errorf("verify installer: %w", err)
+	}
+	// Only the embedded verifier publishes this path, by atomic rename.
+	script := filepath.Join(dir, "install.sh")
+	st, e := os.Lstat(script)
+	if e != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return errors.New("Verified installer missing")
+	}
+	data, err := os.ReadFile(script)
+	if err != nil {
+		return err
+	}
+	if err = verifyPublishedInstaller(ctx, p.Target, data); err != nil {
+		return err
+	}
+	// Protocol 1 guarantees both installer exclusion and a status endpoint.
+	if !bytes.Contains(data, []byte("\n# Fluxo panel update protocol: 1\n")) {
+		failed = "incompatible"
+		return errors.New("This release requires the SSH installer")
+	}
+	failed = "blocked"
+	workCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	releaseWork, err := packages.PanelWork(workCtx, false)
+	if err != nil {
+		return err
+	}
+	defer releaseWork()
+	if err = checkOffer(ctx, p.From, p.Target); err != nil {
+		return err
+	}
+	if err = h.panelAdmission(ctx); err != nil {
+		return err
+	}
+	if err = sameInstalledImage(); err != nil {
+		return err
+	}
+	p.Phase = "installing"
+	if err = h.savePanel(p); err != nil {
+		return err
+	}
+	failed = "installation_failed"
+	// No request deadline or browser cancellation may kill dpkg mid-transaction.
+	if err = syscmd.RunMaintenance(context.Background(), "", log, env, "/bin/bash", script); err != nil {
+		return fmt.Errorf("installer: %w", err)
+	}
+	if err = h.installedTool("/usr/local/bin/fluxo"); err != nil {
+		return err
+	}
+	got, err := h.Run(context.Background(), "/usr/local/bin/fluxo", "--version")
+	if err != nil || strings.TrimSpace(got) != "fluxo version "+p.Target {
+		return errors.New("Installed version differs from the reviewed release")
+	}
+	running, err := h.Run(context.Background(), "/usr/bin/systemctl", "is-active", "fluxo.service")
+	if err != nil || strings.TrimSpace(running) != "active" {
+		return errors.New("Dashboard is unavailable")
+	}
+	p.Phase = "completed"
+	return h.savePanel(p)
+}

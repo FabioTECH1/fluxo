@@ -5,8 +5,15 @@ description: Update the panel, preserve existing settings and recover interrupte
 
 # Upgrade Fluxo
 
-The dashboard's release notice links to release notes; it does not install the
-panel. PHP and Node.js updates have separate dashboard workflows.
+The experimental dashboard build offers **Review update** over HTTPS when
+a newer stable version is available. Read the release notes and confirm with
+your current Fluxo password. Keep SSH access available. The update runs
+independently of the browser and reuses your saved installer choices. The
+dashboard disconnects briefly while Fluxo restarts.
+
+Only releases that support dashboard updates can use this flow. Use the
+terminal instructions below for earlier releases or if setup needs recovery.
+PHP and Node.js updates have separate dashboard workflows.
 
 ## Before upgrading
 

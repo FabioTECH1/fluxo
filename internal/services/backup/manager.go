@@ -16,6 +16,7 @@ import (
 
 	"fluxo/internal/config"
 	"fluxo/internal/database"
+	"fluxo/internal/services/packages"
 
 	"github.com/google/uuid"
 )
@@ -83,7 +84,21 @@ func (manager *Manager) worker(ctx context.Context) {
 					log.Printf("Backup: load queued run: %v", err)
 					break
 				}
+				if manager.dataDir != "/var/lib/fluxo" {
+					manager.executeRunSafely(ctx, runID)
+					continue
+				}
+				release, err := packages.PanelWork(ctx, true)
+				if err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					log.Printf("Backup: waiting for update coordination: %v", err)
+					time.AfterFunc(time.Minute, manager.signal)
+					break
+				}
 				manager.executeRunSafely(ctx, runID)
+				release()
 			}
 		}
 	}

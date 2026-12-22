@@ -86,6 +86,7 @@ const navigation = await loadModule(await readFile(new URL('../src/composables/u
 const toast = await loadModule(await readFile(new URL('../src/composables/useToast.ts', import.meta.url), 'utf8'));
 const icons = Object.fromEntries(['ArrowUpTrayIcon', 'XCircleIcon', 'XMarkIcon', 'ArrowPathIcon', 'CheckCircleIcon', 'ExclamationTriangleIcon', 'InformationCircleIcon'].map(name => [name, box]));
 const common = {
+  './PasswordInput.vue': box, './ErrorAlert.vue': box,
   '@heroicons/vue/24/outline': icons,
   '../composables/useNotificationNavigation': navigation,
   '../composables/useToast': toast,
@@ -320,4 +321,76 @@ test('Fluxo release notice keeps external navigation and existing eligibility/di
   const dismissed = await mount(view); assert.equal(labelled(dismissed.root, 'Fluxo update').length, 0); dismissed.app.unmount();
   storage.clear(); status.check_available = false;
   const unavailable = await mount(view); assert.equal(labelled(unavailable.root, 'Fluxo update').length, 0); unavailable.app.unmount();
+});
+
+test('panel update requires a password, submits once and resumes a running job without resubmitting', async t => {
+  const status = {check_available:true, update_available:true, current_version:'0.4.70', latest_version:'0.4.71', release_url:'https://github.com/FabioTECH1/fluxo/releases/tag/v0.4.71'};
+  let job = { phase:'idle' };
+  const calls = [];
+  const apiClient = {
+    getUpdateStatus: async () => status,
+    get: async () => job,
+    post: async (path, body) => {
+      calls.push([path, body]);
+      job = {id:'operation',from:'0.4.70',phase:'queued', target:status.latest_version};
+      return job;
+    },
+  };
+  const password = {setup: (_, {emit}) => () => h('input', {onInput: value => emit('update:modelValue', value)})};
+  const view = await component('UpdateAvailableBanner', {...common,'../api/client':{apiClient},'./PasswordInput.vue':password});
+  globalThis.location = {protocol:'http:'};
+  t.after(()=>delete globalThis.location);
+  const insecure = await mount(view);
+  assert.equal(buttons(insecure.root,'Review update').length,0);
+  insecure.app.unmount();
+  globalThis.location.protocol='https:';
+  const first = await mount(view);
+  buttons(first.root, 'Review update')[0].props.onClick(); await settle();
+  const form = nodes(first.root,n=>n.type==='form')[0];
+  const submit = () => form.props.onSubmit({preventDefault(){}});
+  submit(); await settle(); assert.equal(calls.length,0);
+  nodes(first.root,n=>n.type==='input')[0].props.onInput('temporary');
+  submit(); submit(); await settle();
+  assert.deepEqual(calls,[['/api/v1/panel-update',{target:'0.4.71',password:'temporary'}]]);
+  assert.match(text(first.root),/Preparing the Fluxo update/);
+  first.app.unmount();
+  job.phase='completed';
+  apiClient.getVersion=async()=>({version:'0.4.70'});
+  const rolledBack=await mount(view);
+  assert.match(text(rolledBack.root), /differs from the last update/);
+  assert.equal(buttons(rolledBack.root,'Review update').length,1);
+  rolledBack.app.unmount();
+  status.update_available=false;
+  job.phase='installation_failed';
+  const failed=await mount(view);
+  assert.match(text(failed.root), /setup did not finish/);
+  failed.app.unmount();
+  job.phase='installing';
+  const second = await mount(view); t.after(()=>second.app.unmount());
+  assert.match(text(second.root),/Installing Fluxo v0.4.71/);
+  assert.equal(buttons(second.root,'Review update').length,0);
+  assert.equal(calls.length,1);
+});
+
+test('panel update reconnects and refreshes only after the running version matches', async t => {
+  const job = { id: 'current', from: '0.4.70', target: '0.4.71', phase: 'installing' };
+  let offline = false, reloads = 0;
+  const apiClient = {
+    getUpdateStatus: async () => ({}),
+    get: async () => { if (offline) throw Error('offline'); return job; },
+    getVersion: async () => ({version: job.target}),
+  };
+  const view = await component('UpdateAvailableBanner', {...common,'../api/client':{apiClient}});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const page = await mount(view);
+  t.after(() => { page.app.unmount(); delete globalThis.window; });
+  globalThis.window = { location: { reload: () => reloads++ } };
+  offline = true;
+  t.mock.timers.tick(3000); await settle();
+  assert.match(text(page.root), /Reconnecting/);
+  assert.equal(reloads, 0);
+  offline = false;
+  job.phase = 'completed';
+  t.mock.timers.tick(3000); await settle();
+  assert.equal(reloads, 1);
 });

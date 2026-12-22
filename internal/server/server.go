@@ -29,6 +29,7 @@ import (
 
 // Server wraps Go 1.22+ enhanced ServeMux with method + path pattern routing.
 type Server struct {
+	panelGate                sync.RWMutex
 	hostSystem               *hostsystem.Host
 	hostSystemAdmission      func(context.Context) (func(), error)
 	tinker                   tinkerManager
@@ -155,6 +156,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth())
 	s.mux.HandleFunc("GET /api/v1/version", s.handleVersion())
 	s.mux.HandleFunc("GET /api/v1/update-status", s.handleUpdateStatus())
+	s.mux.HandleFunc("GET "+panelUpdatePath, s.panelUpdate)
+	s.mux.HandleFunc("POST "+panelUpdatePath, s.panelUpdate)
 	s.mux.HandleFunc("GET /api/v1/traffic-analytics", s.handleTrafficAnalytics())
 	s.mux.HandleFunc("PUT /api/v1/traffic-analytics", s.handleTrafficAnalytics())
 	s.mux.HandleFunc("GET /api/v1/sites/{id}/traffic-analytics", s.handleSiteTrafficAnalytics())
@@ -484,5 +487,5 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/api/v1/ws" && !strings.HasPrefix(r.URL.Path, "/phpmyadmin/") {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data:; font-src 'self'")
 	}
-	AuthMiddleware(s.phpMaintenanceGuard(SiteDeletionGuard(s.networkMutationGuard(s.tinkerMutationGuard(s.mux))))).ServeHTTP(w, r)
+	AuthMiddleware(s.panelUpdateGuard(s.phpMaintenanceGuard(SiteDeletionGuard(s.networkMutationGuard(s.tinkerMutationGuard(s.mux)))))).ServeHTTP(w, r)
 }
