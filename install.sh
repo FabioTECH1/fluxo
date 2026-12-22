@@ -2378,10 +2378,25 @@ PY_ATTESTATION_ANCESTRY
     ATTESTATION_TEMP_DIR=""
 }
 
+# The worker checks the latest offer again before installation. Only a
+# numbered test build can verify a later test in its own release series.
+panel_release_allowed() {
+    local from="$1" target="$2"
+    [[ "$target" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && return 0
+    [[ "$from" =~ ^[0-9]+\.[0-9]+\.[0-9]+-test\.[1-9][0-9]*$ ]] &&
+        [[ "$target" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-test\.[1-9][0-9]*$ ]] &&
+        [[ "${target%-test.*}" = "v${from%-test.*}" ]] &&
+        dpkg --compare-versions "${target##*.}" gt "${from##*.}"
+}
+
 # Only the installed worker uses this entry point, with a clean environment.
 # Verify the downloaded installer as data before it can run as root.
 if [ "${FLUXO_PANEL_VERIFY_ONLY:-}" = 1 ]; then
-    [[ "$EUID" = 0 && "$FLUXO_REPO" = FabioTECH1/fluxo && "$FLUXO_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    [[ "$EUID" = 0 && "$FLUXO_REPO" = FabioTECH1/fluxo ]]
+    panel_release_allowed "${FLUXO_PANEL_FROM:-}" "$FLUXO_VERSION" || {
+        echo "ERROR: Release is outside the installed panel update channel." >&2
+        exit 1
+    }
     [[ -z "$LOCAL_BINARY" && -z "${FLUXO_BINARY_URL:-}" && "$SKIP_RELEASE_ATTESTATION" = false ]]
     [[ "$FLUXO_PANEL_STAGE" =~ ^/var/lib/fluxo-panel-update/stage-[0-9]+$ ]]
     for directory in /var/lib/fluxo-panel-update "$FLUXO_PANEL_STAGE"; do

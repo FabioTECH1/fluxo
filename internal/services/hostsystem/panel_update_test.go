@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
+	installer "fluxo"
 	"fluxo/internal/services/updatecheck"
 
 	"github.com/google/uuid"
@@ -126,6 +128,39 @@ func TestPublishedTestInstaller(t *testing.T) {
 	for _, bad := range []string{strings.Replace(release, `"prerelease":true`, `"prerelease":false`, 1), strings.Replace(release, "test.3", "test.4", 1), strings.Replace(release, "sha256:", "sha256:0", 1), strings.Replace(release, "true", `true,"draft":true`, 1)} {
 		if matchInstaller(strings.NewReader(bad), "0.4.72-test.3", script) == nil {
 			t.Fatal("accepted invalid test installer")
+		}
+	}
+}
+
+func TestEmbeddedPanelVerifierChannel(t *testing.T) {
+	if _, err := exec.LookPath("dpkg"); err != nil {
+		t.Skip("requires dpkg")
+	}
+	_, body, ok := strings.Cut(installer.Script, "panel_release_allowed() {")
+	if !ok {
+		t.Fatal("embedded channel check missing")
+	}
+	body, _, ok = strings.Cut(body, "\n}")
+	if !ok {
+		t.Fatal("invalid embedded verifier")
+	}
+	for _, tc := range []struct {
+		from, to string
+		allow    bool
+	}{
+		{"0.4.72-test.2", "v0.4.72-test.3", true},
+		{"0.4.72-test.9", "v0.4.72-test.10", true},
+		{"0.4.72-test.2", "v0.4.72", true},
+		{"0.4.71", "v0.4.72", true},
+		{"0.4.71", "v0.4.72-test.3", false},
+		{"0.4.72-test.2", "v0.4.73-test.3", false},
+		{"0.4.72-test.2", "v0.4.72-test.1", false},
+		{"0.4.72-test.2", "v0.4.72-test.03", false},
+		{"0.4.72-test.2", "v0.4.72-test.3/other", false},
+	} {
+		cmd := exec.Command("/bin/bash", "-eu", "-c", "panel_release_allowed() {"+body+"\n}\npanel_release_allowed \"$1\" \"$2\"", "bash", tc.from, tc.to)
+		if err := cmd.Run(); (err == nil) != tc.allow {
+			t.Errorf("%s -> %s: %v", tc.from, tc.to, err)
 		}
 	}
 }

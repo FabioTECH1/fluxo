@@ -15,7 +15,9 @@ import (
 	"time"
 
 	installer "fluxo"
+	"fluxo/internal/services/maintenancetask"
 	"fluxo/internal/services/packages"
+	"fluxo/internal/services/scheduler"
 	"fluxo/internal/services/updatecheck"
 	"fluxo/internal/syscmd"
 	"github.com/google/uuid"
@@ -222,13 +224,25 @@ func (h *Host) panelAdmission(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	release, e := Admission(ctx)
-	if e != nil {
-		return e
+	for {
+		release, err := Admission(ctx)
+		if err == nil {
+			// The installer acquires its own native and lifecycle locks.
+			release()
+			return nil
+		}
+		if !scheduler.InstallerCronDrainPending(err) && !maintenancetask.InstallerTaskDrainPending(err) {
+			return err
+		}
+		if deadline, _ := ctx.Deadline(); time.Until(deadline) < 2*time.Second {
+			return errors.New("Scheduled jobs are still running. Try updating Fluxo again in a minute.")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
 	}
-	// The installer acquires its own native and lifecycle locks.
-	release()
-	return nil
 }
 
 func ExecutePanelUpdate(id, version string) error {
@@ -293,7 +307,7 @@ func (h *Host) runPanel(p PanelUpdate) (err error) {
 	env := []string{"FLUXO_VERSION=v" + p.Target, "DEBIAN_FRONTEND=noninteractive"}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
-	if err = syscmd.RunMaintenance(ctx, "", log, append(env, "FLUXO_PANEL_VERIFY_ONLY=1", "FLUXO_PANEL_STAGE="+dir), "/bin/bash", verifier); err != nil {
+	if err = syscmd.RunMaintenance(ctx, "", log, append(env, "FLUXO_PANEL_VERIFY_ONLY=1", "FLUXO_PANEL_FROM="+p.From, "FLUXO_PANEL_STAGE="+dir), "/bin/bash", verifier); err != nil {
 		return fmt.Errorf("verify installer: %w", err)
 	}
 	// Only the embedded verifier publishes this path, by atomic rename.
