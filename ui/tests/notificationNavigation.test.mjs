@@ -84,7 +84,7 @@ async function mount(view, path = '/overview', base = '/') {
 }
 const navigation = await loadModule(await readFile(new URL('../src/composables/useNotificationNavigation.ts', import.meta.url), 'utf8'));
 const toast = await loadModule(await readFile(new URL('../src/composables/useToast.ts', import.meta.url), 'utf8'));
-const icons = Object.fromEntries(['ArrowUpTrayIcon', 'XCircleIcon', 'XMarkIcon', 'ArrowPathIcon', 'CheckCircleIcon', 'ExclamationTriangleIcon', 'InformationCircleIcon'].map(name => [name, box]));
+const icons = Object.fromEntries(['ArrowUpTrayIcon', 'XCircleIcon', 'XMarkIcon', 'ArrowPathIcon', 'ArrowRightIcon', 'CheckCircleIcon', 'ExclamationTriangleIcon', 'InformationCircleIcon'].map(name => [name, box]));
 const common = {
   './Card.vue': box, './StatusBadge.vue': box,
   './PasswordInput.vue': box, './ErrorAlert.vue': box,
@@ -360,7 +360,7 @@ test('panel update requires a password, submits once and resumes a running job w
   const review = buttons(first.root, 'Review update')[0];
   review.props.onClick(); review.props.onClick(); await settle();
   assert.equal(checks,1);
-  assert.match(text(first.root), /0.4.70 → v0.4.72/);
+  assert.match(text(first.root), /0\.4\.70\s*to v0\.4\.72/);
   apiClient.getUpdateStatus = async () => status;
   const form = nodes(first.root,n=>n.type==='form')[0];
   const submit = () => form.props.onSubmit({preventDefault(){}});
@@ -369,6 +369,7 @@ test('panel update requires a password, submits once and resumes a running job w
   submit(); submit(); await settle();
   assert.deepEqual(calls,[['/api/v1/panel-update',{target:'0.4.72',password:'temporary'}]]);
   assert.match(text(first.root),/Preparing the Fluxo update/);
+  assert.match(text(first.root), /0\.4\.70\s*to v0\.4\.72/);
   first.app.unmount();
   job.phase='completed';
   job.target='0.4.71';

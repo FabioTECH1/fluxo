@@ -10,7 +10,8 @@
           <ArrowPathIcon v-else class="size-6 animate-spin motion-reduce:animate-none" aria-hidden="true" />
         </span>
         <div class="min-w-0">
-          <p v-if="updateFrom && updateTo" class="font-semibold text-gray-900 dark:text-gray-100">v{{ updateFrom }} → v{{ updateTo }}</p>
+          <p v-if="updateFrom && updateTo" class="font-semibold text-gray-900 dark:text-gray-100">v{{ updateFrom }}
+            <span class="whitespace-nowrap"><ArrowRightIcon class="mx-1 inline-block size-4 align-middle" stroke-width="2" aria-hidden="true" /><span class="sr-only">to </span>v{{ updateTo }}</span></p>
           <p class="mt-1 text-sm leading-6 wrap-anywhere text-gray-600 dark:text-gray-400">{{ message }}</p>
         </div>
       </div>
@@ -86,7 +87,8 @@
     <BaseModal v-if="canUpdate" v-model="open" title="Update Fluxo" max-width="max-w-md" :loading="sending"
       confirm-text="Update Fluxo" :confirm-disabled="!password || sending" @submit="start">
       <form class="space-y-4 text-sm text-gray-700 dark:text-gray-300" @submit.prevent="start">
-        <p class="font-semibold">Fluxo v{{ currentVersion }} → v{{ latestVersion }}</p>
+        <p class="font-semibold">Fluxo v{{ currentVersion }}
+          <span class="whitespace-nowrap"><ArrowRightIcon class="mx-1 inline-block size-4 align-middle" stroke-width="2" aria-hidden="true" /><span class="sr-only">to </span>v{{ latestVersion }}</span></p>
         <p>The dashboard will disconnect briefly while Fluxo restarts. The update continues if you close this page.</p>
         <p>Fluxo will reuse your saved installation choices. Keep SSH access available in case recovery is needed.</p>
         <label class="block" for="panel-update-password">Current password</label>
@@ -100,7 +102,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { XMarkIcon, ArrowPathIcon, CheckCircleIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline';
+import { XMarkIcon, ArrowPathIcon, ArrowRightIcon, CheckCircleIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline';
 import { apiClient } from '../api/client';
 import { apiErrorMessage } from '../utils/apiError';
 import NoticeBanner from './NoticeBanner.vue';
