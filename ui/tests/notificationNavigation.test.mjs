@@ -86,6 +86,7 @@ const navigation = await loadModule(await readFile(new URL('../src/composables/u
 const toast = await loadModule(await readFile(new URL('../src/composables/useToast.ts', import.meta.url), 'utf8'));
 const icons = Object.fromEntries(['ArrowUpTrayIcon', 'XCircleIcon', 'XMarkIcon', 'ArrowPathIcon', 'CheckCircleIcon', 'ExclamationTriangleIcon', 'InformationCircleIcon'].map(name => [name, box]));
 const common = {
+  './Card.vue': box, './StatusBadge.vue': box,
   './PasswordInput.vue': box, './ErrorAlert.vue': box,
   '@heroicons/vue/24/outline': icons,
   '../composables/useNotificationNavigation': navigation,
@@ -302,19 +303,24 @@ test('callback toast actions, failure details and ordinary controls remain usabl
   assert.equal(buttons(root, 'Review details').length, 2);
 });
 
-test('Fluxo release notice keeps external navigation and existing eligibility/dismissal', async t => {
+test('Fluxo release notice opens dismissible notes without dismissing the update', async t => {
   const storage = new Map();
   const original = globalThis.localStorage;
   globalThis.localStorage = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };
   t.after(() => { globalThis.localStorage = original; });
-  const status = { check_available: true, update_available: true, current_version: '1.0.0', latest_version: '1.0.1', release_url: 'https://github.com/FabioTECH1/fluxo/releases/tag/v1.0.1' };
+  const status = { check_available: true, update_available: true, current_version: '1.0.0', latest_version: '1.0.1', release_notes: '## Changes\n- Faster checks', release_url: 'https://github.com/FabioTECH1/fluxo/releases/tag/v1.0.1' };
   const view = await component('UpdateAvailableBanner', { ...common, '../api/client': { apiClient: { getUpdateStatus: async () => status } } });
   const { root, app, router } = await mount(view, '/runtime/php');
   t.after(() => app.unmount());
   assert.ok(text(root).includes('Fluxo v1.0.1 is available.'));
-  assert.equal(links(root, 'Release notes')[0].props.href, status.release_url);
+  assert.equal(links(root, 'View on GitHub').length, 0);
+  buttons(root, 'Release notes')[0].props.onClick(); await nextTick();
+  assert.match(text(root), /Faster checks/);
+  assert.equal(links(root, 'View on GitHub')[0].props.href, status.release_url);
+  buttons(root, 'Close')[0].props.onClick(); await nextTick();
+  assert.doesNotMatch(text(root), /Faster checks/);
   await navigate(router, '/runtime/node');
-  assert.equal(links(root, 'Release notes').length, 1);
+  assert.equal(buttons(root, 'Release notes').length, 1);
   labelled(root, 'Dismiss Fluxo 1.0.1 update notice')[0].props.onClick(); await nextTick();
   assert.equal(labelled(root, 'Fluxo update').length, 0);
   app.unmount();
@@ -332,7 +338,7 @@ test('panel update requires a password, submits once and resumes a running job w
     get: async () => job,
     post: async (path, body) => {
       calls.push([path, body]);
-      job = {id:'operation',from:'0.4.70',phase:'queued', target:status.latest_version};
+      job = {id:'operation',from:'0.4.70',phase:'queued', target:body.target};
       return job;
     },
   };
@@ -345,16 +351,27 @@ test('panel update requires a password, submits once and resumes a running job w
   insecure.app.unmount();
   globalThis.location.protocol='https:';
   const first = await mount(view);
-  buttons(first.root, 'Review update')[0].props.onClick(); await settle();
+  let checks = 0;
+  apiClient.getUpdateStatus = async refresh => {
+    assert.equal(refresh, true);
+    checks++;
+    return {...status,latest_version:'0.4.72',release_url:status.release_url.replace('0.4.71','0.4.72')};
+  };
+  const review = buttons(first.root, 'Review update')[0];
+  review.props.onClick(); review.props.onClick(); await settle();
+  assert.equal(checks,1);
+  assert.match(text(first.root), /0.4.70 → v0.4.72/);
+  apiClient.getUpdateStatus = async () => status;
   const form = nodes(first.root,n=>n.type==='form')[0];
   const submit = () => form.props.onSubmit({preventDefault(){}});
   submit(); await settle(); assert.equal(calls.length,0);
   nodes(first.root,n=>n.type==='input')[0].props.onInput('temporary');
   submit(); submit(); await settle();
-  assert.deepEqual(calls,[['/api/v1/panel-update',{target:'0.4.71',password:'temporary'}]]);
+  assert.deepEqual(calls,[['/api/v1/panel-update',{target:'0.4.72',password:'temporary'}]]);
   assert.match(text(first.root),/Preparing the Fluxo update/);
   first.app.unmount();
   job.phase='completed';
+  job.target='0.4.71';
   apiClient.getVersion=async()=>({version:'0.4.70'});
   const rolledBack=await mount(view);
   assert.match(text(rolledBack.root), /differs from the last update/);
@@ -392,5 +409,46 @@ test('panel update reconnects and refreshes only after the running version match
   offline = false;
   job.phase = 'completed';
   t.mock.timers.tick(3000); await settle();
+  assert.equal(reloads, 0);
+  assert.match(text(page.root), /Installed version confirmed/);
+  buttons(page.root,'Refresh dashboard')[0].props.onClick();
   assert.equal(reloads, 1);
+});
+
+test('review never opens a stale confirmation when the release disappears or the check fails', async t => {
+  globalThis.location = {protocol:'https:'};
+  t.after(() => delete globalThis.location);
+  for (const failed of [true, false]) {
+    const apiClient = {
+      getUpdateStatus: async manual => {
+        if (manual && failed) throw Error('unavailable');
+        return {check_available:true, update_available:!manual, current_version:'0.4.71', latest_version:'0.4.72', release_url:'https://github.com/FabioTECH1/fluxo/releases/tag/v0.4.72'};
+      },
+      get: async () => ({phase:'idle'}),
+    };
+    const view = await component('UpdateAvailableBanner', {...common, '../api/client':{apiClient}});
+    const page = await mount(view);
+    buttons(page.root,'Review update')[0].props.onClick(); await settle();
+    assert.equal(nodes(page.root,n=>n.type==='form').length,0);
+    assert.equal(buttons(page.root,'Review update').length,0);
+    if (failed) assert.match(text(page.root),/Couldn’t check for updates/);
+    page.app.unmount();
+  }
+});
+
+test('new Fluxo offers discard old pre-install warnings but identify unresolved setup failures', async t => {
+  globalThis.location = {protocol:'https:'};
+  t.after(() => delete globalThis.location);
+  for (const phase of ['incompatible','blocked','verification_failed','installation_failed','interrupted']) {
+    const apiClient = {
+      getUpdateStatus: async () => ({check_available:true, update_available:true, current_version:'0.4.71', latest_version:'0.4.73', release_url:'https://github.com/FabioTECH1/fluxo/releases/tag/v0.4.73'}),
+      get: async () => ({id:'previous',from:'0.4.71',target:'0.4.72',phase}),
+    };
+    const view = await component('UpdateAvailableBanner', {...common, '../api/client':{apiClient}});
+    const page = await mount(view);
+    if (['interrupted','installation_failed'].includes(phase)) assert.match(text(page.root), /v0\.4\.72/);
+    else assert.match(text(page.root), /v0\.4\.73 is available/);
+    assert.equal(buttons(page.root,'Review update').length,1);
+    page.app.unmount();
+  }
 });

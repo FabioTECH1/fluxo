@@ -1,5 +1,6 @@
 <template>
  <div class="space-y-6">
+  <div id="fluxo-updates" :ref="setUpdateTarget" class="scroll-mt-36"></div>
   <Card>
    <h2 class="text-lg font-semibold mb-4">Security Updates</h2>
    <ToggleSwitch :model-value="status?.updates.state === 'enabled'" :disabled="!status?.updates.editable || busy || restartPending" label="Automatic security updates" label-position="left" description="Let Ubuntu install security updates automatically." @update:model-value="setUpdates" />
@@ -23,13 +24,17 @@
  </div>
 </template>
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, inject, onMounted, type Ref } from 'vue';
 import Card from '../components/Card.vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import StatusBadge from '../components/StatusBadge.vue';
 import AppButton from '../components/AppButton.vue';
 import StatusNotice from '../components/StatusNotice.vue';
 import { useServerSystem } from '../composables/useServerSystem';
+const updateTarget = inject<Ref<HTMLElement | null>>('fluxoUpdateTarget');
+function setUpdateTarget(element: unknown) {
+  if (updateTarget) updateTarget.value = element instanceof HTMLElement ? element : null;
+}
 const {status,busy,pollError,restartPending,refresh,restart,setUpdates} = useServerSystem();
 const policyLabel = computed(() => ({enabled:'Enabled',disabled:'Disabled',not_installed:'Not installed',unsupported:'Unsupported',external:'Externally managed',unknown:'Unknown'}[status.value?.updates.state || 'unknown'] || 'Unknown'));
 onMounted(refresh);

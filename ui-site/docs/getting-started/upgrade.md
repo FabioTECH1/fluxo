@@ -11,6 +11,9 @@ your current Fluxo password. Keep SSH access available. The update runs
 independently of the browser and reuses your saved installer choices. The
 dashboard disconnects briefly while Fluxo restarts.
 
+After dismissing a notice, select the version badge or go to **Settings → System → Fluxo Updates**.
+Choose **Check for updates** to look for a release. When an update is available, **Review update** replaces that button and checks again before showing the version for you to confirm.
+
 Only releases that support dashboard updates can use this flow. Use the
 terminal instructions below for earlier releases or if setup needs recovery.
 PHP and Node.js updates have separate dashboard workflows.

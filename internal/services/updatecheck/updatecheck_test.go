@@ -134,3 +134,26 @@ func TestBaseStatusExcludesBridgeLineageAndKeepsFutureUpdates(t *testing.T) {
 		})
 	}
 }
+
+func TestManualRefreshBypassesCacheAndCoalesces(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"version":"0.4.71","tag":"v0.4.71","published_at":"2026-12-22T12:00:00Z","release_url":"https://github.com/FabioTECH1/fluxo/releases/tag/v0.4.71","release_notes":"New features"}`))
+	}))
+	defer srv.Close()
+	now := time.Now()
+	checker := testChecker("0.4.70", srv.URL, func() time.Time { return now })
+	ctx := context.Background()
+	checker.Status(ctx)
+	now = now.Add(time.Minute)
+	refreshed := checker.Refresh(ctx)
+	if refreshed.ReleaseNotes != "New features" || checker.Refresh(ctx) != refreshed || checker.Status(ctx) != refreshed || hits.Load() != 2 {
+		t.Fatal(refreshed, hits.Load())
+	}
+	now = now.Add(6 * time.Second)
+	checker.Refresh(ctx)
+	if hits.Load() != 3 {
+		t.Fatal("manual refresh was cached too long")
+	}
+}

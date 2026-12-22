@@ -264,8 +264,13 @@
               :disabled="deleting"
               @click="copySiteDomain"
             >
-              <Square2StackIcon class="size-4" aria-hidden="true" />
+              <CheckIcon v-if="copyFeedback === 'copied'" class="size-4 text-green-500" aria-hidden="true" />
+              <Square2StackIcon v-else class="size-4" aria-hidden="true" />
             </button>
+            <span role="status" class="ms-1 text-xs font-semibold">
+              <span v-if="copyFeedback === 'copied'" class="text-green-600 dark:text-green-400">Copied!</span>
+              <span v-else-if="copyFeedback === 'failed'" class="text-red-600 dark:text-red-400">Couldn’t copy. Select the domain and copy it manually.</span>
+            </span>
           </div>
           <input id="delete-site-domain" ref="deleteDomainInput" v-model="typedDomain" type="text" class="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow font-mono text-sm" :placeholder="site.domain" autocomplete="off" />
         </div>
@@ -281,10 +286,10 @@
 </template>
 
 <script setup lang="ts">
-import { Square2StackIcon } from '@heroicons/vue/24/outline';
+import { CheckIcon, Square2StackIcon } from '@heroicons/vue/24/outline';
 import AppTypeIcon from '../../components/AppTypeIcon.vue';
 import { apiErrorMessage } from '../../utils/apiError';
-import { ref, onMounted, onActivated, watch, computed, nextTick } from 'vue';
+import { ref, onMounted, onActivated, onUnmounted, watch, computed, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useToast } from '../../composables/useToast';
 import { useConfirm } from '../../composables/useConfirm';
@@ -657,13 +662,28 @@ const openDeleteModal = async () => {
   await loadAttachedDatabases();
 };
 
+const copyFeedback = ref<'' | 'copied' | 'failed'>('');
+let copyTimer: ReturnType<typeof setTimeout> | undefined;
+let copyAttempt = 0;
+function resetCopyFeedback() {
+  copyAttempt++;
+  clearTimeout(copyTimer);
+  copyFeedback.value = '';
+}
+watch([showDeleteModal, () => site.value?.domain], resetCopyFeedback);
+onUnmounted(resetCopyFeedback);
+
 const copySiteDomain = async () => {
+  const attempt = ++copyAttempt;
+  clearTimeout(copyTimer);
   try {
     await navigator.clipboard.writeText(site.value.domain);
-    addToast('Site domain copied', 'success');
+    if (attempt !== copyAttempt) return;
+    copyFeedback.value = 'copied';
+    copyTimer = setTimeout(resetCopyFeedback, 2000);
     deleteDomainInput.value?.focus();
   } catch {
-    addToast('Could not copy the site domain', 'error');
+    if (attempt === copyAttempt) copyFeedback.value = 'failed';
   }
 };
 

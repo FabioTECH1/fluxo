@@ -27,16 +27,18 @@ type Status struct {
 	LatestVersion   string `json:"latest_version,omitempty"`
 	UpdateAvailable bool   `json:"update_available"`
 	CheckAvailable  bool   `json:"check_available"`
+	ReleaseNotes    string `json:"release_notes,omitempty"`
 	ReleaseURL      string `json:"release_url,omitempty"`
 	PublishedAt     string `json:"published_at,omitempty"`
 	CheckedAt       string `json:"checked_at,omitempty"`
 }
 
 type releaseManifest struct {
-	Version     string `json:"version"`
-	Tag         string `json:"tag"`
-	PublishedAt string `json:"published_at"`
-	ReleaseURL  string `json:"release_url"`
+	Version      string `json:"version"`
+	Tag          string `json:"tag"`
+	PublishedAt  string `json:"published_at"`
+	ReleaseNotes string `json:"release_notes"`
+	ReleaseURL   string `json:"release_url"`
 }
 
 type Checker struct {
@@ -48,9 +50,10 @@ type Checker struct {
 	failureTTL     time.Duration
 	releasesAfter  string
 
-	mu        sync.Mutex
-	cached    Status
-	nextCheck time.Time
+	mu         sync.Mutex
+	cached     Status
+	nextCheck  time.Time
+	lastManual time.Time
 }
 
 func New(currentVersion string) *Checker {
@@ -85,6 +88,15 @@ func normalizeVersion(version string) (string, bool) {
 }
 
 func (c *Checker) Status(ctx context.Context) Status {
+	return c.status(ctx, false)
+}
+
+// Refresh bypasses the normal cache. Coalesce rapid requests from multiple tabs.
+func (c *Checker) Refresh(ctx context.Context) Status {
+	return c.status(ctx, true)
+}
+
+func (c *Checker) status(ctx context.Context, manual bool) Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -94,7 +106,9 @@ func (c *Checker) Status(ctx context.Context) Status {
 	}
 
 	now := c.now().UTC()
-	if !c.nextCheck.IsZero() && now.Before(c.nextCheck) {
+	if manual && (c.lastManual.IsZero() || now.Sub(c.lastManual) >= 5*time.Second || now.Before(c.lastManual)) {
+		c.lastManual = now
+	} else if !c.nextCheck.IsZero() && now.Before(c.nextCheck) {
 		return c.cached
 	}
 
@@ -116,6 +130,7 @@ func (c *Checker) Status(ctx context.Context) Status {
 	status.UpdateAvailable = semver.Compare(latest, current) > 0
 	status.CheckAvailable = true
 	status.ReleaseURL = manifest.ReleaseURL
+	status.ReleaseNotes = manifest.ReleaseNotes
 	status.PublishedAt = manifest.PublishedAt
 	status.CheckedAt = now.Format(time.RFC3339)
 	c.cached = status

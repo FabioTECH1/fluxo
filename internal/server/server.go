@@ -453,6 +453,10 @@ func (s *Server) handleUpdateStatus() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Query().Get("refresh") == "1" {
+			json.NewEncoder(w).Encode(s.updateChecker.Refresh(r.Context()))
+			return
+		}
 		json.NewEncoder(w).Encode(s.updateChecker.Status(r.Context()))
 	}
 }

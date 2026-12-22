@@ -3,6 +3,7 @@ const releaseURLPathPrefix = '/FabioTECH1/fluxo/releases/tag/';
 const maxUpstreamBodyBytes = 64 * 1024;
 
 type GitHubRelease = {
+  body?: unknown;
   tag_name?: unknown;
   html_url?: unknown;
   published_at?: unknown;
@@ -87,6 +88,9 @@ const parseRelease = (value: unknown) => {
     tag,
     published_at: payload.published_at,
     release_url: payload.html_url,
+    // Preserve the 16 KiB manifest limit for older panels, including JSON escapes.
+    release_notes: typeof payload.body === 'string' && new TextEncoder().encode(JSON.stringify(payload.body)).length <= 12 * 1024
+      ? payload.body : undefined,
   };
 };
 

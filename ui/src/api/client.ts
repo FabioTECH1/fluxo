@@ -1064,6 +1064,8 @@ export const apiClient = {
         if (!version) throw new Error('Could not load the Fluxo version');
         return { version };
     },
-    async getUpdateStatus() { return cachedFetch('/api/v1/update-status'); },
+    async getUpdateStatus(refresh = false) {
+        return cachedFetch('/api/v1/update-status' + (refresh ? '?refresh=1' : ''), { useCache: false });
+    },
     async getBootstrapStatus() { return cachedFetch('/api/v1/auth/bootstrap'); },
 };

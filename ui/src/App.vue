@@ -96,18 +96,18 @@
         <!-- Desktop Action Controls -->
         <div class="hidden shrink-0 items-center gap-3 md:flex">
           <!-- Installed Fluxo version -->
-          <span
+          <router-link to="/settings/system#fluxo-updates" title="Fluxo updates" @click="goToUpdates"
             v-if="fluxoVersion"
             class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border border-blue-100 dark:border-blue-900/50">
             v{{ fluxoVersion }}
-          </span>
+          </router-link>
         </div>
 
         <!-- Mobile Controls -->
         <div class="flex md:hidden shrink-0 items-center space-x-2">
-          <span v-if="fluxoVersion" class="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">
+          <router-link to="/settings/system#fluxo-updates" title="Fluxo updates" @click="goToUpdates" v-if="fluxoVersion" class="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">
             v{{ fluxoVersion }}
-          </span>
+          </router-link>
           
           <!-- Hamburger Button -->
           <button @click="mobileMenuOpen = !mobileMenuOpen" class="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 focus:outline-none" aria-controls="mobile-panel-navigation" :aria-expanded="mobileMenuOpen" :aria-label="mobileMenuOpen ? 'Close menu' : 'Open menu'">
@@ -151,7 +151,7 @@
         <main class="min-w-0 flex-1 bg-gray-50 dark:bg-gray-950">
           <div class="contents" :class="{ 'xl:[&_.max-w-6xl]:max-w-7xl': activeSiteId !== null }">
             <ServerSystemNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
-            <UpdateAvailableBanner v-if="$route.path !== '/login' && authStore.isAuthenticated" />
+            <UpdateAvailableBanner :settings-target="route.path === '/settings/system' ? updateTarget : null" v-if="$route.path !== '/login' && authStore.isAuthenticated" />
             <PHPUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
             <NginxUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
             <NodeUpdateNotice v-if="$route.path !== '/login' && authStore.isAuthenticated" />
@@ -216,6 +216,17 @@ import { useDeploymentsStore } from './stores/deployments';
 import { useSiteStore } from './stores/site';
 
 const route = useRoute();
+const updateTarget = ref<HTMLElement | null>(null);
+provide('fluxoUpdateTarget', updateTarget);
+function goToUpdates() {
+  mobileMenuOpen.value = false;
+  if (route.path === '/settings/system') updateTarget.value?.scrollIntoView({ block: 'start' });
+}
+watch([updateTarget, () => route.fullPath], ([target]) => {
+  if (target && route.path === '/settings/system' && route.hash === '#fluxo-updates') {
+    target.scrollIntoView({ block: 'start' });
+  }
+}, { flush: 'post' });
 const { theme } = useTheme();
 const { addToast } = useToast();
 const { confirm } = useConfirm();
