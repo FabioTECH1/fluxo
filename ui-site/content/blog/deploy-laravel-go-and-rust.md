@@ -3,7 +3,7 @@ title: "Beyond PHP: Deploy Laravel Go and Rust with Fluxo"
 excerpt: "Run Laravel PHP, Go, and Rust on the same VPS. Fluxo builds your Go and Rust apps from GitHub, manages their web processes, and checks each release after startup."
 category: Releases
 date: 2026-12-22
-image: /blog/laravel-go-rust.webp
+image: /blog/laravel-go-rust.webp?v=2
 imageAlt: The Go gopher and Rust crab holding a server with the Laravel logo.
 featured: true
 ---
