@@ -4,7 +4,7 @@ An open-source server control panel licensed under [GNU AGPLv3](LICENSE).
 
 Fluxo is a self-hosted web server control panel inspired by Laravel Forge. It helps you provision servers, manage Laravel PHP, Go, and Rust applications, WordPress, custom PHP, Python, static HTML, and Node.js sites, databases, SSL certificates, cron jobs, daemons, and firewall rules — all from a clean web dashboard.
 
-Try the live demo at **[fluxo.fabiotech.dev](https://fluxo.fabiotech.dev)** — no sign-up required.
+[Try the interactive demo](https://fluxo.fabiotech.dev/demo/) without signing up.
 
 Read the complete installation and operations handbook at **[fluxo.fabiotech.dev/docs](https://fluxo.fabiotech.dev/docs/)**.
 
@@ -198,9 +198,15 @@ cd ui && npx vue-tsc -b --noEmit
 
 Before tagging a release that updates managed tooling or the temporary attestation verifier, change the exact versions and authenticated Composer hash in [`.github/release-tool-versions.conf`](.github/release-tool-versions.conf). The release workflow verifies every pinned artifact before building and publishes the selected versions and hash in `TOOLCHAIN-VERSIONS`.
 
-### Project Structure
+### Project structure
+
+See the [development guide](docs/reference/development.md) to run the demo and documentation locally.
 
 ```
+demo/                        Interactive demo and simulated API
+docs/                        Documentation and VitePress configuration
+functions/                   Release metadata and installer redirects
+install.sh                   Installer source
 cmd/fluxo/main.go            Entrypoint
 internal/
   config/                    Configuration

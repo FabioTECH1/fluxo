@@ -5,7 +5,7 @@ description: Build Fluxo, run its frontends, and contribute documentation or cod
 
 # Development
 
-Fluxo is a Go daemon with an embedded Vue dashboard. The dashboard and the interactive demo share Vue views and routes. This repository includes the documentation, demo, and release endpoints. The landing page and blog are maintained separately.
+Fluxo is a Go daemon with an embedded Vue dashboard. The dashboard and the interactive demo share Vue views and routes. This repository includes the documentation, demo, and release endpoints.
 
 ## Prerequisites
 
@@ -121,13 +121,13 @@ npm ci
 npm run docs:dev
 ```
 
-The documentation is served under `/docs/`. Source Markdown lives in `docs/`. To validate documentation without rebuilding the website, demo, or installer, run:
+Edit the Markdown files in `docs/` and preview your changes at `/docs/` on the local server. Run the following command to build only the documentation.
 
 ```bash
 npm run docs:build
 ```
 
-The documentation build reports broken page links; also check fragment links in the generated HTML before publishing.
+The build reports broken page links. Check links to headings in the generated HTML as well.
 
 ## Build the public assets
 
@@ -139,12 +139,16 @@ npm ci
 npm run build
 ```
 
-The build validates the release functions, builds the demo and documentation, and exports the root installer to `dist/install.sh`. The website combines those files with the landing page and blog. You can build, run, and test the dashboard without access to the website repository.
+The build validates the release functions, builds the demo and documentation, and exports the root installer to `dist/install.sh`.
 
 ## Verification
 
+From the repository root, install dependencies and run the checks.
+
 ```bash
+npm ci
 cd ui
+npm ci
 npx vue-tsc -b --noEmit
 npm run build
 npm test

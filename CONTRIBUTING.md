@@ -26,6 +26,8 @@ See [AGENTS.md](AGENTS.md) for the full architecture overview, API reference, an
 
 ## Test the demo and docs
 
+Edit guides in `docs/`, shared dashboard screens in `ui/src/`, and simulated API responses in `demo/src/api/mock.ts`.
+
 From the repository root, run `npm ci --prefix ui` and `npm ci`. Use `npm run dev` for the demo, `npm run docs:dev` for the documentation, and `npm run build` to validate the public assets. See the [development guide](docs/reference/development.md) for details.
 
 ## Before submitting a PR

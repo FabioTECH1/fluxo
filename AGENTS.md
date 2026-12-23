@@ -210,8 +210,8 @@ curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash
 curl -fsSL https://raw.githubusercontent.com/FabioTECH1/fluxo/main/install.sh -o install.sh && FLUXO_GITHUB_REPO=myorg/fluxo sudo -E bash install.sh
 ```
 
-## Public website assets
+## Demo, documentation, and installer
 
-The website and blog have their own repository. Keep dashboard routes in `ui/src/router/dashboard.ts` and update the demo mocks and tests with the feature. The dashboard version in `ui/package.json` supplies the demo and docs version.
+Edit guides in `docs/`. Keep shared dashboard routes in `ui/src/router/dashboard.ts` and update the demo mocks and tests when a feature changes. The demo and docs read the version from `ui/package.json`.
 
-Run `npm ci --prefix ui && npm ci && npm run build` from the root. The build exports `dist/demo/`, `dist/demo-assets/`, `dist/docs/`, the installer, dashboard preview, and Pages invocation rules. Only edit the root `install.sh`. The website builds from approved product source, includes the release handlers under `functions/`, and verifies the installer before deployment. A public build must work without the website repository or deployment credentials.
+Run `npm ci --prefix ui && npm ci && npm run build` from the repository root. The build checks the release handlers in `functions/` and generates the demo, documentation, and installer in `dist/`. Edit the root `install.sh` and verify the generated copy with `cmp install.sh dist/install.sh`.

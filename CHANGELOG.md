@@ -76,7 +76,7 @@ If you’re running v0.4.71 or earlier, upgrade through SSH once to enable dashb
 
 ### Added
 
-- Receive alerts for failed deployments, scheduled backups, and Let's Encrypt renewals through email, Telegram, Slack, or Discord. Set up channels and send a test under **Settings > Notifications**. See [Failure notifications](ui-site/docs/operations/notifications.md).
+- Receive alerts for failed deployments, scheduled backups, and Let's Encrypt renewals through email, Telegram, Slack, or Discord. Set up channels and send a test under **Settings > Notifications**. See [Failure notifications](docs/operations/notifications.md).
 - Choose an SMTP provider preset or enter custom settings. Leave recipients blank to use the admin email from **Settings > General**, or enter your own list.
 - Connect a private Telegram chat by opening a link or copying it to another device. Telegram, Slack, and Discord use event icons to identify each type of failure.
 
@@ -93,7 +93,7 @@ If you’re running v0.4.71 or earlier, upgrade through SSH once to enable dashb
 
 ### Added
 
-- Deploy Laravel Go and Laravel Rust from GitHub with managed compilers, health checks, and rollback. Choose a compiler under **Runtime** or when creating a site. See the [Go](ui-site/docs/sites/laravel-go.md) and [Rust](ui-site/docs/sites/laravel-rust.md) guides.
+- Deploy Laravel Go and Laravel Rust from GitHub with managed compilers, health checks, and rollback. Choose a compiler under **Runtime** or when creating a site. See the [Go](docs/sites/laravel-go.md) and [Rust](docs/sites/laravel-rust.md) guides.
 - Use Scheduler and Queue Worker on Go and Rust sites when supported by the deployed application. Go also supports maintenance mode. The queue worker form shows the `QUEUE_CONNECTION` change before it saves it.
 - See the server's logical CPU count and get an unused application port suggestion when creating a site that needs one.
 
@@ -302,7 +302,7 @@ The current upgrade bridge includes the GitHub connection, PHP maintenance, ARM6
 - Fence retained historical task writers before publishing the installer operation or changing helpers and cores. This covers supported first conversions of existing schema1/2 task state with unchanged, previous-boot or retired providers. Recover the exact staged plan after an interruption between the writer guard and the ordinary installer pointer.
 - Preserve the writer guard through partial core conversion. Restore the original initialization marker only after the exact converted task core and prepared reader floor are durable; ordinary dispatch waits for commit and fresh cron acknowledgements remain required.
 - Allow a newer authenticated installer to withdraw a stranded, unfenced historical operation only after proving that no transition was applied and that the old task journal advanced through the narrowly supported terminal-history projection. Preserve both the archive and the live journal before fresh planning.
-- Improve GitHub token expiry, replacement, reconnect and independent site SSH access checks. Bind accounts and reconnect links to GitHub's numeric identity; preserve site keys and report partial repair failures. See the [GitHub guide](ui-site/docs/deployments/github.md).
+- Improve GitHub token expiry, replacement, reconnect and independent site SSH access checks. Bind accounts and reconnect links to GitHub's numeric identity; preserve site keys and report partial repair failures. See the [GitHub guide](docs/deployments/github.md).
 - Correct PHP maintenance admission and synchronize the Scheduler dispatcher with the executing panel image. Show package changes inside the PHP review modal.
 - Add reviewed native ARM64 Ubuntu profiles, shared PHP/Node.js/Fluxo notices, side-by-side repository and branch fields on desktop, and aligned compact toggles.
 - All eight public ARM64 profiles and an ordinary Ubuntu 24.04 amd64 v0.4.40 upgrade passed using the immutable v0.4.49 artifacts. The additional early-interruption native scenario was skipped at the release owner's explicit request. Isolated regressions passed, but no native pass is claimed for that boundary. See the [release qualification record](scripts/ci/evidence/bridge-0.4.49-release.json) for exact-artifact upgrade evidence and limits.
@@ -343,7 +343,7 @@ Final source review found an early pre-fence interruption-recovery gap after the
 
 ### Trial and scope
 - This is an off-latest preview for an existing-install VPS trial. Stable/latest remains v0.4.47; install the preview explicitly using its tagged installer and `FLUXO_VERSION=v0.4.48-bridge.1`.
-- Source-candidate results come from distinct builds and do not certify this final release artifact. Public asset/provenance verification follows publication; host trial acceptance remains separate. See the [bridge guide](ui-site/docs/operations/baseline-bridge.md) and [native evidence](scripts/ci/ARM64.md).
+- Source-candidate results come from distinct builds and do not certify this final release artifact. Public asset/provenance verification follows publication; host trial acceptance remains separate. See the [bridge guide](docs/operations/baseline-bridge.md) and [native evidence](scripts/ci/ARM64.md).
 - Historical ARM V1 recovery, optional ARM Node/Python/database/Redis provisioning, live ACME and full Laravel Scheduler behavior remain outside qualification. Historical recovery support is retained; this is not the clean baseline release.
 
 ## v0.4.47 — 2026-11-18
@@ -356,7 +356,7 @@ Final source review found an early pre-fence interruption-recovery gap after the
 
 ### Validation and scope
 - Independent Astra 6.2 source review and affected race/vet checks passed. A normal newer-installer trial recovered the genuine stranded v0.4.46 operation on the isolated Ubuntu 24.04/Cronie fixture, preserving records, keys, original intent/plan bytes, helpers and history. A normal rerun completed after earlier cron jobs drained naturally. This source trial used explicit local SHA authorization.
-- v0.4.46 remains an unpromoted candidate. Its recorded Ubuntu 22.04/26.04 public-install and actual Scheduler execution results remain bound to that artifact. Final v0.4.47 asset acceptance is recorded in the [bridge guide](ui-site/docs/operations/baseline-bridge.md).
+- v0.4.46 remains an unpromoted candidate. Its recorded Ubuntu 22.04/26.04 public-install and actual Scheduler execution results remain bound to that artifact. Final v0.4.47 asset acceptance is recorded in the [bridge guide](docs/operations/baseline-bridge.md).
 - Use the normal installer; no separate activation or withdrawal command is needed. Prepared or partially applied old operations retain their exact-image recovery requirements. Native ARM64, live ACME, fresh optional-tool retrieval and arbitrary custom providers remain outside the bounded qualification.
 
 ## v0.4.46 — 2026-11-18 (unpromoted candidate)
@@ -374,7 +374,7 @@ Final source review found an early pre-fence interruption-recovery gap after the
 
 ### Validation and scope
 - Merged CI, affected Go race suites, vet, frontend builds and independent Astra 6.2 source review passed. The immutable release assets include source-bound provenance and checksums.
-- The release targets the tested Ubuntu 22.04, 24.04 and 26.04 amd64 profiles, including Ubuntu 24.04 Cronie 1.7.1-1. Native ARM64, arbitrary custom providers/hooks, live ACME renewal and fresh optional-tool retrieval remain outside the bounded qualification. See the [bridge guide](ui-site/docs/operations/baseline-bridge.md) for exact-artifact evidence and retained historical limits.
+- The release targets the tested Ubuntu 22.04, 24.04 and 26.04 amd64 profiles, including Ubuntu 24.04 Cronie 1.7.1-1. Native ARM64, arbitrary custom providers/hooks, live ACME renewal and fresh optional-tool retrieval remain outside the bounded qualification. See the [bridge guide](docs/operations/baseline-bridge.md) for exact-artifact evidence and retained historical limits.
 - Install or update using the normal installer. The bridge retains live historical recovery support; a future baseline release may remove it only after outstanding obligations are safely retired.
 
 ## v0.4.45 — 2026-10-30
