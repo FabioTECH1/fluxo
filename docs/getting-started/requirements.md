@@ -1,6 +1,6 @@
 ---
 title: Requirements
-description: Minimum RAM, storage, operating system, network, and access requirements for Fluxo.
+description: Minimum CPU, RAM, storage, operating system, network, and access requirements for Fluxo.
 ---
 
 # Requirements
@@ -13,8 +13,9 @@ Install Fluxo on a fresh VPS or dedicated server that you control.
 |---|---|
 | Operating system | Ubuntu 22.04, 24.04 or 26.04 LTS |
 | Architecture | `amd64` and `arm64` on the reviewed Ubuntu profiles; see [release qualification](/operations/baseline-bridge) |
-| Memory | 1 GB RAM minimum; 2 GB or more recommended |
-| Storage | 20 GB minimum; 40 GB or more recommended |
+| CPU | At least 1 CPU core |
+| Memory | At least 1 GB of RAM (2 GB or more recommended) |
+| Storage | At least 10 GB (40 GB or more recommended) |
 | Init system | systemd |
 | Execution isolation | Visible unified cgroup v2 hierarchy for guarded scheduling and runtime maintenance |
 | Package manager | APT |
@@ -27,7 +28,7 @@ The 1 GB minimum is intended for Fluxo, Nginx/PHP-FPM, one small low-traffic sit
 
 Use 2 GB or more for a more comfortable small production server, including a low-traffic WordPress site with its database. Use at least 4 GB for Node.js builds, larger Python dependency builds, Redis, multiple databases, several active sites, or applications with larger worker pools. Actual application traffic and build requirements may require more.
 
-The storage figures include the operating system and Fluxo-managed software. Site releases, database data, logs, local archives, uploaded media, Node.js dependencies, and Python virtual environments consume additional space. Production servers should be sized for their application data and should keep off-server backups in S3 or R2.
+The 10 GB minimum includes Ubuntu, Fluxo, and any swap file on the disk. Allow extra space for updates and rollback copies. Site releases, database data, logs, local archives, uploaded media, Node.js dependencies, and Python virtual environments consume additional space. Production servers should be sized for their application data and should keep off-server backups in S3 or R2.
 
 ## Build capacity
 

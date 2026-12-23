@@ -32,7 +32,7 @@ not entered the base must first follow [Upgrade an older installation](../operat
 The installer checks existing state before provisioning and reports any recovery
 that must finish first.
 
-Start with at least 1 GB of RAM and 20 GB of storage. This minimum supports one small low-traffic site and one local database engine when at least 1 GB of swap is configured. Use 2 GB or more for a more comfortable small production server and at least 4 GB for Node.js builds, Redis, multiple databases, or several active sites. See [Requirements](./requirements.md) for detailed sizing guidance.
+For one small, low-traffic site and one local database, start with at least 1 CPU core, 1 GB of RAM, and 10 GB of disk space. On a server with 1 GB of RAM, configure at least 1 GB of swap. Use 2 GB or more for a more comfortable small production server and at least 4 GB for Node.js builds, Redis, multiple databases, or several active sites. See [Requirements](./requirements.md) for detailed sizing guidance.
 
 ## What the installer changes
 

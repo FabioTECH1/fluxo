@@ -37,8 +37,9 @@ Contributions use the same AGPLv3 license. See [CONTRIBUTING.md](CONTRIBUTING.md
 |---|---|
 | **OS** | Ubuntu 22.04, 24.04 or 26.04 LTS |
 | **Architecture** | `amd64` and `arm64`; reviewed Ubuntu profiles |
-| **Memory** | 1 GB RAM minimum; 2 GB+ recommended |
-| **Storage** | 20 GB minimum; 40 GB+ recommended |
+| **CPU** | At least 1 CPU core |
+| **Memory** | At least 1 GB of RAM (2 GB or more recommended) |
+| **Storage** | At least 10 GB (40 GB or more recommended) |
 | **Server** | A fresh VPS with root SSH access |
 
 The 1 GB minimum supports Fluxo, one small low-traffic site, and one local database engine when at least 1 GB of swap is configured. Use 2 GB or more for a more comfortable small production server and at least 4 GB for Node.js builds, Redis, multiple databases, or several active sites. Site releases, databases, logs, uploads, and backups require capacity beyond the baseline; see the [complete requirements guide](https://fluxo.fabiotech.dev/docs/getting-started/requirements) for sizing details.
