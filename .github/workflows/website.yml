@@ -1,0 +1,56 @@
+name: Refresh website
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**']
+  release:
+    types: [published, edited]
+  # Promotion to latest may not emit a release event. Check for a missed promotion.
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-refresh
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    if: >-
+      github.repository == 'FabioTECH1/fluxo' &&
+      (github.event_name != 'release' ||
+       (!github.event.release.draft && !github.event.release.prerelease))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for a promoted stable release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == release || "$GITHUB_EVENT_NAME" == schedule ]]; then
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq 'select(.immutable and (.draft|not) and (.prerelease|not)) | .tag_name')
+            [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+            if [[ "$GITHUB_EVENT_NAME" == release && "$EVENT_TAG" != "$latest" ]]; then
+              exit 0
+            fi
+            if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+              current=$(curl -fsS --max-time 20 https://fluxo.fabiotech.dev/fluxo-version.json | jq -er .version)
+              [[ "v$current" != "$latest" ]] || exit 0
+            fi
+          fi
+          echo 'refresh=true' >> "$GITHUB_OUTPUT"
+      - name: Request a Pages build
+        if: steps.check.outputs.refresh == 'true'
+        env:
+          DEPLOY_HOOK: ${{ secrets.WEBSITE_DEPLOY_HOOK }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_HOOK" || { echo 'Website deploy hook is missing.'; exit 1; }
+          curl --silent --fail --max-time 30 --output /dev/null --request POST "$DEPLOY_HOOK"
