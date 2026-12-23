@@ -1,44 +1,83 @@
-# Go binary
+# Fluxo binaries and local service state. Development defaults to this directory.
 /fluxo
 /fluxo.exe
-
-# SQLite database (contains runtime data + credentials)
-fluxo.db
+*.test
 *.db
-fluxo.db-wal
-fluxo.db-shm
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+.fluxo_credentials*
+.fluxo-credentials-*
+.fluxo_token_reset_pending*
+.legacy_credentials_quarantine*
+encryption.key*
+/tls/
+/acme/
+/backups/
+/backup-tmp/
+/database-exports/
+/traffic/
+/php-repository/
+/php-updates/
+/node-updates/
+/base-fresh-origins/
+/execution-activations/
+/execution-installer-*/
+/.execution-installer-*
+/execution-installer.json
+/execution-readers.json
+/scheduler-installations/
+/scheduler-installer.json
+/installer-firewall-rules.json
 
-# Node.js
-ui/node_modules/
-ui/dist/
-/node_modules/
+# Local secrets and key material
+.env*
+*.env
+!.env.example
+.dev.vars*
+!.dev.vars.example
+.npmrc
+.netrc
+.git-credentials
+.aws/
+.ssh/
+*.pem
+*.key
+*.p12
+*.pfx
+id_ed25519
+id_rsa
+
+# Generated dashboard, demo, docs and test output
+node_modules/
+/ui/dist/
 /dist/
 /docs/.vitepress/.temp/
 /docs/.vitepress/cache/
-/.wrangler/
-.dev.vars*
-
-# IDE / editor
+/docs/.vitepress/dist/
+.wrangler/
+*.tsbuildinfo
+*.log
+coverage/
+coverage.out
+__pycache__/
+*.pyc
 /.bridge-acceptance-*/
 /.base-validation/
-.vscode/
+
+# Local tooling and editor state
+.local/
+.t3/
+.cache/
+.codex/
+.agents/
+**/.vscode/*
 .idea/
 *.swp
+*.bak
 *.swo
 *~
 .DS_Store
 Thumbs.db
-
-# Environment / secrets
-.env
-.env.local
-*.env
-.fluxo_credentials
-.legacy_credentials_quarantine*
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Python test caches
-__pycache__/
