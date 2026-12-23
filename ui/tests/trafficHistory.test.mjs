@@ -7,7 +7,7 @@ import * as vue from 'vue';
 import {renderToString} from '@vue/server-renderer';
 import {loadVue} from './helpers/loadVue.mjs';
 import * as utils from '../src/utils/trafficAnalytics.ts';
-import {demoGitHubSiteAccess} from '../../ui-site/src/api/githubAccessDemo.ts';
+import {demoGitHubSiteAccess} from '../../demo/src/api/githubAccessDemo.ts';
 
 test('range options follow every finite retention policy; all retained appears only for manual retention',()=>{
  for(const days of [30,60,90,180,365]) {
@@ -87,7 +87,7 @@ test('mounted range menu adapts on polling, falls back after retention reduction
 
 test('demo longer ranges are bounded, retain forward-only API rules and do not resurrect deleted history',async t=>{
  const old=Date.now;let now=Date.parse('2020-01-01T12:00:00Z');Date.now=()=>now;t.after(()=>Date.now=old);
- const source=await readFile(new URL('../../ui-site/src/api/mock.ts',import.meta.url),'utf8');
+ const source=await readFile(new URL('../../demo/src/api/mock.ts',import.meta.url),'utf8');
  const js=stripTypeScriptTypes(`const demoGitHubSiteAccess=${demoGitHubSiteAccess.toString()};const appVersion='test';const createRequestID=()=> 'demo';const trafficAPISettings=${utils.trafficAPISettings.toString()};\n`+source.replace(/^import .*\r?\n/gm,''));
  const {MockApiClient}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
  const client=new MockApiClient();const path='/api/v1/sites/1/traffic-analytics';

@@ -375,8 +375,11 @@ def verify_release(role, subject, private, command, go):
             'Release checksum manifest differs')
     for name in ('install.sh', 'LICENSE'):
         require((directory / name).read_bytes() == source_file(subject['source'], name), 'Release asset differs from exact source: ' + name)
-    require((directory / 'install.sh').read_bytes() == source_file(subject['source'], 'ui-site/public/install.sh'),
-            'Published installer copies differ')
+    # Pre-split releases also shipped a tracked website copy. Keep checking it.
+    legacy = 'ui-site/public/install.sh'
+    if git('ls-tree', '--name-only', subject['source'], '--', legacy).strip():
+        require((directory / 'install.sh').read_bytes() == source_file(subject['source'], legacy),
+                'Published installer copies differ')
     pin_source = source_file(subject['source'], '.github/release-tool-versions.conf')
     pins = parse_pins(pin_source)
     expected_toolchain = '\n'.join(label + ' ' + pins[key] for label, key in

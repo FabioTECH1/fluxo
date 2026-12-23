@@ -6,7 +6,7 @@
     "noEmit": true,
     "strict": true,
     "target": "ES2022",
-    "typeRoots": ["../ui-site/node_modules/@cloudflare"],
+    "typeRoots": ["../node_modules/@cloudflare"],
     "types": ["workers-types"]
   },
   "include": ["./**/*.ts"]

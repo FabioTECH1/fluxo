@@ -6,7 +6,7 @@ import { createSSRApp, createRenderer, h, nextTick, ref } from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import { loadVue } from './helpers/loadVue.mjs';
 import { deploymentDuration, refreshSelectedDeployment } from '../src/utils/deploymentPresentation.ts';
-import { demoGitHubSiteAccess } from '../../ui-site/src/api/githubAccessDemo.ts';
+import { demoGitHubSiteAccess } from '../../demo/src/api/githubAccessDemo.ts';
 import { trafficAPISettings } from '../src/utils/trafficAnalytics.ts';
 
 const start = '2026-11-20T12:00:00Z';
@@ -68,7 +68,7 @@ test('actual duration component renders accessible unavailable state and reacts 
 });
 
 test('demo captures distinct pending, running and completed boundaries while old fixtures remain unavailable', async t => {
-  const source = await readFile(new URL('../../ui-site/src/api/mock.ts', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../../demo/src/api/mock.ts', import.meta.url), 'utf8');
   const isolated = stripTypeScriptTypes(`const demoGitHubSiteAccess=${demoGitHubSiteAccess.toString()};const appVersion='test';const createRequestID=()=> 'demo-id';const trafficAPISettings=${trafficAPISettings.toString()};\n` + source.replace(/^import .*\r?\n/gm, ''));
   const { MockApiClient } = await import('data:text/javascript;base64,' + Buffer.from(isolated).toString('base64'));
   const timers = [];

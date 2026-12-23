@@ -11,11 +11,12 @@ fluxo.db-shm
 # Node.js
 ui/node_modules/
 ui/dist/
-ui-site/node_modules/
-ui-site/dist/
-ui-site/.ssr/
-ui-site/docs/.vitepress/.temp/
-ui-site/docs/.vitepress/cache/
+/node_modules/
+/dist/
+/docs/.vitepress/.temp/
+/docs/.vitepress/cache/
+/.wrangler/
+.dev.vars*
 
 # IDE / editor
 /.bridge-acceptance-*/

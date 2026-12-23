@@ -1,5 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://fluxo.fabiotech.dev/sitemap.xml
-Sitemap: https://fluxo.fabiotech.dev/docs/sitemap.xml

@@ -10,14 +10,14 @@ Read the complete installation and operations handbook at **[fluxo.fabiotech.dev
 
 See the [release notes](CHANGELOG.md) for version-specific fixes and upgrade guidance.
 
-Use the [installation guide](ui-site/docs/getting-started/installation.md) for a fresh server and the [upgrade guide](ui-site/docs/getting-started/upgrade.md) for an existing installation.
+Use the [installation guide](docs/getting-started/installation.md) for a fresh server and the [upgrade guide](docs/getting-started/upgrade.md) for an existing installation.
 
-- **[Traffic Analytics](ui-site/docs/operations/traffic-analytics.md)** — origin request and API reports, collection controls, configurable retention, and bounded history ranges through 365 days or all retained history.
-- **[Site Network and wildcard routing](ui-site/docs/site-management/domains-ssl.md)** — managed whole-site password protection, exact-path redirects and wildcard subdomains with separate DNS and certificate requirements.
-- **[Nginx update awareness](ui-site/docs/operations/runtimes.md#nginx)** — daily and manual checks against configured APT repositories, with SSH instructions. Package installation remains an operator action.
-- **[System settings](ui-site/docs/operations/settings.md#system)** — supported Ubuntu automatic security-update controls, the running kernel, restart-required notices and confirmed manual server restarts with service-status reporting.
+- **[Traffic Analytics](docs/operations/traffic-analytics.md)** — origin request and API reports, collection controls, configurable retention, and bounded history ranges through 365 days or all retained history.
+- **[Site Network and wildcard routing](docs/site-management/domains-ssl.md)** — managed whole-site password protection, exact-path redirects and wildcard subdomains with separate DNS and certificate requirements.
+- **[Nginx update awareness](docs/operations/runtimes.md#nginx)** — daily and manual checks against configured APT repositories, with SSH instructions. Package installation remains an operator action.
+- **[System settings](docs/operations/settings.md#system)** — supported Ubuntu automatic security-update controls, the running kernel, restart-required notices and confirmed manual server restarts with service-status reporting.
 
-Older installations that have not entered the base follow [Upgrade an older installation](ui-site/docs/operations/baseline-bridge.md). Existing admitted bases update directly. Interrupted operations retain their exact-release recovery requirements.
+Older installations that have not entered the base follow [Upgrade an older installation](docs/operations/baseline-bridge.md). Existing admitted bases update directly. Interrupted operations retain their exact-release recovery requirements.
 
 Release artifacts are signed and immutable.
 
@@ -77,14 +77,14 @@ Go or `--rust` for Laravel Rust. You can also set up these runtimes later from
 the dashboard. Python uses Ubuntu's system interpreter and creates an isolated
 environment for each deployed site.
 
-See [Installation](ui-site/docs/getting-started/installation.md) for the complete
+See [Installation](docs/getting-started/installation.md) for the complete
 flag reference, saved choices, and interrupted-installation steps.
-See [Laravel Go](ui-site/docs/sites/laravel-go.md) and
-[Laravel Rust](ui-site/docs/sites/laravel-rust.md) for project requirements and
-[Laravel features](ui-site/docs/site-management/laravel-features.md) for the
+See [Laravel Go](docs/sites/laravel-go.md) and
+[Laravel Rust](docs/sites/laravel-rust.md) for project requirements and
+[Laravel features](docs/site-management/laravel-features.md) for the
 PHP, Go, and Rust support table.
 
-The installer saves optional-component choices and reuses them on retries and upgrades. Explicit flags override saved choices; skipping a component does not remove an installed runtime. See [Installation](ui-site/docs/getting-started/installation.md) for saved choices and [Existing Node.js toolchains](ui-site/docs/getting-started/upgrade.md#existing-node-js-toolchains) for runtime preservation and repair.
+The installer saves optional-component choices and reuses them on retries and upgrades. Explicit flags override saved choices; skipping a component does not remove an installed runtime. See [Installation](docs/getting-started/installation.md) for saved choices and [Existing Node.js toolchains](docs/getting-started/upgrade.md#existing-node-js-toolchains) for runtime preservation and repair.
 
 Published binaries from `v0.4.10` onward include an attached GitHub build-provenance bundle. The installer verifies the expected repository, release tag, signing workflow, hosted runner, artifact digest, and transparency-log signature before executing the candidate. The bundle is fetched as a public release asset, so installation does not require a GitHub account or token. Its temporary GitHub CLI verifier is version-pinned with hashes embedded in the installer. The release workflow also pins every third-party Action and embeds the checked-in Node.js and Bun architecture hashes, npm integrity values for Corepack, pnpm, and Yarn, and exact Composer and WP-CLI baselines into each Fluxo release. Fluxo keeps Composer on the stable Composer 2 channel with a weekly maintenance job.
 
@@ -128,13 +128,13 @@ The reset command displays both the administrator username and the new token, an
 
 ## Upgrade
 
-Review the [upgrade guide](ui-site/docs/getting-started/upgrade.md), back up applications and Fluxo data, and finish pending runtime maintenance before upgrading. Existing admitted bases use the normal installer:
+Review the [upgrade guide](docs/getting-started/upgrade.md), back up applications and Fluxo data, and finish pending runtime maintenance before upgrading. Existing admitted bases use the normal installer:
 
 ```bash
 curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash
 ```
 
-Installations that have not entered the base first follow [Upgrade an older installation](ui-site/docs/operations/baseline-bridge.md). For a pinned release or interrupted operation, use the [matching tagged installer](ui-site/docs/getting-started/installation.md#install-a-specific-release). Preserve the exact release, recovery evidence, and original options reported by that operation.
+Installations that have not entered the base first follow [Upgrade an older installation](docs/operations/baseline-bridge.md). For a pinned release or interrupted operation, use the [matching tagged installer](docs/getting-started/installation.md#install-a-specific-release). Preserve the exact release, recovery evidence, and original options reported by that operation.
 
 The installer snapshots the supported installation state and checks the running panel after replacement. PHP and Node.js maintenance use separate reviewed workflows. Read the upgrade guide for preservation, rollback limits, and verification rather than treating a binary replacement as application recovery.
 

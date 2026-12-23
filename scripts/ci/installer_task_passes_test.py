@@ -27,6 +27,8 @@ class InstallerTaskPasses(unittest.TestCase):
             script = r'''
 set -euo pipefail
 DASHBOARD_USE_HTTP=false
+PANEL_DOMAIN_EXPECTED=""
+PANEL_DOMAIN_HEALTH_REQUIRED=false
 INSTALLED_FLUXO_VERSION=0.4.53-test.1
 task_step=0
 sudo() {
@@ -109,8 +111,10 @@ read_active_panel_domain() { printf ''; }
         self.assertEqual([], calls)
 
     def test_public_installer_is_identical(self):
-        self.assertEqual((ROOT / "install.sh").read_bytes(),
-                         (ROOT / "ui-site/public/install.sh").read_bytes())
+        with tempfile.TemporaryDirectory() as output:
+            subprocess.run(["bash", "scripts/installer/export.sh", output], cwd=ROOT, check=True)
+            self.assertEqual((ROOT / "install.sh").read_bytes(),
+                             (pathlib.Path(output) / "install.sh").read_bytes())
 
 
 if __name__ == "__main__":

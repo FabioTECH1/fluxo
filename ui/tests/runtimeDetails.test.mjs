@@ -6,11 +6,11 @@ import * as vueRouter from 'vue-router';
 import {load} from './helpers/componentHarness.mjs';
 import {loadVue} from './helpers/loadVue.mjs';
 import {phpSummary,nodeSummary,summaryLabel,upstreamVersion} from '../src/utils/runtimeUpdateDetails.ts';
-import {demoGitHubSiteAccess} from '../../ui-site/src/api/githubAccessDemo.ts';
+import {demoGitHubSiteAccess} from '../../demo/src/api/githubAccessDemo.ts';
 import {trafficAPISettings} from '../src/utils/trafficAnalytics.ts';
 
 async function demoRuntimeClient(){
- const source=await readFile(new URL('../../ui-site/src/api/mock.ts',import.meta.url),'utf8');
+ const source=await readFile(new URL('../../demo/src/api/mock.ts',import.meta.url),'utf8');
  const js=stripTypeScriptTypes(`const demoGitHubSiteAccess=${demoGitHubSiteAccess.toString()};const appVersion='test';const createRequestID=()=> 'demo';const trafficAPISettings=${trafficAPISettings.toString()};\n`+source.replace(/^import .*\r?\n/gm,''));
  const {MockApiClient}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
  return new MockApiClient();
@@ -36,15 +36,19 @@ test('demo Go and Rust list ready installed compilers with valid selected defaul
 });
 
 test('demo compiler routes resolve directly and never fall through to Overview',async t=>{
- const source=await readFile(new URL('../../ui-site/src/router.ts',import.meta.url),'utf8');
- const bindings={'vue-router':{...vueRouter,createWebHistory:()=>vueRouter.createMemoryHistory()},'./public-routes':{publicRoutes:[]},'./seo':{applyPublicPageMeta(){}}};
- for(const match of source.matchAll(/import\s+\w+\s+from\s+['"](@fluxo\/[^'"]+)['"]/g))bindings[match[1]]=box;
+ const source=await readFile(new URL('../../demo/src/router.ts',import.meta.url),'utf8');
+ const routes=await readFile(new URL('../src/router/dashboard.ts',import.meta.url),'utf8');
+ const bindings={'vue-router':{...vueRouter,createWebHistory:()=>vueRouter.createMemoryHistory()}};
+ for(const match of routes.matchAll(/import\s+\w+\s+from\s+['"](\.\.\/views\/[^'"]+)['"]/g))bindings[match[1]]=box;
  const Go={name:'DemoGo',render:()=>null},Rust={name:'DemoRust',render:()=>null};
- bindings['@fluxo/views/RuntimeGo.vue']=Go;bindings['@fluxo/views/RuntimeRust.vue']=Rust;
+ bindings['../views/RuntimeGo.vue']=Go;bindings['../views/RuntimeRust.vue']=Rust;
+ bindings['@fluxo/router/dashboard']=await load(routes,bindings);
  const oldStorage=globalThis.localStorage,oldDocument=globalThis.document;
  globalThis.localStorage={getItem:()=> 'demo',setItem(){}};globalThis.document={title:''};
  t.after(()=>{globalThis.localStorage=oldStorage;globalThis.document=oldDocument;});
  const {demoRouter}=await load(source,bindings);
+ assert.ok(demoRouter.options.routes.includes(bindings['@fluxo/router/dashboard'].dashboardRoutes[0]));
+ assert.equal(demoRouter.resolve('/sites/1/settings/network').name,'site-settings-network');
  for(const [path,page,title] of [['/runtime/go',Go,'Go'],['/runtime/rust',Rust,'Rust']]){
   await demoRouter.push(path);
   assert.equal(demoRouter.currentRoute.value.path,path);assert.equal(demoRouter.currentRoute.value.matched.at(-1).components.default,page);assert.equal(globalThis.document.title,`${title} — Fluxo`);

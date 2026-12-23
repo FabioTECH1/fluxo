@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>html{background:#fff}html.dark{background:#030712}</style>
+  <script>
+    try {
+      const savedTheme = localStorage.getItem('fluxo_theme')
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+      const useDarkTheme = savedTheme === 'dark' || (savedTheme !== 'light' && prefersDark)
+      document.documentElement.classList.toggle('dark', useDarkTheme)
+      document.documentElement.style.colorScheme = useDarkTheme ? 'dark' : 'light'
+    } catch {}
+  </script>
+  <title>Fluxo Live Demo</title>
+  <meta name="description" content="Explore a read-only demonstration of the Fluxo server control panel.">
+  <meta name="robots" content="noindex,nofollow">
+  <link rel="canonical" href="https://fluxo.fabiotech.dev/demo/sites">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Fluxo">
+  <meta property="og:url" content="https://fluxo.fabiotech.dev/demo/sites">
+  <meta property="og:title" content="Fluxo Live Demo">
+  <meta property="og:description" content="Explore a read-only demonstration of the Fluxo server control panel.">
+  <meta property="og:image" content="https://fluxo.fabiotech.dev/og-image.png?v=%VITE_FLUXO_VERSION%-sites">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:url" content="https://fluxo.fabiotech.dev/demo/sites">
+  <meta name="twitter:title" content="Fluxo Live Demo">
+  <meta name="twitter:description" content="Explore a read-only demonstration of the Fluxo server control panel.">
+  <meta name="twitter:image" content="https://fluxo.fabiotech.dev/og-image.png?v=%VITE_FLUXO_VERSION%-sites">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Fluxo Live Demo","url":"https://fluxo.fabiotech.dev/demo/sites","isPartOf":{"@type":"WebSite","name":"Fluxo","url":"https://fluxo.fabiotech.dev/"}}</script>
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div id="app"></div>
+  <noscript>This site requires JavaScript to run.</noscript>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

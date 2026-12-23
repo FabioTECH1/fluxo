@@ -172,8 +172,8 @@ test('wildcard input normalizes before save and combined certificate scope retai
 });
 
 async function demo() {
-  const source = await readFile(new URL('../../ui-site/src/api/mock.ts', import.meta.url), 'utf8');
-  const { demoGitHubSiteAccess } = await import('../../ui-site/src/api/githubAccessDemo.ts');
+  const source = await readFile(new URL('../../demo/src/api/mock.ts', import.meta.url), 'utf8');
+  const { demoGitHubSiteAccess } = await import('../../demo/src/api/githubAccessDemo.ts');
   const { trafficAPISettings } = await import('../src/utils/trafficAnalytics.ts');
   const bindings = Object.entries({ ...validation, certificateHostnames, demoGitHubSiteAccess, trafficAPISettings }).map(([name, fn]) => `const ${name}=${fn.toString()};`).join('\n');
   const raw = stripTypeScriptTypes(bindings + "\nconst appVersion='demo';const createRequestID=()=> 'demo-id';\n" + source.replace(/^import .*\r?\n/gm, ''));
@@ -225,13 +225,14 @@ test('actual API client reads fresh network state and sends revisioned JSON for 
 });
 
 test('actual demo fetch interceptor admits only scoped simulated mutations and forwards DELETE revision bodies', async () => {
-  const { MockApiClient } = await demo(); const source = await readFile(new URL('../../ui-site/src/main.ts', import.meta.url), 'utf8');
+  const { MockApiClient } = await demo(); const source = await readFile(new URL('../../demo/src/main.ts', import.meta.url), 'utf8');
   let blocked = 0, escaped = 0;
-  const environment = { window: { fetch: async () => { escaped++; throw Error('Network escaped interceptor'); } }, mockApi: new MockApiClient(), showDemoModal: () => blocked++ };
+  const environment = { window: { location: { href: 'http://localhost/demo/sites' }, fetch: async () => { escaped++; throw Error('Network escaped interceptor'); } }, mockApi: new MockApiClient(), showDemoModal: () => blocked++ };
   const key = `interceptorTest${++sequence}`; globalThis[key] = environment;
-  const isolated = stripTypeScriptTypes(`const {window,mockApi,showDemoModal}=globalThis.${key};\n` + source.slice(source.indexOf('const originalFetch ='), source.indexOf('// Dispatch:')));
+  const isolated = stripTypeScriptTypes(`const {window,mockApi,showDemoModal}=globalThis.${key};\n` + source.slice(source.indexOf('const originalFetch ='), source.indexOf('// Mount the demo')));
   await import('data:text/javascript;base64,' + Buffer.from(isolated).toString('base64'));
   const request = (url, method = 'GET', body) => environment.window.fetch(url, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  assert.equal((await environment.window.fetch(new Request('http://localhost/api/v1/sites/1', { method: 'DELETE' }))).status, 403);
   let current = await (await request('/api/v1/sites/1/network')).json();
   current = await (await request('/api/v1/sites/1/network/redirects', 'POST', { expected_revision: current.revision, source: '/before', destination: '/after', status: 301 })).json();
   const result = await request(`/api/v1/sites/1/network/redirects/${current.redirects[0].id}`, 'DELETE', { expected_revision: current.revision }); assert.equal(result.status, 200); assert.deepEqual((await result.json()).redirects, []);
@@ -258,7 +259,7 @@ test('actual demo fetch interceptor admits only scoped simulated mutations and f
   assert.equal((await toggled.json()).enabled, true);
   const sent = await request(notification + '/test', 'POST');
   assert.deepEqual(await sent.json(), { simulated: true });
-  const restricted = await request('/api/v1/sites/1', 'PUT', { domain: 'unapproved.example' }); assert.equal(restricted.status, 403); assert.equal(blocked, 1); assert.equal(escaped, 0);
+  const restricted = await request('/api/v1/sites/1', 'PUT', { domain: 'unapproved.example' }); assert.equal(restricted.status, 403); assert.equal(blocked, 2); assert.equal(escaped, 0);
 });
 
 test('Nginx demo uses explicit discovery and candidate-bound dismiss without any install action', async () => {

@@ -91,8 +91,8 @@ test('shared disclosure opens and closes actual details with accessible state',a
 });
 
 test('actual demo routes simulate settings, reject malformed policy and never pretend to reboot',async()=>{
- const source=await readFile(new URL('../../ui-site/src/api/mock.ts',import.meta.url),'utf8');
- const {demoGitHubSiteAccess}=await import('../../ui-site/src/api/githubAccessDemo.ts');
+ const source=await readFile(new URL('../../demo/src/api/mock.ts',import.meta.url),'utf8');
+ const {demoGitHubSiteAccess}=await import('../../demo/src/api/githubAccessDemo.ts');
  const {trafficAPISettings}=await import('../src/utils/trafficAnalytics.ts');
  const raw=stripTypeScriptTypes(`import {APIError} from ${JSON.stringify(new URL('../src/utils/apiError.ts',import.meta.url).href)};const demoGitHubSiteAccess=${demoGitHubSiteAccess.toString()};const trafficAPISettings=${trafficAPISettings.toString()};const appVersion='demo';const createRequestID=()=> 'demo-id';\n`+source.replace(/^import .*\r?\n/gm,''));
  const {MockApiClient}=await import('data:text/javascript;base64,'+Buffer.from(raw).toString('base64'));

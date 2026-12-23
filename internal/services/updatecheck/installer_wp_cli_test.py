@@ -19,6 +19,8 @@ class WPCLIReuse(unittest.TestCase):
     def setUpClass(cls):
         cls.private = tempfile.TemporaryDirectory(prefix="fluxo-wp-cli-signature-")
         cls.root = Path(cls.private.name)
+        cls.exported = cls.root / "install.sh"
+        subprocess.run(["bash", "scripts/installer/export.sh", cls.root], cwd=ROOT, check=True)
         cls.home = cls.root / "gpg"
         cls.home.mkdir(mode=0o700)
         cls.env = dict(os.environ, GNUPGHOME=str(cls.home))
@@ -61,7 +63,7 @@ class WPCLIReuse(unittest.TestCase):
                 victim = root / "unrelated"
                 victim.write_bytes(b"preserve unrelated content")
                 target.symlink_to(victim)
-            script = ROOT / ("ui-site/public/install.sh" if public else "install.sh")
+            script = self.exported if public else ROOT / "install.sh"
             text = script.read_text()
             start = text.index("install_wp_cli() (")
             end = text.index("\n)\n", start) + 3
@@ -136,8 +138,8 @@ atomic_install_root() {
                     self.run_case(scenario, public)
 
     def test_installer_reads_wp_cli_3_and_older_release_pins(self):
-        for script in ("install.sh", "ui-site/public/install.sh"):
-            text = (ROOT / script).read_text()
+        for script in (ROOT / "install.sh", self.exported):
+            text = script.read_text()
             start = text.index("load_release_installer_tool_versions() {")
             function = text[start:text.index("\n}\n", start) + 3]
             for version, accepted in ((RELEASE_WP_CLI_VERSION, True), ("2.12.0", True),

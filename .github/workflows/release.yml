@@ -25,7 +25,7 @@ jobs:
           cache: npm
           cache-dependency-path: |
             ui/package-lock.json
-            ui-site/package-lock.json
+            package-lock.json
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
@@ -34,22 +34,19 @@ jobs:
       - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install -y nginx gnupg
 
-      - name: Validate installer copies
+      - name: Validate installer
         run: |
           bash -n install.sh
-          bash -n ui-site/public/install.sh
-          cmp -s install.sh ui-site/public/install.sh || {
-            echo "ui-site/public/install.sh must match install.sh" >&2
-            exit 1
-          }
 
       - name: Build dashboard
         working-directory: ui
         run: npm ci && npm test && npm run build
 
-      - name: Build website and documentation
-        working-directory: ui-site
-        run: npm ci && npm run build
+      - name: Build demo, documentation and public installer
+        run: |
+          npm ci
+          npm run build
+          cmp install.sh dist/install.sh
 
       - name: Test backend and Nginx routing
         run: go test ./...

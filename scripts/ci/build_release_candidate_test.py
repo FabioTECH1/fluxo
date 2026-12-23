@@ -49,6 +49,12 @@ class CandidateSourceIdentityTest(unittest.TestCase):
         self.assertEqual(result['installer_sha256'], digest('install.sh'))
         self.assertEqual(result['tool_pins_sha256'], digest('.github/release-tool-versions.conf'))
 
+    def test_single_installer_checkout(self):
+        Path('ui-site/public/install.sh').unlink()
+        self.commit()
+        with patch.dict(os.environ, {'GITHUB_SHA': self.git('rev-parse', 'HEAD').strip()}):
+            self.assertEqual(source_identity()['installer_sha256'], digest('install.sh'))
+
     def test_changed_installer_cannot_keep_old_source_identity(self):
         Path('install.sh').write_text('changed installer\n')
         with self.assertRaisesRegex(RuntimeError, 'differs from the recorded commit'):

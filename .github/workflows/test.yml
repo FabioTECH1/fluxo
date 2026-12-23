@@ -27,20 +27,15 @@ jobs:
           cache: npm
           cache-dependency-path: |
             ui/package-lock.json
-            ui-site/package-lock.json
+            package-lock.json
 
       - name: Install Nginx
         run: sudo apt-get update && sudo apt-get install -y nginx
 
-      - name: Validate installer copies
+      - name: Validate installer
         run: |
           set -euo pipefail
           bash -n install.sh
-          bash -n ui-site/public/install.sh
-          cmp -s install.sh ui-site/public/install.sh || {
-            echo "ui-site/public/install.sh must match install.sh" >&2
-            exit 1
-          }
           source .github/release-tool-versions.conf
           for hash in "$NODE_AMD64_SHA256" "$NODE_ARM64_SHA256" "$BUN_AMD64_SHA256" "$BUN_AMD64_BASELINE_SHA256" "$BUN_ARM64_SHA256" "$UV_AMD64_SHA256" "$UV_ARM64_SHA256" "$COMPOSER_SHA256"; do
             [[ "$hash" =~ ^[0-9a-f]{64}$ ]]
@@ -60,9 +55,11 @@ jobs:
         working-directory: ui
         run: npm ci && npm test && npm run build
 
-      - name: Build website and documentation
-        working-directory: ui-site
-        run: npm ci && npm run build
+      - name: Build demo, documentation and public installer
+        run: |
+          npm ci
+          npm run build
+          cmp install.sh dist/install.sh
 
       - name: Test backend and Nginx routing
         run: go test ./...

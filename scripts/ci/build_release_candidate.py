@@ -34,8 +34,12 @@ def source_identity():
         raise RuntimeError('Candidate source or installer differs from the recorded commit')
     if os.environ.get('GITHUB_SHA', source) != source:
         raise RuntimeError('Candidate checkout differs from the requested workflow source')
-    if Path('install.sh').read_bytes() != Path('ui-site/public/install.sh').read_bytes():
+    # Old sources had a second installer. New builds export the canonical script.
+    legacy = Path('ui-site/public/install.sh')
+    if legacy.exists() and Path('install.sh').read_bytes() != legacy.read_bytes():
         raise RuntimeError('Website and release installers differ')
+    if Path('install.sh').is_symlink() or Path('install.sh').read_bytes() != subprocess.check_output(prefix + ['show', 'HEAD:install.sh']):
+        raise RuntimeError('Release installer differs from the recorded commit')
     return {'source': source, 'source_tree': tree, 'tracked_source_clean': True,
             'installer_sha256': digest('install.sh'),
             'tool_pins_sha256': digest('.github/release-tool-versions.conf')}

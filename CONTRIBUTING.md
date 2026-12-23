@@ -24,6 +24,10 @@ FLUXO_USE_HTTP=1 ./fluxo
 
 See [AGENTS.md](AGENTS.md) for the full architecture overview, API reference, and coding conventions.
 
+## Test the demo and docs
+
+From the repository root, run `npm ci --prefix ui` and `npm ci`. Use `npm run dev` for the demo, `npm run docs:dev` for the documentation, and `npm run build` to validate the public assets. See the [development guide](docs/reference/development.md) for details.
+
 ## Before submitting a PR
 
 1. **Typecheck** — `cd ui && npx vue-tsc -b --noEmit`

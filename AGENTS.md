@@ -38,18 +38,17 @@ internal/services/               → wrappers for: nginx, php, git, ssl, firewal
 ui/embed.go                      → //go:embed dist/* serves SPA with History API fallback
 ui/src/components/               → reusable UI components (BaseModal, SidebarNav, Card, DataTable, etc.)
 ui/src/composables/              → shared composition functions (useTheme, useToast, useConfirm)
-ui-site/                         → prerendered landing/blog + live demo (deployed to Cloudflare Pages)
-ui-site/content/blog/            → Markdown blog articles discovered and prerendered at build time
-ui-site/scripts/prerender.mjs    → emits static public HTML, SEO metadata, sitemap, and demo shell
-ui-site/src/api/mock.ts          → mock API client for the demo (intercepts /api/v1/*)
-ui-site/src/views/Landing.vue    → product landing page
+ui/src/router/dashboard.ts       → routes shared by the dashboard and demo
+demo/                            → standalone demo entry, simulated API, and restrictions
+docs/                            → Markdown and VitePress configuration
+functions/                       → Pages release metadata and installer redirects
 ```
 
 ## Commands & shortcuts
 
 - **Full build**: `cd ui && npm run build && cd .. && go build -o fluxo ./cmd/fluxo`
 - **UI dev server**: `cd ui && npm run dev` (Vite standalone, no Go backend)
-- **Site dev server**: `cd ui-site && npm run dev` (landing page + demo, no backend needed)
+- **Demo**: `npm ci --prefix ui && npm ci && npm run dev` from the repository root, then open `/demo/`
 - **Frontend typecheck**: `cd ui && npx vue-tsc -b --noEmit`
 - **Scheduler policy review**: `sudo /usr/local/bin/fluxo scheduler-loader inspect`; explicit stopped-panel migration uses `requalify EPOCH OLD_POLICY NEW_POLICY`, interrupted publication uses `recover PUBLICATION_UUID` (see existing CLI reference)
 - **Retained task helpers**: stopped-panel `execution-compatibility refresh-task-helpers TASK_CORE_SHA256` archives the exact current task state and original floor; recover with the same image and `execution-compatibility recover OPERATION_UUID`
@@ -69,7 +68,7 @@ ui-site/src/views/Landing.vue    → product landing page
 - **syscmd.RunAsUser** drops privileges to target user (e.g. www-data)
 - WebSocket at `/api/v1/ws` authenticates via token query param
 - pprof always active at `127.0.0.1:6060`
-- Root bridge reader/historical-retirement and task registration repair commands are documented in `ui-site/docs/reference/cli.md`; publication is distinct from genuine cron acknowledgement and certification.
+- Root bridge reader/historical-retirement and task registration repair commands are documented in `docs/reference/cli.md`; publication is distinct from genuine cron acknowledgement and certification.
 - Deploy scripts always run as `fluxo`
 - Node.js app ports must be unique (`app_port` check in `handleCreateSite`)
 - Deploy strategies in `internal/services/deploy/strategies.go` (standard, zero-downtime, octane)
@@ -211,21 +210,8 @@ curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash
 curl -fsSL https://raw.githubusercontent.com/FabioTECH1/fluxo/main/install.sh -o install.sh && FLUXO_GITHUB_REPO=myorg/fluxo sudo -E bash install.sh
 ```
 
-## Cloudflare Pages Deployment
+## Public website assets
 
-The `ui-site/` project is deployed to Cloudflare Pages. Build settings:
+The website and blog have their own repository. Keep dashboard routes in `ui/src/router/dashboard.ts` and update the demo mocks and tests with the feature. The dashboard version in `ui/package.json` supplies the demo and docs version.
 
-| Setting | Value |
-|---|---|
-| Framework preset | **None** (manual) |
-| Production branch | `main` |
-| Build command | `cd ui && npm install && cd ../ui-site && npm install && npm run build` |
-| Build output directory | `ui-site/dist` |
-| Root directory | *(leave blank)* |
-| Custom domain | `fluxo.fabiotech.dev` |
-
-The public latest-release manifest is served by the Pages Function at `functions/api/v1/releases/latest.ts`. It validates and caches GitHub's latest published release metadata; keep the Pages project root blank so Cloudflare discovers the repository-root `functions/` directory.
-
-The same build prerenders `/`, `/blog`, and every Markdown article into static HTML. `/demo/*` remains a Vue SPA served through `demo/index.html`, and `_routes.json` keeps Pages Functions limited to `/api/v1/releases/*`.
-
-The `ui/src/tsconfig.json` file allows Oxc (Vite 8's transformer) to find tsconfig for `@fluxo` aliased imports. No changes needed between pushes — Cloudflare auto-deploys on every `git push main`.
+Run `npm ci --prefix ui && npm ci && npm run build` from the root. The build exports `dist/demo/`, `dist/demo-assets/`, `dist/docs/`, the installer, dashboard preview, and Pages invocation rules. Only edit the root `install.sh`. The website builds from approved product source, includes the release handlers under `functions/`, and verifies the installer before deployment. A public build must work without the website repository or deployment credentials.

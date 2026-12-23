@@ -98,6 +98,5 @@ else:
     text=text.replace('detect_arch() {',block+'\ndetect_arch() {',1)
 if '--check' in sys.argv:
     assert text==p.read_text(),'reporting embed differs'
-    assert text==(root/'ui-site/public/install.sh').read_text(),'installer copies differ'
 else:
-    p.write_text(text);(root/'ui-site/public/install.sh').write_text(text)
+    p.write_text(text)

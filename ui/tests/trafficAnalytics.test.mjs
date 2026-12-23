@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { demoGitHubSiteAccess } from '../../ui-site/src/api/githubAccessDemo.ts';
+import { demoGitHubSiteAccess } from '../../demo/src/api/githubAccessDemo.ts';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
@@ -139,7 +139,7 @@ test('polling stops when hidden, deactivated or unmounted, and disabled collecti
 });
 
 test('demo starts off, applies switches asynchronously, preserves history and uses the same switch to restart', async t => {
-  const source = await readFile(new URL('../../ui-site/src/api/mock.ts', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../../demo/src/api/mock.ts', import.meta.url), 'utf8');
   const isolated = stripTypeScriptTypes(`const demoGitHubSiteAccess=${demoGitHubSiteAccess.toString()};const appVersion='test';const createRequestID=()=> 'demo-id';const trafficAPISettings=${trafficAPISettings.toString()};\n` + source.replace(/^import .*\r?\n/gm, ''));
   const { MockApiClient } = await import('data:text/javascript;base64,' + Buffer.from(isolated).toString('base64'));
   const client = new MockApiClient();
@@ -230,7 +230,7 @@ test('chart presentation keeps API status errors distinct and Pages uses only st
 });
 
 test('demo API settings work while off and apply forward without reclassifying retained endpoint history', async t => {
-  const source = await readFile(new URL('../../ui-site/src/api/mock.ts', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../../demo/src/api/mock.ts', import.meta.url), 'utf8');
   const isolated = stripTypeScriptTypes(`const demoGitHubSiteAccess=${demoGitHubSiteAccess.toString()};const appVersion='test';const createRequestID=()=> 'demo-id';const trafficAPISettings=${trafficAPISettings.toString()};\n` + source.replace(/^import .*\r?\n/gm, ''));
   const { MockApiClient } = await import('data:text/javascript;base64,' + Buffer.from(isolated).toString('base64'));
   const originalNow = Date.now;
@@ -314,7 +314,7 @@ test('retention controls expose finite and manual policies with the shared polic
 });
 
 test('demo retention is server-wide, rejects malformed values, and cannot resurrect expired or deleted history', async t => {
-  const source = await readFile(new URL('../../ui-site/src/api/mock.ts', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../../demo/src/api/mock.ts', import.meta.url), 'utf8');
   const isolated = stripTypeScriptTypes(`const demoGitHubSiteAccess=${demoGitHubSiteAccess.toString()};const appVersion='test';const createRequestID=()=> 'demo-id';const trafficAPISettings=${trafficAPISettings.toString()};\n` + source.replace(/^import .*\r?\n/gm, ''));
   const { MockApiClient } = await import('data:text/javascript;base64,' + Buffer.from(isolated).toString('base64'));
   const originalNow = Date.now;

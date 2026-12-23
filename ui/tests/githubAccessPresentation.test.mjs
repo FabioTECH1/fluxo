@@ -4,7 +4,7 @@ import { createSSRApp, createRenderer, h } from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import { loadVue } from './helpers/loadVue.mjs';
 import { githubAccessNotice, githubSiteAccessPresentation, githubTokenAction, githubAccessNeedsTokenUpdate } from '../src/utils/githubConnection.ts';
-import { demoGitHubSiteAccess } from '../../ui-site/src/api/githubAccessDemo.ts';
+import { demoGitHubSiteAccess } from '../../demo/src/api/githubAccessDemo.ts';
 const now = Date.parse('2026-11-20T12:00:00Z');
 const account = { id:1, github_user_id:123, name:'Work GitHub', username:'example', token_status:'valid', token_expires_at:null, linked_sites:4,
   deployment_access:{checked_at:'2026-11-20T12:00:00Z', sites: demoGitHubSiteAccess([1,2,3,4].map(id=>({id,domain:`site-${id}.example`,repository:`example/repo-${id}`})))}};

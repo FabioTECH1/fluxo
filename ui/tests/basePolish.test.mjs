@@ -67,6 +67,8 @@ test('sticky geometry clears the measured header, drops to natural flow on narro
 });
 test('actual router redirects old Network links preserving query/hash and selects nested Settings + Network',async()=>{
  let raw=await readFile(new URL('../src/router/index.ts',import.meta.url),'utf8');
+ const shared=await readFile(new URL('../src/router/dashboard.ts',import.meta.url),'utf8');
+ raw=raw.replace("import { dashboardRoutes } from './dashboard';",shared);
  raw=raw.replace(/const (\w+) = \(\) => import\(['"][^'"]+\.vue['"]\);?/g,'const $1 = () => Promise.resolve({render(){return null}});').replace(/^import (\w+) from ['"][^'"]+\.vue['"];?$/gm,'const $1 = {render(){return null}};').replace("import { createRouter, createWebHistory } from 'vue-router';",`import {createRouter,createMemoryHistory as createWebHistory} from '${import.meta.resolve('vue-router')}';`).replace("import { useAuthStore } from '../stores/auth';","const useAuthStore=()=>({syncFromStorage(){},isAuthenticated:true});");
  const oldDoc=globalThis.document,oldHistory=globalThis.history;globalThis.history={state:{}};globalThis.document={title:'',querySelector:()=>null};
  try {const {router}=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(raw)).toString('base64'));await router.push('/sites/17/network?review=1#redirects');assert.equal(router.currentRoute.value.fullPath,'/sites/17/settings/network?review=1#redirects');assert.equal(router.currentRoute.value.name,'site-settings-network');assert.equal(router.currentRoute.value.matched.length,3);assert.equal(globalThis.document.title,'Network — fluxo')}
