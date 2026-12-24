@@ -83,7 +83,7 @@ func main() {
 		return
 	}
 	if err := validateFixedCommandArguments(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		reportCommandError(os.Args[1:], err)
 		os.Exit(2)
 	}
 	if len(os.Args) == 4 && os.Args[1] == "laravel-rust-build-plan" {
@@ -167,7 +167,7 @@ normalStartup:
 		return
 	}
 	if err := preflightExecutionCommand(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		reportCommandError(os.Args[1:], err)
 		os.Exit(1)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "server-reboot-execute" {
@@ -345,7 +345,7 @@ normalStartup:
 			}
 		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			reportCommandError(os.Args[1:], err)
 			os.Exit(1)
 		}
 		return
@@ -529,12 +529,12 @@ normalStartup:
 		defer cancel()
 		if len(os.Args) == 4 {
 			if err = scheduler.EntryReceipt(ctx, id, os.Args[3]); err != nil {
-				fmt.Fprintln(os.Stderr, err)
+				reportCommandError(os.Args[1:], err)
 				os.Exit(1)
 			}
 		}
 		if _, err = scheduler.Dispatch(ctx, id); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			reportCommandError(os.Args[1:], err)
 			os.Exit(1)
 		}
 		return
@@ -543,7 +543,7 @@ normalStartup:
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		if err := scheduler.Receipt(ctx, os.Args[2], os.Args[3], 0); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			reportCommandError(os.Args[1:], err)
 			os.Exit(1)
 		}
 		return

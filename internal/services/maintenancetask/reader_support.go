@@ -43,6 +43,10 @@ func verifyHelperReaderContracts(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
+	return requireHelperReaderContracts(have)
+}
+
+func requireHelperReaderContracts(have executiondomain.ReaderCapabilities) error {
 	need := executiondomain.Capabilities()
 	need.SchedulerSchemas = nil
 	need.SchedulerSupport = 0

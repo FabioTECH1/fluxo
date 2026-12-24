@@ -10,12 +10,16 @@ import (
 
 const optionalProfileRole = "system-task-optional-profile"
 
-// HelperCapabilities advertises optional executable profile support without
+const receiptOutputRole = "system-task-receipt-output"
+const receiptOutputContract = "local-journal-v1"
+
+// HelperCapabilities advertises executable features for installer refresh without
 // changing the committed reader floor or requirements for historical recovery.
-// The optional roles are required only for new submissions that use them.
+// Previously published triggers remain valid during an upgrade or rollback.
 func HelperCapabilities() executiondomain.ReaderCapabilities {
 	c := executiondomain.Capabilities()
 	c.RoleContracts[optionalProfileRole] = []string{imagickStartupProfile, certbotDirectoryHookContract, certbotDirectoryHookExtendedContract, certbotManualNoHooksContract}
+	c.RoleContracts[receiptOutputRole] = []string{receiptOutputContract}
 	return c
 }
 

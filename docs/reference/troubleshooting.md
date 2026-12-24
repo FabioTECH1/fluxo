@@ -355,6 +355,17 @@ On an existing panel, use **Resume repository setup** after an interruption. A c
 
 Check the engine summary in **Processes > Scheduler**. A configured file and an active Cronie/cron service are separate observations. For qualified Ubuntu cron and Cronie configurations, an initial failed legacy migration is retried in the background without restarting the engine or VPS. Allow genuine minute ticks and earlier tasks to finish, then review PHP installation again. A changed backend identity or custom configuration requires investigation; checking for PHP updates remains available.
 
+To see why an internal cron check or Scheduler launch failed, read the local
+system journal over SSH.
+
+```sh
+sudo journalctl -t fluxo-cron --since "1 hour ago" --no-pager
+```
+
+Look for the job ID and the reason for the failure. If the error repeats,
+check the job in **Processes > Scheduler**. Fluxo leaves your cron mail settings
+and application job logs unchanged. An upgrade does not clear queued mail.
+
 For support, collect a read-only sanitized diagnostic artifact:
 
 ```sh

@@ -19,8 +19,8 @@ func TestOptionalProfileInstallerReviewOnlyRecognizedCapabilities(t *testing.T) 
 	for _, scenario := range []string{"needs-refresh", "already-capable", "unchanged-profile", "unsupported-profile", "damaged-helper"} {
 		t.Run(scenario, func(t *testing.T) {
 			ids, err := inspectOptionalProfileHelpers(context.Background(), j, func(_ context.Context, r registration) (executiondomain.ReaderCapabilities, error) {
-				if r.Contract.ID == 4 || r.Contract.ID == 5 {
-					t.Fatal("unrelated or disabled registration inspected")
+				if r.Contract.ID == 4 {
+					t.Fatal("disabled registration inspected")
 				}
 				if scenario == "damaged-helper" {
 					return executiondomain.ReaderCapabilities{}, errors.New("actual helper digest mismatch")
@@ -28,9 +28,11 @@ func TestOptionalProfileInstallerReviewOnlyRecognizedCapabilities(t *testing.T) 
 				if scenario == "already-capable" {
 					return HelperCapabilities(), nil
 				}
-				return executiondomain.Capabilities(), nil
+				have := HelperCapabilities()
+				delete(have.RoleContracts, optionalProfileRole)
+				return have, nil
 			}, func(_ context.Context, c Contract) (profile, error) {
-				if scenario == "already-capable" {
+				if scenario == "already-capable" || c.Kind == ApplicationJob {
 					t.Fatal("capable helper triggered unnecessary host-profile qualification")
 				}
 				p := newProfile(c.Kind)
@@ -72,7 +74,9 @@ func TestOptionalProfileReviewPropagatesCanceledQualification(t *testing.T) {
 	defer cancel()
 	j := journal{Entries: map[int]registration{1: {Contract: Contract{ID: 1, Kind: ComposerUpdate}, Enabled: true}}}
 	_, err := inspectOptionalProfileHelpers(ctx, j, func(context.Context, registration) (executiondomain.ReaderCapabilities, error) {
-		return executiondomain.Capabilities(), nil
+		have := HelperCapabilities()
+		delete(have.RoleContracts, optionalProfileRole)
+		return have, nil
 	}, func(context.Context, Contract) (profile, error) { cancel(); return profile{}, context.Canceled })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled overall review treated as unsupported configuration", err)
@@ -107,5 +111,37 @@ func TestOptionalProfileReviewRefreshesV1HelperOnlyForExtendedHook(t *testing.T)
 		} else if len(ids) != 0 {
 			t.Fatal("v1 hook unnecessarily refreshed", ids)
 		}
+	}
+}
+
+func TestInstallerRefreshesOnlyEnabledHelpersWithoutJournalReceipts(t *testing.T) {
+	j := journal{Entries: map[int]registration{
+		1: {Contract: Contract{ID: 1, Kind: PackageCleanup}, Enabled: true},
+		2: {Contract: Contract{ID: 2, Kind: ComposerUpdate}, Enabled: true},
+		3: {Contract: Contract{ID: 3, Kind: CertificateRenewal}, Enabled: true},
+		4: {Contract: Contract{ID: 4, Kind: ApplicationJob}, Enabled: true},
+		5: {Contract: Contract{ID: 5, Kind: ApplicationJob}, Enabled: false},
+		6: {Contract: Contract{ID: 6, Kind: ApplicationJob}, Enabled: true},
+	}}
+	for _, refreshed := range []bool{false, true} {
+		ids, err := inspectOptionalProfileHelpers(context.Background(), j, func(_ context.Context, r registration) (executiondomain.ReaderCapabilities, error) {
+			if !r.Enabled {
+				t.Fatal("disabled registration inspected")
+			}
+			have := HelperCapabilities()
+			if !refreshed && r.Contract.ID != 6 {
+				delete(have.RoleContracts, receiptOutputRole)
+			}
+			return have, nil
+		}, func(context.Context, Contract) (profile, error) {
+			t.Fatal("receipt handling triggered host profile qualification")
+			return profile{}, nil
+		})
+		if err != nil || (!refreshed && !reflect.DeepEqual(ids, []int{1, 2, 3, 4})) || (refreshed && len(ids) != 0) {
+			t.Fatalf("refreshed=%t ids=%v err=%v", refreshed, ids, err)
+		}
+	}
+	if _, ok := executiondomain.Capabilities().RoleContracts[receiptOutputRole]; ok {
+		t.Fatal("journal routing must not change the reader floor")
 	}
 }

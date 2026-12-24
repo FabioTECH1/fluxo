@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"fluxo/internal/services/executiondomain"
@@ -43,10 +44,11 @@ func InstallerHelperRefreshReviewLocked(ctx context.Context) (*HelperRefreshRevi
 		if err := verifyRetainedHelperLineage(r); err != nil {
 			return executiondomain.ReaderCapabilities{}, err
 		}
-		if err := verifyHelperReaderContracts(ctx, r.Helper); err != nil {
+		have, err := executiondomain.ReadHelperCapabilities(ctx, r.Helper, filepath.Base(r.Helper))
+		if err != nil {
 			return executiondomain.ReaderCapabilities{}, err
 		}
-		return executiondomain.ReadHelperCapabilities(ctx, r.Helper, filepath.Base(r.Helper))
+		return have, requireHelperReaderContracts(have)
 	}, qualifyContractProfile)
 	if err != nil {
 		return nil, err
@@ -67,12 +69,22 @@ func InstallerHelperRefreshReviewLocked(ctx context.Context) (*HelperRefreshRevi
 func inspectOptionalProfileHelpers(ctx context.Context, j journal, inspect func(context.Context, registration) (executiondomain.ReaderCapabilities, error), qualify func(context.Context, Contract) (profile, error)) ([]int, error) {
 	ids := []int{}
 	for id, r := range j.Entries {
-		if !r.Enabled || r.Contract.Kind != ComposerUpdate && r.Contract.Kind != CertificateRenewal {
+		if !r.Enabled {
 			continue
 		}
 		have, err := inspect(ctx, r)
 		if err != nil {
 			return nil, err
+		}
+		// Every enabled entry, including application jobs, has a separate
+		// root receipt. Upgrade its retained binary through the archived
+		// transition without changing the command or its output log.
+		if !slices.Contains(have.RoleContracts[receiptOutputRole], receiptOutputContract) {
+			ids = append(ids, id)
+			continue
+		}
+		if r.Contract.Kind != ComposerUpdate && r.Contract.Kind != CertificateRenewal {
+			continue
 		}
 		features := []string{imagickStartupProfile}
 		if r.Contract.Kind == CertificateRenewal {
