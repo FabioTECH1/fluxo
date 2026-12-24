@@ -1,5 +1,9 @@
 # Release notes
 
+## [v0.4.73](https://github.com/FabioTECH1/fluxo/compare/v0.4.72...v0.4.73) — 2026-12-24
+
+Compatibility improvements, enhanced error reporting, and bug fixes.
+
 ## [v0.4.72](https://github.com/FabioTECH1/fluxo/compare/v0.4.71...v0.4.72) — 2026-12-22
 
 ### Update Fluxo from your dashboard
