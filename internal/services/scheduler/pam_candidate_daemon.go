@@ -84,7 +84,8 @@ func (p *pamCandidateInspection) verifyDaemonExecutableMappings(maps []byte, can
 				unit = cronieAdapter.unit
 			}
 			mapping := &staleCronDaemonMapping{unit: unit, path: v[5]}
-			mapping.reviewed = candidateID == cronieLoaderPAMProfileID && p.reviewedReplacedPCRE2(v[5])
+			mapping.reviewed = stale == nil && (candidateID == cronieLoaderPAMProfileID ||
+				candidateID == nobleLoaderPAMProfileID || newDistributionBackend(candidateID)) && p.reviewedReplacedPCRE2(v[5])
 			if !mapping.reviewed {
 				return mapping
 			}

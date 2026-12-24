@@ -1,4 +1,4 @@
-"""Find exact native package archives in the signed local Noble indexes."""
+"""Find exact native package archives in the signed local Ubuntu indexes."""
 import hashlib
 import json
 import os
@@ -11,7 +11,7 @@ import time
 import apt
 import apt_pkg
 
-RELEASE = {"noble"}
+RELEASE = {"jammy", "noble", "resolute"}
 DEADLINE = time.monotonic() + 8
 
 
@@ -20,9 +20,9 @@ def require_preparation_time():
         raise RuntimeError("Ubuntu archive inspection timed out")
 
 
-def resolve_archives(arch, packages):
-    if arch not in {"amd64", "arm64"} or ubuntu_host_series() != "noble" or not 1 <= len(packages) <= 13:
-        raise RuntimeError("Expected native Ubuntu 24.04 maintenance packages")
+def resolve_archives(series, arch, packages):
+    if arch not in {"amd64", "arm64"} or ubuntu_host_series() != series or not 1 <= len(packages) <= 13:
+        raise RuntimeError("Expected maintenance packages for the installed Ubuntu release")
     require_preparation_time()
     cache = apt.Cache(memonly=True)
     candidates = []
@@ -41,16 +41,17 @@ def resolve_archives(arch, packages):
                 or not re.fullmatch(r"[1-9][0-9]{0,8}", record.get("Size", ""))):
             raise RuntimeError("Exact installed archive is unavailable in the Ubuntu indexes: " + name)
         sources = [entry for entry, _ in selected._cand.file_list if entry.archive != "now"]
-        if not sources or any(entry.archive not in {"noble-updates", "noble-security"} or entry.component != "main" for entry in sources):
+        if not sources or any(entry.archive not in {series + "-updates", series + "-security"}
+                              or entry.component != "main" or entry.architecture != arch for entry in sources):
             raise RuntimeError("Expected an official Ubuntu updates or security archive for " + name)
         candidates.append((selected, record))
         archives[name] = {"sha256": record["SHA256"], "size": int(record["Size"])}
-    ubuntu_sources(candidates, "noble")
+    ubuntu_sources(candidates, series)
     return archives
 
 
 try:
-    print(json.dumps(resolve_archives(sys.argv[1], json.load(sys.stdin))))
+    print(json.dumps(resolve_archives(sys.argv[1], sys.argv[2], json.load(sys.stdin))))
 except (RuntimeError, OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
     print(str(exc), file=sys.stderr)
     sys.exit(1)

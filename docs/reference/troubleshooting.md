@@ -7,6 +7,46 @@ description: Diagnose common Fluxo access, site, deployment, SSL, database, runt
 
 Use this guide to diagnose installation and operational failures on a Fluxo server. Keep root SSH or provider-console access and preserve the first meaningful error and any recovery evidence before retrying.
 
+## Installation stops during server checks
+
+Keep your SSH session open. Match the first error in the terminal to a check
+in this table before you retry.
+
+| Installer message | What to check |
+|---|---|
+| Dashboard or diagnostic port in use | Review the process listed under each occupied port. The dashboard uses `9595` by default. Fluxo also needs `127.0.0.1:6060` for local diagnostics. Keep `6060` closed to the public. |
+| Unsupported operating system | Compare the operating system and version in the error with the [server requirements](../getting-started/requirements.md). |
+| OpenSSH server not found | Check that the server has `openssh-server` installed and that `sudo sshd -t` can run. |
+| SSH configuration check failed | Run `sudo sshd -t` on the server. Review any reported configuration or host key errors. You can run this check without restarting SSH. |
+| SSH port unavailable | Run `sudo systemctl show ssh.socket -p ActiveState -p Listen`. An active socket can override the configured SSH ports. If the socket is inactive, check the `port` entries in `sudo sshd -T -C user=root,host=localhost,addr=127.0.0.1`. |
+| Firewall state inconsistent | Compare `sudo ufw status` with the `ENABLED` setting in `/etc/ufw/ufw.conf`. Confirm your SSH access before changing firewall rules. |
+
+## Scheduled-job setup stops during installation
+
+If the server has cron files but no scheduler, starting cron can activate dormant jobs.
+Fluxo recognizes specific unchanged Ubuntu maintenance files. If setup stops,
+review your cron files and configure the scheduler you intend to use before retrying.
+Keep any custom jobs you need.
+
+If a package update replaces the PCRE2 library while cron is running, Fluxo waits
+for active jobs to finish. It can restart a verified, idle Ubuntu cron or Cronie service
+and check it again. If Fluxo can't verify the service, review the first error before
+you change the server.
+
+If Fluxo can't verify a systemd package, check the first error. If the Ubuntu
+indexes are out of date, run `sudo apt update` and check for repository errors.
+If package versions differ, finish the interrupted Ubuntu update first.
+If the error names an unsupported systemd version, check for a Fluxo release
+that supports it. Keep security updates enabled and leave the verification
+files in place.
+
+If the installer confirms the dashboard is running, you can sign in while you
+investigate. Scheduled jobs might still be unavailable. For an unclaimed account,
+use the first-login command the installer displays. Keep the token private.
+
+After you resolve the error, rerun the same release with your original options.
+Confirm that setup finishes and check **Processes > Scheduler** in the dashboard.
+
 ## Ubuntu package download fails with 404
 
 An `E: Failed to fetch ... 404 Not Found` message for a `.deb` means the configured
@@ -298,11 +338,17 @@ Remove domains when necessary and always remove tokens, passwords, private keys,
 
 ## PHP repository failures and migration
 
+If a first installation stops while setting up the PHP repository, wait for the
+installer to exit. Rerun it with the same options. Fluxo can retry automatically
+when it created only the repository key and source file and the server's
+repository settings are unchanged. If Fluxo reports an edit or a conflict,
+review the named file. Keep the recovery records in place.
+
 A `503 Service Unavailable` from `ppa.launchpadcontent.net` is a failed upstream repository request. Fluxo rejects the refresh instead of accepting cached indexes as current. Automatic failed checks retry after roughly one hour; manual refresh remains available. This error does not mean PHP was installed or restarted.
 
 Normal installer upgrades automatically migrate recognized legacy Ondřej PHP PPA entries. If setup needs attention, open **Runtime > PHP > Review repair**. The internally reviewed migration uses `packages.sury.org/php`, backs up and disables recognized PPA entries, and preserves unrelated sources and pins. Leaving a failing PPA enabled alongside the new repository will still fail strict refresh.
 
-If setup is interrupted, use **Resume repository setup**. A configuration conflict means an operator changed a journaled file or its permissions; Fluxo will not overwrite it. Reconcile the named file before resuming. A failed setup whose preimages were restored requires a fresh review. Missing extension provenance, incompatible dependencies or unexpected custom source layouts can require manual maintenance; do not force extension downgrades to bypass the report.
+On an existing panel, use **Resume repository setup** after an interruption. A configuration conflict means an operator changed a journaled file or its permissions; Fluxo will not overwrite it. Reconcile the named file before resuming. A failed setup whose preimages were restored requires a fresh review. Missing extension provenance, incompatible dependencies or unexpected custom source layouts can require manual maintenance; do not force extension downgrades to bypass the report.
 
 
 ### Scheduler state needs reconciliation

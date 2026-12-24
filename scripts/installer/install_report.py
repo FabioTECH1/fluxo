@@ -33,7 +33,14 @@ DIAGNOSTIC_STEPS = frozenset(('unknown', 'release_download', 'release_checksum',
 DIAGNOSTIC_CAUSES = frozenset(('unknown', 'download_failed', 'dns_failed',
     'connection_failed', 'timeout', 'tls_failed', 'http_error', 'checksum_mismatch',
     'provenance_failed', 'compatibility_required', 'repository_setup_failed',
-    'service_unhealthy', 'cleanup_failed', 'command_failed'))
+    'service_unhealthy', 'cleanup_failed', 'command_failed',
+    'dashboard_port_busy', 'diagnostic_port_busy', 'both_ports_busy',
+    'port_check_failed', 'unsupported_os', 'os_unreadable', 'unsupported_arch',
+    'systemd_unavailable', 'missing_command', 'sudo_failed', 'account_conflict',
+    'invalid_management_cidr', 'preferences_failed', 'terminal_required',
+    'ssh_server_missing', 'ssh_runtime_failed', 'ssh_config_failed', 'ssh_port_unknown',
+    'ssh_key_required', 'firewall_check_failed', 'firewall_inconsistent',
+    'firewall_conflict'))
 VERSION = re.compile(r'(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})(?:-(?:base-|bridge-)?test\.[1-9][0-9]{0,3})?\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z')
 
@@ -221,9 +228,32 @@ def detach(args, work=None):
         os._exit(0)
 
 
+def panel_result(args, detail, identity):
+    """The worker owns the outcome. Only accept a sanitized failure classification."""
+    if args[2] == 'failed' and detail:
+        try:
+            stage, error, step, cause, tool, http = detail.rstrip('\n').split('|')
+            if error:
+                return report(args[:6] + [stage, error, args[8], step, cause, tool, http], identity)
+        except ValueError:
+            pass  # Missing, damaged or newer diagnostics use the worker's fallback.
+    return report(args, identity)
+
+
 if __name__ == '__main__':
     try:
         if os.geteuid() == 0:
-            detach(sys.argv[1:])
+            if sys.argv[1:2] == ['--panel']:
+                # A transient systemd service may kill detached children on exit.
+                # The worker bounds this process and has already released its locks.
+                args, detail = json.load(sys.stdin)
+                os.environ.clear()
+                send(panel_result(args, detail, installation_id()))
+            elif sys.argv[1:2] == ['--wait']:
+                # Older dashboard workers cannot accept a diagnostic handoff.
+                os.environ.clear()
+                send(report(sys.argv[2:], installation_id()))
+            else:
+                detach(sys.argv[1:])
     except BaseException:
         pass

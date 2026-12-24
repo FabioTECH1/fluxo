@@ -12,7 +12,8 @@ import sys
 
 SOURCE_PATHS = ['cmd', 'internal', 'ui/src', 'ui/embed.go', 'ui/package.json',
                 'ui/package-lock.json', 'go.mod', 'go.sum', 'install.sh',
-                'ui-site/public/install.sh', '.github/release-tool-versions.conf',
+                'ui-site/public/install.sh', 'installer.go', 'scripts/installer/install_report.py',
+                '.github/release-tool-versions.conf',
                 'scripts/ci/build_release_candidate.py', 'scripts/ci/base_candidate.py',
                 '.github/workflows/base-candidate.yml']
 

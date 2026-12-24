@@ -1,10 +1,31 @@
-# Resolute ARM systemd 259.9 input profile
+# Resolute systemd 259.9 input profiles
 
-This profile is limited to ARM64 and exact systemd 259.9-0ubuntu0.1 packages.
-The original 259.5 profile, AMD64 selection, backend labels, reader roles and
-stored identities remain unchanged. A new versioned loader profile/revision is
-included in the policy and configuration digests. Old configuration equality
-still refuses drift; this does not authorize rewriting older saved proofs.
+Both architectures require the six matching systemd packages. The built-in
+259.9 revision is `259.9-0ubuntu0.1`. Later numeric revisions on the same
+line also require signed Ubuntu archive evidence for every member. The
+259.5 profile keeps its original configuration. Backend labels, reader roles,
+and stored identities remain unchanged.
+
+## Limits files by package
+
+On both architectures, `systemd` supplies `10-coredump-debian.conf` and
+the optional `systemd-coredump` package supplies `20-coredump-debian.conf`
+under `/etc/security/limits.d`. The 259.9 base profile requires only the
+first file. If the matching optional package is installed, Fluxo requires
+both files, except for the previously reviewed ARM64 layout with only the
+second file. Each accepted layout pins the exact file hashes and rejects
+extra entries. No executable from the optional package joins the scheduler
+loader's trusted libraries.
+
+Ubuntu's signed resolute-updates index identifies these 259.9-0ubuntu0.1
+archives by SHA-256.
+
+| Package | AMD64 | ARM64 |
+| --- | --- | --- |
+| `systemd` | `f4189a9737929afa8c7e9fcb3cc86ec4d93982477d272c55e67fb4e34a0a13b8` | `b1738428cc04f37a071ac8569a725d2dfd16be2d9e3d9d96f9f2093a62018807` |
+| `systemd-coredump` | `5dee5837af0d3a45f67fd80cc02f6ec2c8b007e23d267d5226126f8b6715e004` | `5cd8d5eecf992f7c5cb81b73445a931fcbfe44ce51220d39f715be904cfd5786` |
+
+## ARM64 source review and acceptance
 
 Official Ubuntu source archives were downloaded from
 https://ports.ubuntu.com/ubuntu-ports/pool/main/s/systemd/ and checked against the
@@ -31,14 +52,13 @@ relocation hook. Existing protected account/NSS/provider, manager environment,
 unit/worker absence and ELF/dependency checks remain mandatory.
 
 The current vendor `20-coredump-debian.conf` sets only soft RLIMIT_CORE to infinity
-for wildcard/root identities. Its exact bytes are pinned. Fresh installs may have
-only this file; upgrades may additionally retain the exact old `10-` file. Those
-are two explicit inventories; additional or modified fragments refuse. No job
+for wildcard/root identities. Its exact bytes are pinned. The ARM64 test covered this file alone and alongside the
+exact `10-` file. Additional or modified fragments fail verification. No job
 launch, namespace, UID/GID or cgroup policy is selected by these limit rules.
 This is not a whole-systemd audit or a coredump confidentiality certification.
 
 Runtime code remains authenticated through protected native dpkg payload metadata,
-inside the existing finite vendor/administrator trust boundary. Native run 44336023958 on source 76db22b5 passes full scoped qualification,
+inside the existing finite vendor/administrator trust boundary. The ARM64 run 44336023958 on source 76db22b5 passes full scoped qualification,
 genuine receipts, actual guarded PHP/root execution, natural drainage, tamper
 refusals and a normal public-v0.4.47 installed upgrade. The current-only directory
 layout is tested separately in a private mount namespace. See

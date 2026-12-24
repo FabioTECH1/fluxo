@@ -6,8 +6,13 @@ description: What the installer reports and how installation data is stored.
 # Installation reporting
 
 Fluxo's official installer sends a small report to count installations and identify
-setup failures. Reports are sent during installations, upgrades, reinstalls and
-already-current checks. There are no periodic check-ins after installation.
+setup failures. It covers installations, upgrades, reinstalls, and installer runs
+that confirm Fluxo is already current. There are no periodic check-ins.
+
+A dashboard update uses the same report as an SSH upgrade. Checking for
+updates, reviewing a release, or refreshing the progress screen sends no
+installation report. A request that Fluxo rejects before the update worker
+starts also sends none. Reports don’t say which interface you used.
 
 ## What is sent
 
@@ -22,6 +27,12 @@ The receiver records when each report arrives. Diagnostics use predefined
 categories across release checks, compatibility checks, packages, security,
 runtimes, services, scheduled jobs and final cleanup. Temporary reporting state
 contains only these categories and numbers and is discarded before sending.
+
+For example, a blocked installation can report that the dashboard port is in
+use, Ubuntu is unsupported, or the SSH server configuration check failed.
+The terminal shows which port or process needs attention. The report contains
+only the category for that check. It excludes listener names, custom port
+numbers, operating system versions, SSH settings, and firewall rules.
 
 The installer does not scrape or upload command output. `command_failed` means
 an installer-launched command failed; it does not identify the cause inside that
@@ -50,9 +61,14 @@ or deleting the ID can affect these counts.
 
 ## Delivery and retention
 
-One report is attempted over HTTPS after installer cleanup, with a short timeout
-and no retries. Reporting failures never change the installer result. Delivery is
-best effort, so counts may be incomplete.
+Fluxo attempts one HTTPS report per run, with a short timeout and no retries.
+The dashboard worker can report a failed installer verification or a failure
+during setup. It reports success only after it confirms the installed version
+and checks that the Fluxo service is running. Older workers may report only
+the installer’s result.
+
+Reporting failures never change the update result. If the server loses its
+connection or the worker stops abruptly, the report might never arrive.
 
 Individual attempt records, including their diagnostic context, are removed by
 daily cleanup after 30 days.

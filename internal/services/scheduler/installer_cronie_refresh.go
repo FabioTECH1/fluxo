@@ -13,18 +13,17 @@ import (
 	"fluxo/internal/syscmd"
 )
 
-// RefreshInstallerCronie is called only by the installer under exclusive
+// RefreshInstallerScheduler is called only by the installer under exclusive
 // lifecycle admission after the Scheduler and maintenance invocation checks.
-// The original refusal must identify an otherwise qualified stock Cronie
+// The original refusal must identify an otherwise qualified stock cron or Cronie
 // daemon with a replaced PCRE2 mapping. No runtime caller receives this action.
 // The result reports whether a restart was attempted, even if it failed.
-func RefreshInstallerCronie(ctx context.Context, refusal error, beforeRestart func() error, progress io.Writer) (bool, error) {
+func RefreshInstallerScheduler(ctx context.Context, refusal error, beforeRestart func() error, progress io.Writer) (bool, error) {
 	stale, ok := refusal.(*staleCronDaemonMapping)
-	if !ok || !stale.reviewed || stale.unit != cronieAdapter.unit ||
-		stale.host.Backend != "cronie-noble-1" || ValidateBackendIdentity(stale.host) != nil {
+	if !ok || !refreshableInstallerScheduler(stale) {
 		return false, refusal
 	}
-	previousGroup, attempted, err := restartInstallerCronie(ctx, stale, beforeRestart, progress)
+	previousGroup, attempted, err := restartInstallerScheduler(ctx, stale, beforeRestart, progress)
 	if err != nil || !attempted {
 		return attempted, err
 	}
@@ -32,13 +31,23 @@ func RefreshInstallerCronie(ctx context.Context, refusal error, beforeRestart fu
 	// The main-process-only restart can leave an old crond supervisor behind.
 	// Let it finish before qualifying the new daemon as the sole provider.
 	// The package locks have been released, so earlier jobs can finish normally.
-	if err = waitAfterInstallerCronieRestart(ctx, previousGroup, progress); err != nil {
+	if err = waitAfterInstallerSchedulerRestart(ctx, previousGroup, progress); err != nil {
 		return true, err
 	}
-	return true, verifyInstallerCronieRestart(ctx, stale.host, previousGroup)
+	return true, verifyInstallerSchedulerRestart(ctx, stale.host, previousGroup)
 }
 
-func restartInstallerCronie(ctx context.Context, stale *staleCronDaemonMapping, beforeRestart func() error, progress io.Writer) (*os.File, bool, error) {
+func refreshableInstallerScheduler(stale *staleCronDaemonMapping) bool {
+	if stale == nil || !stale.reviewed || ValidateBackendIdentity(stale.host) != nil {
+		return false
+	}
+	if stale.host.Backend == "cronie-noble-1" {
+		return stale.unit == cronieAdapter.unit
+	}
+	return stale.unit == "cron.service" && (stale.host.Backend == "" || newDistributionBackend(stale.host.Backend))
+}
+
+func restartInstallerScheduler(ctx context.Context, stale *staleCronDaemonMapping, beforeRestart func() error, progress io.Writer) (*os.File, bool, error) {
 	release, err := packages.Acquire(ctx)
 	if err != nil {
 		return nil, false, err
@@ -53,7 +62,7 @@ func restartInstallerCronie(ctx context.Context, stale *staleCronDaemonMapping, 
 	host := stale.host
 	// Reauthenticate the running provider and the replacement files under both
 	// package locks. A concurrent successful refresh needs no service action.
-	current, err := qualifyCurrentCronieHost(ctx)
+	current, err := RequalifyCronBackend(ctx, host)
 	if err == nil {
 		return nil, false, ValidateInstallerBackendRenewal(host, current)
 	}
@@ -81,7 +90,7 @@ func restartInstallerCronie(ctx context.Context, stale *staleCronDaemonMapping, 
 	if err = beforeRestart(); err != nil {
 		return nil, false, err
 	}
-	if err = verifyInstallerCronieRestartUnit(ctx, stale.unit, host); err != nil {
+	if err = verifyInstallerSchedulerRestartUnit(ctx, stale.unit, host); err != nil {
 		return nil, false, err
 	}
 	if progress != nil {
@@ -96,7 +105,7 @@ func restartInstallerCronie(ctx context.Context, stale *staleCronDaemonMapping, 
 	return group, true, nil
 }
 
-func waitAfterInstallerCronieRestart(ctx context.Context, group *os.File, progress io.Writer) error {
+func waitAfterInstallerSchedulerRestart(ctx context.Context, group *os.File, progress io.Writer) error {
 	announced := false
 	for {
 		n, err := cronGroupTaskCount(group)
@@ -122,8 +131,8 @@ func waitAfterInstallerCronieRestart(ctx context.Context, group *os.File, progre
 	}
 }
 
-func verifyInstallerCronieRestart(ctx context.Context, host legacyHost, previousGroup *os.File) error {
-	current, err := qualifyCurrentCronieHost(ctx)
+func verifyInstallerSchedulerRestart(ctx context.Context, host legacyHost, previousGroup *os.File) error {
+	current, err := RequalifyCronBackend(ctx, host)
 	if err != nil {
 		return fmt.Errorf("could not verify the restarted scheduler: %w", err)
 	}
@@ -147,8 +156,8 @@ func verifyInstallerCronieRestart(ctx context.Context, host legacyHost, previous
 	return VerifyCronBackendEmpty(ctx, current)
 }
 
-func verifyInstallerCronieRestartUnit(ctx context.Context, unit string, host legacyHost) error {
-	// The pinned Cronie unit has no stop hooks and stops just its main
+func verifyInstallerSchedulerRestartUnit(ctx context.Context, unit string, host legacyHost) error {
+	// The pinned scheduler unit has no stop hooks and stops just its main
 	// process. Also check systemd's live configuration before invoking it.
 	const fields = "Id,MainPID,ControlPID,ControlGroup,ActiveState,SubState,KillMode,NeedDaemonReload,DropInPaths,ExecStop,ExecStopPost,SendSIGHUP"
 	out, err := syscmd.Run(ctx, 5*time.Second, "/usr/bin/systemctl", "show", "--property="+fields, unit)
@@ -162,8 +171,12 @@ func verifyInstallerCronieRestartUnit(ctx context.Context, unit string, host leg
 		p["ExecStop"] != "" || p["ExecStopPost"] != "" || p["SendSIGHUP"] != "no" {
 		return errors.New("Could not verify a scheduler restart that preserves running jobs")
 	}
-	// Cronie uses this boot marker to avoid running @reboot jobs at restart.
-	if err = trustedFile("/run/cron.reboot"); err != nil {
+	// Both providers suppress @reboot on a restart, using distinct markers.
+	marker := "/run/crond.reboot"
+	if unit == cronieAdapter.unit {
+		marker = "/run/cron.reboot"
+	}
+	if err = trustedFile(marker); err != nil {
 		return errors.New("Could not verify the scheduler's current boot marker")
 	}
 	start, err := startKey(host.PID)

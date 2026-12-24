@@ -60,6 +60,12 @@ class CandidateSourceIdentityTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'differs from the recorded commit'):
             source_identity()
 
+    def test_embedded_reporter_must_match_source(self):
+        Path('scripts/installer').mkdir(parents=True)
+        Path('scripts/installer/install_report.py').write_text('changed reporter')
+        with self.assertRaisesRegex(RuntimeError, 'differs from the recorded commit'):
+            source_identity()
+
     def test_untracked_go_source_cannot_enter_a_candidate(self):
         Path('internal').mkdir()
         Path('internal/injected.go').write_text('package injected\n')

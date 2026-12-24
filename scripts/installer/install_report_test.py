@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import signal
 import shlex
+import socket
 import stat
 import subprocess
 import sys
@@ -150,14 +151,14 @@ r.detach([],hang)
             if not alive:break
             time.sleep(.05)
         self.assertFalse(alive,'one-shot reporting child outlived its deadline')
-    def shell(self,context,status=0,original_status=None):
+    def shell(self,context,status=0,original_status=None,script_path="bash"):
         text=(ROOT/'install.sh').read_text();block=text.split('# BEGIN INSTALLER RESULT REPORTING\n',1)[1].split('# END INSTALLER RESULT REPORTING',1)[0]
         capture=self.path/'captured';fake=self.path/'bin';fake.mkdir(exist_ok=True)
         p=fake/'python3';p.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURE"\ncat >/dev/null\nexit 99\n');p.chmod(0o700)
         sudo=fake/'sudo';sudo.write_text('#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n');sudo.chmod(0o700)
         script=block+'\n'+context+f'\ninstaller_report_result {status} {status if original_status is None else original_status} || true\nexit {status}\n'
         env={k:v for k,v in os.environ.items() if k not in ('CI','GITHUB_ACTIONS','FLUXO_BASE_RELEASE_ACCEPTANCE')};env.update(PATH=str(fake)+':'+env['PATH'],CAPTURE=str(capture))
-        r=subprocess.run(['bash','-c',script],env=env,capture_output=True,timeout=2)
+        r=subprocess.run(['bash','-c',script,script_path],env=env,capture_output=True,timeout=2)
         self.assertEqual(r.returncode,status);self.assertEqual(r.stdout,b'');self.assertEqual(r.stderr,b'')
         return capture.read_text() if capture.exists() else None
     def test_shell_failure_isolation_and_coarse_args_only(self):
@@ -245,6 +246,44 @@ r.detach([],hang)
         self.assertGreater(cleanup.index('installer_report_result "$status"'),cleanup.index('end_scheduler_installer_lease'))
         self.assertGreater(cleanup.index('installer_report_result "$status"'),cleanup.index('sudo rm -f -- "$SCHEDULER_LEASE_BINARY"'))
         self.assertNotIn('BASH_COMMAND',s.split('# BEGIN INSTALLER RESULT REPORTING',1)[1].split('# END INSTALLER RESULT REPORTING',1)[0])
+
+    def test_panel_handoff_suppresses_a_second_send_only_in_the_worker_stage(self):
+        context="""INSTALLER_REPORT_PID="$BASHPID"
+INSTALLER_REPORT_ACTIVE=true
+FLUXO_REPO=FabioTECH1/fluxo
+INSTALLER_REPORT_ORIGIN=existing
+REINSTALL=false
+INSTALLER_REPORT_INSTALLED=0.4.73
+INSTALLER_REPORT_OUTCOME=success
+"""
+        staged='/var/lib/fluxo-panel-update/stage-1234/install.sh'
+        self.assertIsNone(self.shell(context+'FLUXO_PANEL_REPORT=1',script_path=staged))
+        self.assertIn('--wait',self.shell(context+'FLUXO_PANEL_REPORT=',script_path=staged))
+        ssh=self.shell(context+'FLUXO_PANEL_REPORT=1')
+        self.assertNotIn('--wait',ssh)
+        self.assertIn('success',ssh)
+
+    def test_panel_result_matches_ssh_and_drops_invalid_detail(self):
+        args=BASE+['unknown','unknown','','']
+        identity=self.identity()
+        detail='release|installer_failed|release_download|http_error|22|503'
+        expected=m.report(args[:6]+['release','installer_failed','1','release_download','http_error','22','503'],identity)
+        actual=m.panel_result(args,detail,identity)
+        self.assertNotEqual(actual.pop('event_id'),expected.pop('event_id'))
+        self.assertEqual(actual,expected)
+        for i in range(6):
+            fields=detail.split('|')
+            fields[i]='SECRET@example.invalid'
+            result=m.panel_result(args,'|'.join(fields),identity)
+            self.assertNotIn('SECRET',json.dumps(result))
+            self.assertEqual(result['diagnostic']['step'],'unknown')
+            self.assertIsNone(result['installed_version'])
+        args[2]='success'
+        args[5:9]=[args[4],'complete','','0']
+        result=m.panel_result(args,detail,identity)
+        self.assertIsNone(result['diagnostic'])
+        self.assertIsNone(result['error_code'])
+        self.assertEqual(result['installed_version'],'0.4.62')
 
     def test_schema_two_diagnostics_have_no_free_text(self):
         args=BASE+['node_toolchain','unknown','','']
@@ -516,6 +555,177 @@ fluxo_message() { :; }
             self.assertEqual(results[0],results[1],failure)
             self.assertEqual(results[1][0],dict(none=0,copy=37,node=41,python=43,publish=47)[failure])
             self.assertEqual('CONTINUED' in results[1][1],failure=='none')
+
+    def test_cron_install_rechecks_for_new_jobs_under_apt_lock(self):
+        source=(ROOT/'install.sh').read_text()
+        guard=source.split("""/guard.py" >/dev/null <<'PY'\n""",1)[1].split("\nPY\n",1)[0]
+        initial={'action':'install-cron','packages':{},'allowed_new':['cron','cron-daemon-common']}
+        (self.path/'scheduler.json').write_text(json.dumps(initial))
+        candidate=str(self.path/'candidate')
+        (self.path/'policy-candidate').write_text(candidate+'\n')
+        for action,packages in [('install-cron',{}),('blocked',{}),('preserve',{'cron':'1'}),('install-cron',{'cron-daemon-common':'1'})]:
+            with self.subTest(action=action,packages=packages):
+                def output(command,**kwargs):
+                    if command[0]=='/usr/bin/dpkg-query':
+                        return ''
+                    self.assertEqual(command,[candidate,'scheduler-installer-policy','fresh'])
+                    self.assertEqual(kwargs['stdin'],subprocess.DEVNULL)
+                    return json.dumps(dict(action=action,packages=packages))
+                code=compile(guard,'installer-apt-guard','exec')
+                with mock.patch('subprocess.check_output',side_effect=output), mock.patch.object(sys,'stdin',[]), mock.patch.object(sys,'argv',['guard.py']):
+                    if action=='install-cron' and not packages:
+                        exec(code,{'__file__':str(self.path/'guard.py')})
+                    else:
+                        with self.assertRaisesRegex(SystemExit,'Scheduling configuration changed'):
+                            exec(code,{'__file__':str(self.path/'guard.py')})
+
+    def test_host_checks_report_only_the_observed_blocker(self):
+        source=(ROOT/'install.sh').read_text()
+        def function(name):
+            return name+'() {'+source.split(name+'() {',1)[1].split('\n}\n',1)[0]+'\n}\n'
+        body='set -Eeuo pipefail\n'+HELPERS+''.join(function(name) for name in (
+            'detect_arch','validate_host_platform','validate_existing_fluxo_account',
+            'validate_management_cidr','firewall_ssh_ports','read_port_listeners','ensure_dashboard_ports_free',
+            'preflight_host','load_installer_preferences','prepare_fluxo_binary'))
+        # Exercise the real kernel bind check without relying on the test
+        # machine's use of Fluxo's production port.
+        busy=socket.socket()
+        self.addCleanup(busy.close)
+        busy.bind(("127.0.0.1",0))
+        busy.listen()
+        body=body.replace('probe.bind(("127.0.0.1", 6060))',
+                          f'probe.bind(("127.0.0.1", {busy.getsockname()[1]}))')
+        release=self.path/'os-release'
+        body=body.replace('/etc/os-release',shlex.quote(str(release))).replace('/run/systemd/system','"$SYSTEMD_DIR"')
+        body+=r'''
+scenario=$1
+SYSTEMD_DIR=/; EXISTING_INSTALL=false; MANAGED_FLUXO_ACCOUNT=false
+DASHBOARD_PORT=9595; INSTALL_NODE=false; INSTALL_MYSQL=false; INSTALL_REDIS=false
+INSTALL_POSTGRES=false; INSTALL_PYTHON=false; MYSQL_EXISTS=false; POSTGRES_EXISTS=false
+REDIS_EXISTS=false; UFW_WAS_ACTIVE=false; HARDEN_SSH=false; SSH_HARDENING_EXPLICIT=false
+MANAGEMENT_CIDR=""; SSH_PORTS=""
+case "$scenario" in
+ systemd_unavailable) SYSTEMD_DIR=/dev/null/absent ;;
+ terminal_required) INSTALL_NODE="" ;;
+ ssh_key_required) HARDEN_SSH=true; SSH_HARDENING_EXPLICIT=true ;;
+ invalid_management_cidr) MANAGEMENT_CIDR=invalid ;;
+ firewall_conflict) MANAGEMENT_CIDR=192.0.2.1/32 ;;
+esac
+fluxo_message() { echo "$2"; }
+command() {
+    if [ "$1" = -v ]; then
+        case "$2" in
+            node|redis-server) return 1 ;;
+            sshd) [ "$scenario" != ssh_server_missing ]; return ;;
+            ss) [ "$scenario" != missing_command ]; return ;;
+            *) return 0 ;;
+        esac
+    fi
+    builtin command "$@"
+}
+uname() { if [ "$scenario" = unsupported_arch ]; then echo riscv64; else echo x86_64; fi; }
+id() { [ "$scenario" = account_conflict ]; }
+validate_existing_fluxo_installation() { :; }
+detect_existing_dashboard_runtime() { :; }
+recover_runtime_before_upgrade() { :; }
+local_database_server_exists() { return 1; }
+sleep() { :; }
+installer_preferences() { [ "$scenario" != preferences_failed ] || return 1; echo '- - - - -'; }
+ensure_openssh_runtime_directory() { [ "$scenario" != ssh_runtime_failed ]; }
+sudo() {
+    case "$*" in
+        -v) [ "$scenario" != sudo_failed ] ;;
+        'test -e /run/sshd') return 0 ;;
+        'test -s /root/.ssh/authorized_keys') return 1 ;;
+        'ss '*)
+            echo 'sudo: unable to resolve host PRIVATE_HOST' >&2
+            case "$scenario:$*" in
+                port_check_failed:*) echo PRIVATE_SS_ERROR; return 1 ;;
+                dashboard_port_busy:*:9595|diagnostic_port_busy:*:6060|both_ports_busy:*) echo PRIVATE_LISTENER ;;
+            esac ;;
+        'systemctl show ssh.socket '*)
+            case "$scenario" in
+                custom_socket) printf 'Listen=0.0.0.0:2022 (Stream) [::]:2022 (Stream)\nListen=[::]:2220 (Stream)\nLoadState=loaded\nActiveState=active\n' ;;
+                unknown_socket) printf 'Listen=/run/unknown (Stream)\nLoadState=loaded\nActiveState=active\n' ;;
+                missing_socket) printf 'LoadState=not-found\nActiveState=inactive\n' ;;
+                *) printf 'LoadState=loaded\nActiveState=inactive\n' ;;
+            esac ;;
+        'sshd -T '*)
+            case "$scenario" in
+                ssh_config_failed) echo PRIVATE_SSH_ERROR; return 1 ;;
+                ssh_port_unknown) echo 'port 70000' ;;
+                no_port) echo 'addressfamily any' ;;
+                *) printf 'port 22\nport 2222\n' ;;
+            esac ;;
+        'env LC_ALL=C LANGUAGE=C ufw status')
+            echo 'sudo: unable to resolve host PRIVATE_HOST' >&2
+            case "$scenario" in
+                firewall_check_failed) echo PRIVATE_FIREWALL_ERROR; return 1 ;;
+                firewall_conflict|firewall_inconsistent|active) echo 'Status: active' ;;
+                unexpected) echo 'Unexpected' ;;
+                *) echo 'Status: inactive' ;;
+            esac ;;
+        'grep '*) [[ "$scenario" = active || "$scenario" = firewall_conflict ]] ;;
+        *) echo "Unexpected command" >&2; exit 88 ;;
+    esac
+}
+installer_report_open
+trap 'installer_report_freeze; echo "report=$INSTALLER_REPORT_STAGE/$INSTALLER_REPORT_STEP/$INSTALLER_REPORT_CAUSE/$INSTALLER_REPORT_TOOL_EXIT/$INSTALLER_REPORT_HTTP_STATUS"' EXIT
+# On fresh hosts the platform gate must run before artifact selection.
+case "$scenario" in
+    unsupported_os|old_ubuntu|interim|mismatch|unsupported_arch|os_unreadable|systemd_unavailable)
+        INSTALLER_REPORT_ORIGIN=fresh
+        mktemp() { return 87; }
+        prepare_fluxo_binary
+        exit 88 ;;
+esac
+preflight_host
+if [ "$scenario" = custom_socket ]; then
+    [[ "$SSH_PORTS" = $'2022\n2220' ]]
+else
+    [[ "$SSH_PORTS" = $'22\n2222' ]]
+fi
+if [ "$scenario" = active ]; then [ "$UFW_WAS_ACTIVE" = true ]; fi
+'''
+        cases={
+            'dashboard_port_busy':'Dashboard port 9595','diagnostic_port_busy':'Diagnostic port 6060',
+            'both_ports_busy':'9595 and diagnostic port 6060','port_check_failed':'Unable to inspect',
+            'unsupported_os':'debian','old_ubuntu':'20.04','os_unreadable':'Unable to identify',
+            'unsupported_arch':'riscv64','systemd_unavailable':'systemd','missing_command':"'ss'",
+            'sudo_failed':'administrator access','account_conflict':'already exists',
+            'invalid_management_cidr':'IPv4','preferences_failed':'','terminal_required':'no terminal',
+            'ssh_server_missing':'OpenSSH server (sshd)','ssh_runtime_failed':'',
+            'ssh_config_failed':'sudo sshd -t','ssh_port_unknown':'invalid port','no_port':'No SSH port',
+            'ssh_key_required':'valid root authorized key','firewall_check_failed':'UFW',
+            'firewall_inconsistent':'reports active','firewall_conflict':'--management-cidr',
+            'unexpected':'unrecognized','active':'','clean':'',
+            'interim':'25.10','mismatch':'24.04','custom_socket':'','missing_socket':'',
+            'unknown_socket':'SSH listening ports',
+        }
+        for scenario,message in cases.items():
+            with self.subTest(scenario=scenario):
+                release.write_text({'unsupported_os':'ID=debian\n','old_ubuntu':'ID=ubuntu\nVERSION_ID=20.04\n',
+                    'interim':'ID=ubuntu\nVERSION_ID=25.10\nVERSION_CODENAME=questing\n',
+                    'mismatch':'ID=ubuntu\nVERSION_ID=24.04\nVERSION_CODENAME=jammy\n',
+                    'os_unreadable':'ID=ubuntu\n'}.get(scenario,'ID=ubuntu\nVERSION_ID=22.04\nVERSION_CODENAME=jammy\n'))
+                result=subprocess.run(['bash','-c',body,'preflight',scenario],start_new_session=True,
+                    capture_output=True,text=True,timeout=8)
+                passed=scenario in ('clean','active','custom_socket','missing_socket')
+                self.assertEqual(result.returncode,0 if passed else 1,result.stdout+result.stderr)
+                self.assertIn(message,result.stdout)
+                cause={'old_ubuntu':'unsupported_os','no_port':'ssh_port_unknown',
+                    'interim':'unsupported_os','mismatch':'unsupported_os','unknown_socket':'ssh_port_unknown',
+                    'unexpected':'firewall_check_failed'}.get(scenario,scenario)
+                self.assertEqual(result.stdout.splitlines()[-1],
+                    'report=preflight/host_preflight/'+('unknown' if passed else cause)+'//')
+                if not passed:
+                    args=['fresh','fresh','failed','','v0.4.72','','preflight','installer_failed','1']
+                    payload=m.report(args+['host_preflight',cause,'',''],self.identity())
+                    self.assertNotIn('PRIVATE_',json.dumps(payload))
+                    self.assertEqual(payload['diagnostic']['cause'],cause)
+                    handoff='preflight|installer_failed|host_preflight|'+cause+'||'
+                    panel=m.panel_result(BASE+['unknown','unknown','',''],handoff,self.identity())
+                    self.assertEqual(payload['diagnostic'],panel['diagnostic'])
 
     def test_enum_contract_matches_shell_and_python_and_body_stays_bounded(self):
         context='INSTALLER_REPORT_PID="$BASHPID"\nINSTALLER_REPORT_ACTIVE=true\nFLUXO_REPO=FabioTECH1/fluxo\nINSTALLER_REPORT_ORIGIN=existing\nREINSTALL=false\n'

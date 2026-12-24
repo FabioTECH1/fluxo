@@ -182,7 +182,7 @@ def repo_rewrite(path, data, codename):
     return "".join(output).encode(), ppa, sury
 
 
-def repo_proposed_policy(changes):
+def repo_proposed_policy(changes, *, omit=None):
     edits = {item["path"]: base64.b64decode(item["after"]) for item in changes}
     digest = hashlib.sha256()
     for base in ["/etc/apt/sources.list", "/etc/apt/sources.list.d", "/etc/apt/preferences", "/etc/apt/preferences.d"]:
@@ -190,10 +190,16 @@ def repo_proposed_policy(changes):
         if os.path.isdir(base):
             paths = sorted({os.path.join(base, name) for name in os.listdir(base)} | {p for p in edits if os.path.dirname(p) == base})
         for path in paths:
+            if path == omit:
+                continue
             if path in edits or os.path.isfile(path):
                 digest.update(path.encode())
                 digest.update(edits[path] if path in edits else repo_file(path))
     return digest.hexdigest()
+
+
+def repo_source_text(codename, architecture):
+    return f"Types: deb\nURIs: {REPO_URL}\nSuites: {codename}\nComponents: main\nArchitectures: {architecture}\nSigned-By: {REPO_KEY}\n"
 
 
 def repo_configuration():
@@ -219,7 +225,7 @@ def repo_configuration():
     if not sury:
         if REPO_SOURCE in files:
             raise RuntimeError("The managed Sury source path is already occupied; reconcile it manually")
-        after = f"Types: deb\nURIs: {REPO_URL}\nSuites: {codename}\nComponents: main\nArchitectures: {architecture}\nSigned-By: {REPO_KEY}\n"
+        after = repo_source_text(codename, architecture)
         changes.append(dict(path=REPO_SOURCE, before=None, after=base64.b64encode(after.encode()).decode(), before_mode=None, before_uid=None, before_gid=None))
     native_branches = []
     cache = apt.Cache(apt.progress.base.OpProgress())
@@ -418,6 +424,30 @@ def repo_authorize(directory, journal):
                 dict(policy_hash=journal["after_policy"], key_sha256=REPO_KEY_SHA))
 
 
+def repo_recover_bootstrap(directory, key):
+    # A fresh installation has no panel DB to retain its original plan. Only
+    # undo our two new files, before staging and reviewing the current policy.
+    path = os.path.join(directory, "journal.json")
+    raw = repo_file(path, missing=True)
+    if raw is None:
+        return
+    journal = json.loads(raw)
+    if journal["state"] != "pending":
+        return
+    if (os.path.lexists(os.path.join(os.path.dirname(directory), "fluxo.db"))
+            or os.path.lexists(os.path.join(directory, "authorization.json"))):
+        raise RuntimeError("Existing PHP repository setup requires reviewed recovery")
+    expected = [dict(path=name, before=None, before_mode=None, before_uid=None, before_gid=None,
+                     after=base64.b64encode(data).decode())
+                for name, data in [(REPO_KEY, key), (REPO_SOURCE, repo_source_text(*repo_platform()).encode())]]
+    if (journal["files"] != expected or not re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", journal["plan_id"])
+            or journal["before_policy"] != repo_proposed_policy([], omit=REPO_SOURCE)):
+        raise RuntimeError("The interrupted PHP repository setup differs from a clean install. Review the repository configuration before retrying")
+    repo_restore(journal, key)
+    journal["state"] = "restored"
+    atomic_json(path, journal)
+
+
 def repository_main(request):
     action = request["action"]
     if action == "repository_status":
@@ -429,6 +459,9 @@ def repository_main(request):
     if hashlib.sha256(key).hexdigest() != REPO_KEY_SHA:
         raise RuntimeError("Embedded PHP repository key does not match the pinned identity")
     if action == "repository_review":
+        if request.get("bootstrap") is True:
+            with system_lock():
+                repo_recover_bootstrap(directory, key)
         plan = repo_configuration()
         with system_lock():
             plan["package_inventory"] = repo_inventory(apt.Cache(apt.progress.base.OpProgress()))

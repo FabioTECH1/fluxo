@@ -144,7 +144,7 @@ func (p *pamCandidateInspection) inspect(id string, pid int) error {
 	if err = p.configurations(c.release); err != nil {
 		return err
 	}
-	if err = p.vendorPayloads(id); err != nil {
+	if err = p.vendorPayloads(c); err != nil {
 		return err
 	}
 	if err = p.loaderConfiguration(); err != nil {

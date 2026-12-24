@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Keep both standalone installers bound to the reviewed reporting source."""
+"""Keep the standalone installer bound to the reviewed reporting source."""
 from pathlib import Path
 import sys
+import re
+from install_report import DIAGNOSTIC_CAUSES
 root=Path(__file__).resolve().parents[2]
 source=(root/'scripts/installer/install_report.py').read_text()
 start='# BEGIN INSTALLER RESULT REPORTING\n'
@@ -22,7 +24,7 @@ wrapper='''installer_report_sanitize() {
         *) INSTALLER_REPORT_STEP=unknown ;;
     esac
     case "$INSTALLER_REPORT_CAUSE" in
-        unknown|command_failed|download_failed|dns_failed|connection_failed|timeout|tls_failed|http_error|checksum_mismatch|provenance_failed|compatibility_required|repository_setup_failed|service_unhealthy|cleanup_failed) ;;
+        @CAUSES@) ;;
         *) INSTALLER_REPORT_CAUSE=unknown ;;
     esac
     case "$INSTALLER_REPORT_TOOL_EXIT" in [1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;; *) INSTALLER_REPORT_TOOL_EXIT="" ;; esac
@@ -82,12 +84,30 @@ installer_report_result() {
     fi
     local -a reporter=(python3 -I -)
     if [ "$EUID" -ne 0 ]; then reporter=(sudo -n "${reporter[@]}"); fi
+    if [ "${FLUXO_PANEL_REPORT:-}" = 1 ] && [[ "$0" =~ ^/var/lib/fluxo-panel-update/stage-[0-9]+/(verify|install)\\.sh$ ]]; then
+        # No network request here. The worker verifies the installed version
+        # and service first. A failed handoff must never cause a second send.
+        if [ "$outcome" = failed ] && [ ! -e "$0.failure" ] && [ ! -L "$0.failure" ]; then
+            case "$error" in installer_failed|preparation_required|interrupted|cleanup_failed) ;; *) error=installer_failed ;; esac
+            ( trap '' XFSZ
+              umask 077
+              set -C
+              printf '%s|%s|%s|%s|%s|%s\\n' "$stage" "$error" "$step" "$cause" "$tool_exit" "$http_status" > "$0.failure"
+            ) 2>/dev/null || true
+        fi
+        return 0
+    fi
+    if [[ "$0" =~ ^/var/lib/fluxo-panel-update/stage-[0-9]+/install\\.sh$ ]]; then
+        reporter+=(--wait)
+    fi
     # Bound foreground interpreter/sudo startup too; the detached sender has
     # its own deadline and has already released all inherited descriptors.
     /usr/bin/timeout --signal=KILL 2 "${reporter[@]}" "$origin" "$operation" "$outcome" \\
         "$previous" "$target" "$installed" \\
         "$stage" "$error" "$status" "$step" "$cause" "$tool_exit" "$http_status" <<'PY_INSTALLER_REPORT' >/dev/null 2>&1 || true
 '''
+assert all(re.fullmatch(r'[a-z_]+', cause) for cause in DIAGNOSTIC_CAUSES)
+wrapper=wrapper.replace('@CAUSES@','|'.join(sorted(DIAGNOSTIC_CAUSES)))
 context=(root/'scripts/installer/report_context.sh').read_text()
 block=start+context+'\n'+wrapper+source+"PY_INSTALLER_REPORT\n}\n"+end
 p=root/'install.sh'

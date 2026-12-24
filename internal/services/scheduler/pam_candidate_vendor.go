@@ -170,7 +170,8 @@ func (p *pamCandidateInspection) sensitiveMetadata(path string) error {
 
 var pamCandidateVendorPackages = []string{"cron", "libpam0g", "libpam-modules", "libpam-modules-bin", "libpam-cap", "libpam-systemd", "libcap2", "libaudit1", "libcap-ng0", "libselinux1", "libpcre2-8-0", "libcrypt1", "libc6", "libnss-systemd", "systemd", "libsystemd-shared", "libsystemd0", "liblzma5", "libzstd1", "liblz4-1", "libgcrypt20", "libgpg-error0", "libssl3", "libssl3t64", "libmount1", "libblkid1", "libacl1", "libseccomp2", "libapparmor1", "libdb5.3", "libdb5.3t64", "libgcc-s1", "libstdc++6", "libidn2-0", "libunistring2", "libunistring5", "libudev1", "libnsl2", "libtirpc3", "libtirpc3t64", "libgssapi-krb5-2", "libkrb5-3", "libk5crypto3", "libcom-err2", "libkrb5support0", "libkeyutils1"}
 
-func (p *pamCandidateInspection) vendorPayloads(id string) error {
+func (p *pamCandidateInspection) vendorPayloads(c distributionCronCandidate) error {
+	id := c.id
 	a, err := nativePAMArchitecture()
 	if err != nil {
 		return err
@@ -183,9 +184,11 @@ func (p *pamCandidateInspection) vendorPayloads(id string) error {
 	if err != nil {
 		return err
 	}
-	c, err := distributionCandidate(id)
-	if err != nil {
-		return err
+	if c.systemdVersion != "" {
+		dumpVersion, installedDump := installed["systemd-coredump"]
+		if installedDump != (c.files[resoluteCore20] != "") || installedDump && dumpVersion != c.systemdVersion {
+			return errors.New("Scheduler systemd-coredump package changed during configuration checks")
+		}
 	}
 	updates, err := validatePAMCandidateVendorVersions(id, c.systemdVersion, installed)
 	if err != nil {
@@ -206,7 +209,8 @@ func (p *pamCandidateInspection) vendorPayloads(id string) error {
 			return e
 		}
 		if _, needsEvidence := updates[pkg]; needsEvidence {
-			if e = requireNoblePackageEvidence(nobleEvidencePath(pkg, a.name, version), pkg, a.name, version, manifest); e != nil {
+			series := schedulerSeries(id)
+			if e = requireUbuntuPackageEvidence(ubuntuEvidencePath(series, pkg, a.name, version), series, pkg, a.name, version, manifest); e != nil {
 				return e
 			}
 		}
@@ -258,42 +262,52 @@ func (p *pamCandidateInspection) vendorManifest(pkg, arch string) ([]byte, error
 	return manifest, nil
 }
 
-// Returns the Noble revisions that require signed archive evidence. Both the
-// built-in and evidence-backed revisions still require full native qualification.
-func validatePAMCandidateVendorVersions(id, systemdOverride string, installed map[string]string) (map[string]noblePackageUpdate, error) {
-	expected := map[string]string{}
+func schedulerSeries(id string) string {
 	switch id {
 	case nobleLoaderPAMProfileID, cronieLoaderPAMProfileID:
-		if systemdOverride != "" {
-			return nil, errors.New("Noble systemd cohort does not accept a profile version override")
-		}
+		return "noble"
+	case jammyCronCandidateID:
+		return "jammy"
+	case resoluteCronCandidateID:
+		return "resolute"
+	}
+	return ""
+}
+
+// Only select the revisions requiring archive evidence. Both built-in and
+// evidence-backed revisions still require full native qualification.
+func validatePAMCandidateVendorVersions(id, systemdOverride string, installed map[string]string) (map[string]ubuntuPackageUpdate, error) {
+	var pam, capVersion string
+	switch id {
+	case nobleLoaderPAMProfileID, cronieLoaderPAMProfileID:
 		if id == cronieLoaderPAMProfileID && installed["cronie"] != "1.7.1-1" {
 			return nil, errors.New("reviewed Cronie package version differs")
 		}
-		return noblePackageUpdates(installed)
 	case jammyCronCandidateID:
-		expected = map[string]string{"libpam0g": "1.4.0-11ubuntu2.8", "libpam-modules": "1.4.0-11ubuntu2.8", "libpam-modules-bin": "1.4.0-11ubuntu2.8", "libpam-cap": "1:2.44-1ubuntu0.22.04.3", "libcap2": "1:2.44-1ubuntu0.22.04.3", "libnss-systemd": "249.11-0ubuntu3.23", "libpam-systemd": "249.11-0ubuntu3.23"}
+		pam, capVersion = "1.4.0-11ubuntu2.8", "1:2.44-1ubuntu0.22.04.3"
 	case resoluteCronCandidateID:
-		expected = map[string]string{"libpam0g": "1.7.0-5ubuntu3.2", "libpam-modules": "1.7.0-5ubuntu3.2", "libpam-modules-bin": "1.7.0-5ubuntu3.2", "libpam-cap": "1:2.75-10ubuntu2", "libcap2": "1:2.75-10ubuntu2", "libnss-systemd": "259.5-0ubuntu3.4", "libpam-systemd": "259.5-0ubuntu3.4"}
+		pam, capVersion = "1.7.0-5ubuntu3.2", "1:2.75-10ubuntu2"
 	default:
 		return nil, errors.New("unknown cron profile")
 	}
-	if systemdOverride != "" {
-		expected["libnss-systemd"], expected["libpam-systemd"] = systemdOverride, systemdOverride
+	if pam != "" {
+		for pkg, version := range map[string]string{"libpam0g": pam, "libpam-modules": pam, "libpam-modules-bin": pam, "libpam-cap": capVersion, "libcap2": capVersion} {
+			if installed[pkg] != version {
+				return nil, fmt.Errorf("reviewed vendor package version differs: %s", pkg)
+			}
+		}
 	}
 
-	systemdVersion := expected["libnss-systemd"]
-	for _, pkg := range []string{"systemd", "libsystemd-shared", "libsystemd0", "libudev1"} {
-		if version, exists := installed[pkg]; exists && version != systemdVersion {
-			return nil, fmt.Errorf("reviewed systemd lookup dependency version differs: %s", pkg)
-		}
+	// The profile already used for file checks must correspond to this
+	// protected dpkg snapshot. It can never override the version policy.
+	expectedProfile := ""
+	if id == resoluteCronCandidateID && strings.HasPrefix(installed["libnss-systemd"], resoluteSystemd2599Line) {
+		expectedProfile = installed["libnss-systemd"]
 	}
-	for pkg, version := range expected {
-		if installed[pkg] != version {
-			return nil, fmt.Errorf("reviewed vendor package version differs: %s", pkg)
-		}
+	if systemdOverride != expectedProfile {
+		return nil, errors.New("Scheduler systemd configuration profile differs from installed packages")
 	}
-	return nil, nil
+	return ubuntuPackageUpdates(schedulerSeries(id), installed)
 }
 
 func pamCandidateInstalled(raw []byte) (map[string]string, error) {

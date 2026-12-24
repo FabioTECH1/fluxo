@@ -294,7 +294,7 @@ func installExecutionFormatsOnce(ctx context.Context, dataDir, version string, c
 				return report, e
 			}
 			if !complete {
-				if e = scheduler.PrepareNoblePackageEvidence(ctx, dataDir); e != nil {
+				if e = scheduler.PrepareUbuntuPackageEvidence(ctx, dataDir); e != nil {
 					return report, e
 				}
 				selected, e = reviewInstallerTaskTransition(ctx)

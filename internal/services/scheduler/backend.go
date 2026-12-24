@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -319,7 +320,9 @@ func qualifyObservedBackend(ctx context.Context, observation BackendObservation)
 	case "cron":
 		if distributionCronQualificationEnabled {
 			for _, id := range []string{jammyCronCandidateID, resoluteCronCandidateID} {
-				profile, err := distributionCandidate(id)
+				// Select by the pinned cron version first. Report qualification
+				// errors from that release instead of falling back to Noble.
+				profile, err := distributionCandidateForArchitecture(id, runtime.GOARCH)
 				if err == nil && observation.Version == profile.packageVersion {
 					return QualifyDistributionCronBackend(ctx, id)
 				}

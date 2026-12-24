@@ -274,7 +274,12 @@ func TestPAMCandidateOnlyReviewedPCRE2IsRestartable(t *testing.T) {
 		reviewed          bool
 	}{
 		{cronieLoaderPAMProfileID, old, true},
-		{nobleLoaderPAMProfileID, old, false},
+		{nobleLoaderPAMProfileID, old, true},
+		{jammyCronCandidateID, mapping(filepath.Join(dir, library+".10.4")), true},
+		{resoluteCronCandidateID, old, true},
+		{"unknown", old, false},
+		{nobleLoaderPAMProfileID, old + unknown, false},
+		{jammyCronCandidateID, old + old, false},
 		{cronieLoaderPAMProfileID, mapping("/opt/" + library + ".11.2"), false},
 		{cronieLoaderPAMProfileID, mapping(filepath.Join(dir, library+".invalid")), false},
 		{cronieLoaderPAMProfileID, old + unknown, false},

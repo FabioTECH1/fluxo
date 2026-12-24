@@ -72,6 +72,29 @@ func InstallerPolicy(ctx context.Context, existing bool) InstallerInventory {
 	return r
 }
 
+// A stock Ubuntu 24.04 Minimal image ships these maintenance jobs without
+// a scheduler. Only the exact reviewed contents in their protected locations
+// may become active. Any local edit or unfamiliar package revision needs review.
+var ubuntuMaintenanceJobs = map[string]string{
+	"/etc/cron.d/e2scrub_all":    "d4df081b982b23e66cac7102f9d91032f296caf13031991d90af44ee6cbf6e3b",
+	"/etc/cron.daily/apt-compat": "1983c659b042b1ec26127e7874954d83cd97eb8dcfd03238a7d2031ea0182fbe",
+	"/etc/cron.daily/apport":     "ece406240beddfd8d262a9f0f2ffd5aa40cae4bf5401e7641db3ae1aca737a39",
+	"/etc/cron.daily/dpkg":       "9f2fdd4b4e7706dda74e8e443e1e1da0fbbb19c62a58e230e90d648b69177c35",
+}
+
+func stockInstallerSchedule(path string) bool {
+	want, known := ubuntuMaintenanceJobs[path]
+	if !known || trustedFile(path) != nil {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() > 64<<10 {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	return err == nil && hashBytes(data) == want
+}
+
 func hasExistingSchedules() bool {
 	return existingSchedulesAt("/")
 }
@@ -88,11 +111,12 @@ func existingSchedulesAt(root string) bool {
 			if strings.HasPrefix(entry.Name(), ".") {
 				continue
 			}
-			st, err := os.Stat(filepath.Join(dir, entry.Name()))
-			if err != nil {
+			path := filepath.Join(dir, entry.Name())
+			st, err := os.Lstat(path)
+			if err != nil || st.Mode()&os.ModeSymlink != 0 {
 				return true
 			}
-			if st.Mode().IsRegular() && st.Mode().Perm()&0111 != 0 {
+			if st.Mode().IsRegular() && st.Mode().Perm()&0111 != 0 && !stockInstallerSchedule(path) {
 				return true
 			}
 		}
@@ -111,10 +135,17 @@ func existingSchedulesAt(root string) bool {
 		}
 	}
 	for _, path := range paths {
-		b, err := os.ReadFile(path)
+		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
 			continue
 		}
+		if err != nil || !info.Mode().IsRegular() {
+			return true
+		}
+		if stockInstallerSchedule(path) {
+			continue
+		}
+		b, err := os.ReadFile(path)
 		if err != nil {
 			return true
 		}

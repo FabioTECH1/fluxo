@@ -59,7 +59,7 @@ func reconcileRuntimeSchedulerPolicyOnce(ctx context.Context, dataDir string) er
 		return errors.New("automatic Scheduler policy renewal requires the installed root scope")
 	}
 	needed, err := scheduler.RuntimeLoaderPolicyNeeded(ctx)
-	needsPackageEvidence := errors.Is(err, scheduler.ErrNoblePackageEvidenceNeeded)
+	needsPackageEvidence := errors.Is(err, scheduler.ErrUbuntuPackageEvidenceNeeded)
 	if !needsPackageEvidence && (err != nil || !needed) {
 		return err
 	}
@@ -107,7 +107,7 @@ func reconcileRuntimeSchedulerPolicyOnce(ctx context.Context, dataDir string) er
 		return err
 	}
 	if needsPackageEvidence {
-		if err = scheduler.PrepareNoblePackageEvidenceLocked(ctx, dataDir); err != nil {
+		if err = scheduler.PrepareUbuntuPackageEvidenceLocked(ctx, dataDir); err != nil {
 			return err
 		}
 	}

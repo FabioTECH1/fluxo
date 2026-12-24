@@ -35,7 +35,7 @@ func TestInstallerCronDrainRequiresTheTypedSingleObservation(t *testing.T) {
 	}
 }
 
-func TestInstallerCronieRestartWaitsForEarlierTasks(t *testing.T) {
+func TestInstallerSchedulerRestartWaitsForEarlierTasks(t *testing.T) {
 	dir := t.TempDir()
 	count := filepath.Join(dir, "pids.current")
 	group, err := os.Open(dir)
@@ -49,14 +49,47 @@ func TestInstallerCronieRestartWaitsForEarlierTasks(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err = waitAfterInstallerCronieRestart(ctx, group, nil); !errors.Is(err, context.Canceled) {
+	if err = waitAfterInstallerSchedulerRestart(ctx, group, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("occupied cron domain bypassed the admission deadline: %v", err)
 	}
 
 	if err = os.WriteFile(count, []byte("1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = waitAfterInstallerCronieRestart(context.Background(), group, nil); err != nil {
+	if err = waitAfterInstallerSchedulerRestart(context.Background(), group, nil); err != nil {
 		t.Fatalf("the new daemon alone should allow verification: %v", err)
+	}
+}
+
+func TestInstallerRefreshRequiresAnExactReviewedProvider(t *testing.T) {
+	for _, backend := range []string{"", "cronie-noble-1", jammyCronCandidateID, resoluteCronCandidateID} {
+		host := legacyHost{Boot: "33b77438-b1da-4094-9cf8-11676cc87689", PID: 40, Start: "123", GroupInode: 18, Backend: backend}
+		unit := "cron.service"
+		if backend != "" {
+			host.Group = "/system.slice/cron.service"
+			host.Configuration = hashBytes([]byte("reviewed"))
+		}
+		if backend == "cronie-noble-1" {
+			unit, host.Group = cronieAdapter.unit, cronieAdapter.group
+		}
+		stale := &staleCronDaemonMapping{unit: unit, host: host, reviewed: true}
+		if !refreshableInstallerScheduler(stale) {
+			t.Fatal("expected reviewed provider", backend)
+		}
+		for _, refusal := range []error{
+			fmt.Errorf("unrelated: %w", stale),
+			errors.Join(stale, errors.New("other failure")),
+			&staleCronDaemonMapping{host: host, unit: unit},
+			&staleCronDaemonMapping{host: host, unit: "other.service", reviewed: true},
+			&staleCronDaemonMapping{unit: unit, reviewed: true},
+		} {
+			attempted, err := RefreshInstallerScheduler(context.Background(), refusal, func() error {
+				t.Fatal("unexpected restart admission")
+				return nil
+			}, nil)
+			if attempted || err != refusal {
+				t.Fatalf("unexpected refresh for %s: %v", backend, refusal)
+			}
+		}
 	}
 }

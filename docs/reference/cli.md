@@ -252,14 +252,21 @@ Exact Ubuntu 24.04 APT `2.8.3` is available only for historical recovery inspect
 
 The normal bridge installer qualifies and renews supported Scheduler policy changes automatically. Rerunning the selected installed release also checks compatibility without replaying package provisioning. The installer keeps the saved backend/profile contract, validates the full current closure, archives exact source/target publication evidence, and waits for genuine cron acknowledgements. Unsupported provider or pinned configuration changes remain refused.
 
-On Ubuntu 24.04, Fluxo can qualify later Ubuntu maintenance revisions of the
-Scheduler's glibc, PAM, libcap, SELinux, and systemd dependencies. Related packages
-must have matching versions within the supported maintenance series. The first
-qualification of a new revision uses current, signed Ubuntu APT indexes and
-access to the Ubuntu archive. Fluxo verifies each archive and compares its
-package manifest with the installed manifest. The Scheduler still verifies the
-live daemon, libraries, configuration, and cron acknowledgements. Cron jobs
-reuse the saved evidence locally.
+On Ubuntu 22.04, 24.04, and 26.04, Fluxo can verify later systemd package
+revisions within a supported maintenance series. For example, a change to
+the last number in `259.9-0ubuntu0.1` can qualify automatically. A change
+from `259.9` to another systemd point release requires a separate review.
+Ubuntu 24.04 also supports maintenance revisions of glibc, PAM, libcap,
+and SELinux.
+
+The first check of a later revision requires current, signed Ubuntu APT
+indexes and access to the Ubuntu archive. Fluxo checks that related packages
+have matching versions, verifies the downloaded packages, and compares their
+file lists and checksums with the installed package manifests. Cron jobs
+reuse the saved evidence locally. Fluxo still checks the running scheduler,
+its libraries, and its configuration. See
+[scheduled-job setup failures](./troubleshooting.md#scheduled-job-setup-stops-during-installation)
+if verification stops the installer.
 
 If a package update restarts cron, rerun the installer for the installed Fluxo
 release to renew the Scheduler policy. The cron and Cronie daemons themselves

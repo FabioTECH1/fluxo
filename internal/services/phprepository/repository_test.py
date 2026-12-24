@@ -124,6 +124,50 @@ class Sources(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"changed since repository review"):
                 apply(dict(plan=plan,plan_id="review"),"/private",b"key")
 
+    def test_bootstrap_retries_only_its_exact_interrupted_fresh_install(self):
+        import base64
+        import json
+        import os
+        from unittest.mock import Mock
+
+        recover = namespace["repo_recover_bootstrap"]
+        source = namespace["repo_source_text"]("jammy", "amd64").encode()
+        files = [dict(path=name, before=None, before_uid=None, before_gid=None, before_mode=None,
+                      after=base64.b64encode(value).decode())
+                 for name, value in [(namespace["REPO_KEY"], b"key"), (namespace["REPO_SOURCE"], source)]]
+        journal = dict(files=files, state="pending", plan_id="fc7c963b-5ff7-40fb-b12a-be3557a5b2f9", before_policy="original")
+        for condition in ["clean", "db", "authorized", "different_policy", "custom", "changed_key",
+                          "preexisting", "changed_source", "committed", "restored", "no_journal"]:
+            with self.subTest(condition=condition):
+                state = json.loads(json.dumps(journal))
+                if condition == "custom":
+                    state["files"][1]["path"] = "/etc/apt/sources.list"
+                if condition == "preexisting":
+                    state["files"][1]["before"] = "YWJj"
+                if condition in ("changed_key", "changed_source"):
+                    state["files"][int(condition == "changed_source")]["after"] = "YWJj"
+                if condition in ("committed", "restored"):
+                    state["state"] = condition
+                raw = None if condition == "no_journal" else json.dumps(state).encode()
+                guard = {"db": "/panel/fluxo.db", "authorized": "/panel/php-repository/authorization.json"}.get(condition)
+                policy = Mock(return_value="edited" if condition == "different_policy" else "original")
+                restore, save = Mock(), Mock()
+                with patch.dict(recover.__globals__, repo_file=lambda *a, **k: raw, repo_restore=restore,
+                                repo_platform=lambda: ("jammy", "amd64"), repo_proposed_policy=policy, atomic_json=save), \
+                     patch.object(os.path, "lexists", side_effect=lambda path: path == guard):
+                    if condition in ("clean", "committed", "restored", "no_journal"):
+                        recover("/panel/php-repository", b"key")
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            recover("/panel/php-repository", b"key")
+                if condition == "clean":
+                    policy.assert_called_once_with([], omit=namespace["REPO_SOURCE"])
+                    restore.assert_called_once()
+                    save.assert_called_once_with("/panel/php-repository/journal.json", dict(journal, state="restored"))
+                else:
+                    restore.assert_not_called()
+                    save.assert_not_called()
+
     def test_restore_refuses_operator_edit_before_any_write(self):
         import base64
         item=dict(path="source",before=base64.b64encode(b"before").decode(),after=base64.b64encode(b"after").decode())

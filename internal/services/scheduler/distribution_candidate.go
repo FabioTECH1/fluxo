@@ -41,9 +41,10 @@ func QualifyDistributionCronBackend(ctx context.Context, id string) (CronBackend
 	if err != nil {
 		return legacyHost{}, err
 	}
-	pam, err := inspectPAMCandidate(id, before.PID)
-	if err != nil {
-		return legacyHost{}, err
+	pam, inspectionErr := inspectPAMCandidate(id, before.PID)
+	stale, replaced := inspectionErr.(*staleCronDaemonMapping)
+	if inspectionErr != nil && (!replaced || !stale.reviewed) {
+		return legacyHost{}, inspectionErr
 	}
 	after, err := inspectDistributionCronCandidate(ctx, id)
 	if err != nil || before != after {
@@ -63,7 +64,16 @@ func QualifyDistributionCronBackend(ctx context.Context, id string) (CronBackend
 		return legacyHost{}, err
 	}
 	after.Configuration = hashBytes(proof)
-	return after, ValidateBackendIdentity(after)
+	if err := ValidateBackendIdentity(after); err != nil {
+		return legacyHost{}, err
+	}
+	// A replaced library is still a refusal. Attach the fully verified
+	// provider only for the installer's guarded, one-time refresh.
+	if replaced {
+		stale.host = after
+		return legacyHost{}, stale
+	}
+	return after, nil
 }
 
 type distributionCronCandidate struct {
@@ -78,7 +88,7 @@ type distributionCronCandidate struct {
 
 func distributionCandidate(id string) (distributionCronCandidate, error) {
 	c, err := distributionCandidateForArchitecture(id, runtime.GOARCH)
-	if err != nil || id != resoluteCronCandidateID || runtime.GOARCH != "arm64" {
+	if err != nil || id != resoluteCronCandidateID {
 		return c, err
 	}
 	// Selection alone grants no authority. Full inspection below independently

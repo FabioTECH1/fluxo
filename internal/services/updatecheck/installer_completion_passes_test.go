@@ -40,6 +40,7 @@ func TestInstallerUsesOneOrdinaryPassAndClosesRecoveryBeforeRenewal(t *testing.T
 				trace := filepath.Join(root, "trace")
 				fixture := installerPresentationFixture(t) + `set -euo pipefail
 DASHBOARD_USE_HTTP=false
+EXISTING_INSTALL=true
 INSTALLED_FLUXO_VERSION=0.4.46-bridge.15
 installs=0
 completed=0
@@ -80,6 +81,49 @@ wait_for_fluxo_panel_domain() {
 				}
 				if string(got) != want || (runErr == nil) != scenario.success || strings.Contains(string(out), "UNEXPECTED_") || strings.Contains(string(out), "FRESH_PASS_BEFORE") {
 					t.Fatalf("trace=%q want=%q err=%v out=%s", got, want, runErr, out)
+				}
+			})
+		}
+	}
+}
+
+func TestFreshSchedulerFailureRetainsFailureAndOnlyOffersVerifiedLoginHelp(t *testing.T) {
+	raw, err := os.ReadFile("../../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tail, found := strings.Cut(string(raw), "report_incomplete_scheduler_setup() {\n")
+	body, _, end := strings.Cut(tail, "\n# Base eligibility is checked before")
+	if !found || !end {
+		t.Fatal("scheduler recovery help missing")
+	}
+	const token = "11111111111111111111111111111111"
+	for _, failure := range []string{"install", "install-complete"} {
+		for _, state := range []string{"pending " + token, "pending", "configured", "unhealthy", "upgrade"} {
+			t.Run(failure+"/"+strings.Fields(state)[0], func(t *testing.T) {
+				script := installerPresentationFixture(t) + `set -euo pipefail
+DASHBOARD_USE_HTTP=false
+DASHBOARD_PORT=9595
+INSTALLED_FLUXO_VERSION=0.4.72
+PANEL_DOMAIN_EXPECTED=""
+PANEL_DOMAIN_HEALTH_REQUIRED=false
+EXISTING_INSTALL=false
+if [ "$STATE" = upgrade ]; then EXISTING_INSTALL=true;fi
+sudo() { [ "$6" != "$FAIL_AT" ] && [ "$7" != "$FAIL_AT" ]; }
+read_installer_execution_floor_id() { echo floor; }
+wait_for_fluxo_dashboard() { [ "$2" = 60 ] || [ "$STATE" != unhealthy ]; }
+read_active_panel_domain() { :; }
+read_installer_login_state() { echo "$STATE"; }
+` + "report_incomplete_scheduler_setup() {\n" + body + "\nfinish_installer_execution_setup\n"
+				cmd := exec.Command("bash", "-c", script)
+				cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "FAIL_AT=" + failure, "STATE=" + state}
+				out, err := cmd.CombinedOutput()
+				msg := string(out)
+				if err == nil || !strings.Contains(msg, "Scheduled-job setup could not finish") ||
+					strings.Contains(msg, token) || strings.Contains(msg, "installed successfully") ||
+					strings.Contains(msg, "running on port 9595") != (state != "unhealthy" && state != "upgrade") ||
+					strings.Contains(msg, "sudo cat /var/lib/fluxo/.fluxo_credentials") != (state == "pending "+token) {
+					t.Fatalf("incorrect installer recovery message: %q %v", msg, err)
 				}
 			})
 		}

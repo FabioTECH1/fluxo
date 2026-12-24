@@ -378,7 +378,7 @@ func BootstrapRepository(ctx context.Context, directory string) error {
 	if err = ensureDurableRecoveryDirectory(directory); err != nil {
 		return err
 	}
-	raw, err := repositoryBridge(ctx, "", map[string]any{"action": "repository_review", "directory": directory})
+	raw, err := repositoryBridge(ctx, "", map[string]any{"action": "repository_review", "directory": directory, "bootstrap": true})
 	if err != nil {
 		return err
 	}

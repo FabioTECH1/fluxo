@@ -359,7 +359,7 @@ installer_report_sanitize() {
         *) INSTALLER_REPORT_STEP=unknown ;;
     esac
     case "$INSTALLER_REPORT_CAUSE" in
-        unknown|command_failed|download_failed|dns_failed|connection_failed|timeout|tls_failed|http_error|checksum_mismatch|provenance_failed|compatibility_required|repository_setup_failed|service_unhealthy|cleanup_failed) ;;
+        account_conflict|both_ports_busy|checksum_mismatch|cleanup_failed|command_failed|compatibility_required|connection_failed|dashboard_port_busy|diagnostic_port_busy|dns_failed|download_failed|firewall_check_failed|firewall_conflict|firewall_inconsistent|http_error|invalid_management_cidr|missing_command|os_unreadable|port_check_failed|preferences_failed|provenance_failed|repository_setup_failed|service_unhealthy|ssh_config_failed|ssh_key_required|ssh_port_unknown|ssh_runtime_failed|ssh_server_missing|sudo_failed|systemd_unavailable|terminal_required|timeout|tls_failed|unknown|unsupported_arch|unsupported_os) ;;
         *) INSTALLER_REPORT_CAUSE=unknown ;;
     esac
     case "$INSTALLER_REPORT_TOOL_EXIT" in [1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;; *) INSTALLER_REPORT_TOOL_EXIT="" ;; esac
@@ -419,6 +419,22 @@ installer_report_result() {
     fi
     local -a reporter=(python3 -I -)
     if [ "$EUID" -ne 0 ]; then reporter=(sudo -n "${reporter[@]}"); fi
+    if [ "${FLUXO_PANEL_REPORT:-}" = 1 ] && [[ "$0" =~ ^/var/lib/fluxo-panel-update/stage-[0-9]+/(verify|install)\.sh$ ]]; then
+        # No network request here. The worker verifies the installed version
+        # and service first. A failed handoff must never cause a second send.
+        if [ "$outcome" = failed ] && [ ! -e "$0.failure" ] && [ ! -L "$0.failure" ]; then
+            case "$error" in installer_failed|preparation_required|interrupted|cleanup_failed) ;; *) error=installer_failed ;; esac
+            ( trap '' XFSZ
+              umask 077
+              set -C
+              printf '%s|%s|%s|%s|%s|%s\n' "$stage" "$error" "$step" "$cause" "$tool_exit" "$http_status" > "$0.failure"
+            ) 2>/dev/null || true
+        fi
+        return 0
+    fi
+    if [[ "$0" =~ ^/var/lib/fluxo-panel-update/stage-[0-9]+/install\.sh$ ]]; then
+        reporter+=(--wait)
+    fi
     # Bound foreground interpreter/sudo startup too; the detached sender has
     # its own deadline and has already released all inherited descriptors.
     /usr/bin/timeout --signal=KILL 2 "${reporter[@]}" "$origin" "$operation" "$outcome" \
@@ -459,7 +475,14 @@ DIAGNOSTIC_STEPS = frozenset(('unknown', 'release_download', 'release_checksum',
 DIAGNOSTIC_CAUSES = frozenset(('unknown', 'download_failed', 'dns_failed',
     'connection_failed', 'timeout', 'tls_failed', 'http_error', 'checksum_mismatch',
     'provenance_failed', 'compatibility_required', 'repository_setup_failed',
-    'service_unhealthy', 'cleanup_failed', 'command_failed'))
+    'service_unhealthy', 'cleanup_failed', 'command_failed',
+    'dashboard_port_busy', 'diagnostic_port_busy', 'both_ports_busy',
+    'port_check_failed', 'unsupported_os', 'os_unreadable', 'unsupported_arch',
+    'systemd_unavailable', 'missing_command', 'sudo_failed', 'account_conflict',
+    'invalid_management_cidr', 'preferences_failed', 'terminal_required',
+    'ssh_server_missing', 'ssh_runtime_failed', 'ssh_config_failed', 'ssh_port_unknown',
+    'ssh_key_required', 'firewall_check_failed', 'firewall_inconsistent',
+    'firewall_conflict'))
 VERSION = re.compile(r'(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})(?:-(?:base-|bridge-)?test\.[1-9][0-9]{0,3})?\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z')
 
@@ -647,10 +670,33 @@ def detach(args, work=None):
         os._exit(0)
 
 
+def panel_result(args, detail, identity):
+    """The worker owns the outcome. Only accept a sanitized failure classification."""
+    if args[2] == 'failed' and detail:
+        try:
+            stage, error, step, cause, tool, http = detail.rstrip('\n').split('|')
+            if error:
+                return report(args[:6] + [stage, error, args[8], step, cause, tool, http], identity)
+        except ValueError:
+            pass  # Missing, damaged or newer diagnostics use the worker's fallback.
+    return report(args, identity)
+
+
 if __name__ == '__main__':
     try:
         if os.geteuid() == 0:
-            detach(sys.argv[1:])
+            if sys.argv[1:2] == ['--panel']:
+                # A transient systemd service may kill detached children on exit.
+                # The worker bounds this process and has already released its locks.
+                args, detail = json.load(sys.stdin)
+                os.environ.clear()
+                send(panel_result(args, detail, installation_id()))
+            elif sys.argv[1:2] == ['--wait']:
+                # Older dashboard workers cannot accept a diagnostic handoff.
+                os.environ.clear()
+                send(report(sys.argv[2:], installation_id()))
+            else:
+                detach(sys.argv[1:])
     except BaseException:
         pass
 PY_INSTALLER_REPORT
@@ -932,6 +978,7 @@ validate_existing_fluxo_account() {
     fi
 
     if [ "$EXISTING_INSTALL" != true ] && [ "$MANAGED_FLUXO_ACCOUNT" != true ]; then
+        installer_report_failure account_conflict
         fluxo_message error "ERROR: A system account named 'fluxo' already exists, but no existing Fluxo installation was found."
         echo "The installer will not take over or modify an unrelated account."
         exit 1
@@ -940,6 +987,7 @@ validate_existing_fluxo_account() {
     passwd_entry="$(getent passwd fluxo)"
     IFS=: read -r username _ uid _ _ home shell <<< "$passwd_entry"
     if [ "$username" != "fluxo" ] || [ "$uid" = "0" ] || [ "$home" != "/home/fluxo" ] || [ "$shell" != "/bin/bash" ]; then
+        installer_report_failure account_conflict
         fluxo_message error "ERROR: The existing fluxo account does not match Fluxo's managed account settings."
         echo "Expected a non-root account with home /home/fluxo and shell /bin/bash."
         exit 1
@@ -947,6 +995,7 @@ validate_existing_fluxo_account() {
     if [ -d "$home" ]; then
         home_owner="$(stat -c '%U' "$home")"
         if [ "$home_owner" != "fluxo" ]; then
+            installer_report_failure account_conflict
             fluxo_message error "ERROR: /home/fluxo is owned by $home_owner instead of fluxo."
             exit 1
         fi
@@ -1065,6 +1114,7 @@ validate_management_cidr() {
         return
     fi
     if ! MANAGEMENT_CIDR="$(python3 -c 'import ipaddress, sys; print(ipaddress.ip_network(sys.argv[1], strict=False))' "$MANAGEMENT_CIDR" 2>/dev/null)"; then
+        installer_report_failure invalid_management_cidr
         fluxo_message error "ERROR: --management-cidr must be an IPv4 or IPv6 CIDR, for example 203.0.113.4/32."
         exit 1
     fi
@@ -1204,21 +1254,42 @@ PY
 
 read_port_listeners() {
     local port="$1"
-    sudo ss -H -ltnp "sport = :${port}"
+    local listeners
+    listeners="$(sudo ss -H -ltnp "sport = :${port}")" || return 1
+    [ -n "$listeners" ] || return 0
+    if [ "$port" = 6060 ]; then
+        # pprof binds IPv4 loopback only. Let the kernel resolve wildcard and
+        # dual-stack conflicts without listening or sending any requests.
+        /usr/bin/python3 -I - "$listeners" <<'PY_BIND'
+import errno, socket, sys
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        probe.bind(("127.0.0.1", 6060))
+    except OSError as error:
+        if error.errno != errno.EADDRINUSE:
+            raise
+        print(sys.argv[1])
+PY_BIND
+    else
+        printf '%s\n' "$listeners"
+    fi
 }
 
 ensure_dashboard_ports_free() {
     local attempt dashboard_listeners="" pprof_listeners=""
     for attempt in $(seq 1 20); do
-        if ! dashboard_listeners="$(read_port_listeners "$DASHBOARD_PORT" 2>&1)"; then
+        if ! dashboard_listeners="$(read_port_listeners "$DASHBOARD_PORT")"; then
+            installer_report_failure port_check_failed
             fluxo_message error "ERROR: Unable to inspect listeners on dashboard port ${DASHBOARD_PORT}."
             printf '%s\n' "$dashboard_listeners"
             return 1
         fi
         if [ "$DASHBOARD_PORT" = "6060" ]; then
             pprof_listeners="$dashboard_listeners"
-        elif ! pprof_listeners="$(read_port_listeners 6060 2>&1)"; then
-            fluxo_message error "ERROR: Unable to inspect listeners on pprof port 6060."
+        elif ! pprof_listeners="$(read_port_listeners 6060)"; then
+            installer_report_failure port_check_failed
+            fluxo_message error "ERROR: Unable to inspect listeners on diagnostic port 6060."
             printf '%s\n' "$pprof_listeners"
             return 1
         fi
@@ -1228,7 +1299,16 @@ ensure_dashboard_ports_free() {
         sleep 0.25
     done
 
-    fluxo_message error "ERROR: Fluxo cannot upgrade while its dashboard or diagnostic ports remain occupied."
+    if [ -n "$dashboard_listeners" ] && [ -n "$pprof_listeners" ] && [ "$DASHBOARD_PORT" != 6060 ]; then
+        installer_report_failure both_ports_busy
+        fluxo_message error "ERROR: Dashboard port ${DASHBOARD_PORT} and diagnostic port 6060 are already in use."
+    elif [ -n "$dashboard_listeners" ]; then
+        installer_report_failure dashboard_port_busy
+        fluxo_message error "ERROR: Dashboard port ${DASHBOARD_PORT} is already in use."
+    else
+        installer_report_failure diagnostic_port_busy
+        fluxo_message error "ERROR: Diagnostic port 6060 is already in use."
+    fi
     if [ -n "$dashboard_listeners" ]; then
         echo "Listener(s) on ${DASHBOARD_PORT}/tcp:"
         printf '%s\n' "$dashboard_listeners"
@@ -1237,7 +1317,7 @@ ensure_dashboard_ports_free() {
         echo "Listener(s) on 6060/tcp:"
         printf '%s\n' "$pprof_listeners"
     fi
-    echo "Stop the conflicting process through its owning service, then rerun the installer."
+    echo "Check the service using each port above. Resolve the conflict, then rerun the installer."
     return 1
 }
 
@@ -1393,40 +1473,93 @@ PY
     echo ""
 }
 
-preflight_host() {
-    installer_report_context preflight host_preflight
-    local required command_name os_id os_version needs_tty=false account_service ssh_effective
-    local ufw_status ufw_config_enabled=false
-    local current_version_output current_version current_panel_domain running_panel_pid
-    required=(sudo curl awk grep sed sha256sum mktemp install getent stat systemctl python3 tar dpkg readlink ss timeout)
-    for command_name in "${required[@]}"; do
-        if ! command -v "$command_name" >/dev/null 2>&1; then
-            fluxo_message error "ERROR: Required command '$command_name' is unavailable."
+validate_host_platform() {
+    local os_id os_version os_codename
+    if [ ! -r /etc/os-release ] ||
+       ! os_id="$(. /etc/os-release && printf '%s' "${ID:-}")" ||
+       ! os_version="$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")" ||
+       ! os_codename="$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")" ||
+       [ -z "$os_id" ] || { [ "$os_id" = ubuntu ] && [ -z "$os_version" ]; }; then
+        installer_report_failure os_unreadable
+        fluxo_message error "ERROR: Unable to identify this operating system. Use Ubuntu 22.04, 24.04 or 26.04 LTS."
+        exit 1
+    fi
+    case "$os_id/$os_version/$os_codename" in
+        ubuntu/22.04/jammy|ubuntu/24.04/noble|ubuntu/26.04/resolute) ;;
+        *)
+            installer_report_failure unsupported_os
+            fluxo_message error "ERROR: Unsupported operating system: ${os_id:-unknown} ${os_version:-unknown}."
+            echo "Use Ubuntu 22.04, 24.04 or 26.04 LTS."
             exit 1
-        fi
-    done
-    sudo -v
-
-    if [ ! -r /etc/os-release ]; then
-        fluxo_message error "ERROR: Unable to identify this operating system. Fluxo currently supports Ubuntu 22.04 or newer."
-        exit 1
-    fi
-    os_id="$(. /etc/os-release && printf '%s' "${ID:-}")"
-    os_version="$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")"
-    if [ "$os_id" != "ubuntu" ] || ! dpkg --compare-versions "$os_version" ge 22.04; then
-        fluxo_message error "ERROR: Unsupported operating system: ${os_id:-unknown} ${os_version:-unknown}."
-        echo "Fluxo currently supports Ubuntu 22.04 or newer."
-        exit 1
-    fi
+            ;;
+    esac
     if [ ! -d /run/systemd/system ]; then
+        installer_report_failure systemd_unavailable
         fluxo_message error "ERROR: Fluxo requires a systemd-based server."
         exit 1
     fi
 
     if [ "$(detect_arch)" = "unsupported" ]; then
+        installer_report_failure unsupported_arch
         fluxo_message error "ERROR: Unsupported architecture: $(uname -m). Fluxo supports amd64 and arm64."
         exit 1
     fi
+}
+
+# An active systemd socket can override sshd_config. Use only its TCP
+# listeners, not stale configured ports. Reject ambiguous or changing units.
+firewall_ssh_ports() {
+    local configured="$1" socket_info
+    socket_info="$(sudo systemctl show ssh.socket --property=LoadState,ActiveState,Listen)" || return 1
+    /usr/bin/python3 -I - "$configured" "$socket_info" <<'PY_SOCKET'
+import re, sys
+configured, info = sys.argv[1:]
+fields = {}
+for line in info.splitlines():
+    key, _, value = line.partition("=")
+    fields.setdefault(key, []).append(value)
+state = fields.get("ActiveState")
+load = fields.get("LoadState")
+if state in (["inactive"], ["failed"]) and load in (["loaded"], ["not-found"], ["masked"]):
+    print(configured)
+elif state == ["active"] and load == ["loaded"]:
+    ports = set()
+    for entry in fields.get("Listen", []):
+        # systemctl may print one line per socket or several on one line.
+        while entry:
+            match = re.match(r"^(?:(?:\[[0-9a-fA-F:.%_-]+\]|[0-9.]+|\*):)?([0-9]+) \(Stream\)(?: +|$)", entry)
+            if not match or not 1 <= int(match[1]) <= 65535:
+                sys.exit(1)
+            ports.add(int(match[1]))
+            entry = entry[match.end():]
+    if not ports:
+        sys.exit(1)
+    print(*sorted(ports), sep="\n")
+else:
+    sys.exit(1)
+PY_SOCKET
+}
+
+preflight_host() {
+    installer_report_context preflight host_preflight
+    local required command_name needs_tty=false account_service ssh_effective
+    local ufw_status ufw_config_enabled=false
+    local current_version_output current_version current_panel_domain running_panel_pid
+    required=(sudo curl awk grep sed sha256sum mktemp install getent stat systemctl python3 tar dpkg readlink ss timeout)
+    for command_name in "${required[@]}"; do
+        if ! command -v "$command_name" >/dev/null 2>&1; then
+            installer_report_failure missing_command
+            fluxo_message error "ERROR: Required command '$command_name' is unavailable."
+            exit 1
+        fi
+    done
+    if ! sudo -v; then
+        installer_report_failure sudo_failed
+        fluxo_message error "ERROR: Fluxo needs administrator access. Check that sudo works and try again."
+        exit 1
+    fi
+
+    validate_host_platform
 
     validate_existing_fluxo_installation
     detect_existing_dashboard_runtime
@@ -1486,6 +1619,7 @@ preflight_host() {
         needs_tty=true
     fi
     if [ "$needs_tty" = true ] && ! ( : </dev/tty >/dev/tty ) 2>/dev/null; then
+        installer_report_failure terminal_required
         fluxo_message error "ERROR: This installation needs interactive choices, but no terminal is available."
         echo "Use --db-engine, --redis/--no-redis, and --node/--no-node for unattended installation. Add --python to install Python application support."
         exit 1
@@ -1498,46 +1632,64 @@ preflight_host() {
             HARDEN_SSH=false
         fi
     fi
+    if ! command -v sshd >/dev/null 2>&1; then
+        installer_report_failure ssh_server_missing
+        fluxo_message error "ERROR: Fluxo could not find the OpenSSH server (sshd). It needs the SSH port to preserve access during firewall setup."
+        echo "Check that openssh-server is installed and sshd is on the installer PATH."
+        exit 1
+    fi
     if [ "$HARDEN_SSH" = true ]; then
-        if ! command -v sshd >/dev/null 2>&1 || ! command -v ssh-keygen >/dev/null 2>&1; then
-            fluxo_message error "ERROR: --harden-ssh requires OpenSSH server tools."
+        if ! command -v ssh-keygen >/dev/null 2>&1; then
+            installer_report_failure missing_command
+            fluxo_message error "ERROR: --harden-ssh requires ssh-keygen to verify the root SSH key."
             exit 1
         fi
         if [ "$SSH_HARDENING_EXPLICIT" = true ] &&
            { ! sudo test -s /root/.ssh/authorized_keys || ! sudo ssh-keygen -l -f /root/.ssh/authorized_keys >/dev/null 2>&1; }; then
+            installer_report_failure ssh_key_required
             fluxo_message error "ERROR: --harden-ssh requires at least one valid root authorized key."
             echo "Confirm key-based root access in a second session before enabling this option."
             exit 1
         fi
     fi
 
-    if command -v sshd >/dev/null 2>&1; then
-        if ! sudo test -e /run/sshd; then
-            echo "OpenSSH runtime directory /run/sshd is missing; creating it before validation..."
-        fi
-        if ! ensure_openssh_runtime_directory; then
-            exit 1
-        fi
-        if ! ssh_effective="$(sudo sshd -T -C user=root,host=localhost,addr=127.0.0.1 2>&1)"; then
-            fluxo_message error "ERROR: Unable to evaluate the current SSH server configuration:"
-            printf '%s\n' "$ssh_effective"
-            exit 1
-        fi
-        SSH_PORTS="$(printf '%s\n' "$ssh_effective" | awk '$1 == "port" { print $2 }')"
+    if ! sudo test -e /run/sshd; then
+        echo "OpenSSH runtime directory /run/sshd is missing; creating it before validation..."
     fi
+    if ! ensure_openssh_runtime_directory; then
+        installer_report_failure ssh_runtime_failed
+        exit 1
+    fi
+    if ! ssh_effective="$(sudo sshd -T -C user=root,host=localhost,addr=127.0.0.1 2>&1)"; then
+        installer_report_failure ssh_config_failed
+        fluxo_message error "ERROR: Unable to evaluate the current SSH server configuration:"
+        printf '%s\n' "$ssh_effective"
+        echo "Keep this session open. Run sudo sshd -t and resolve any errors before retrying."
+        exit 1
+    fi
+    SSH_PORTS="$(printf '%s\n' "$ssh_effective" | awk '$1 == "port" { print $2 }')"
     if [ -z "$SSH_PORTS" ]; then
-        fluxo_message error "ERROR: Unable to determine the effective SSH port with sshd -T."
+        installer_report_failure ssh_port_unknown
+        fluxo_message error "ERROR: No SSH port was reported. Check the port entries in sudo sshd -T before retrying."
         exit 1
     fi
     while IFS= read -r account_service; do
         if ! [[ "$account_service" =~ ^[0-9]+$ ]] || [ "$account_service" -lt 1 ] || [ "$account_service" -gt 65535 ]; then
+            installer_report_failure ssh_port_unknown
             fluxo_message error "ERROR: sshd reported an invalid port: $account_service"
             exit 1
         fi
     done <<< "$SSH_PORTS"
+    SSH_CONFIG_PORTS="$SSH_PORTS"
+    if [ "$EXISTING_INSTALL" != true ] && ! SSH_PORTS="$(firewall_ssh_ports "$SSH_CONFIG_PORTS")"; then
+        installer_report_failure ssh_port_unknown
+        fluxo_message error "ERROR: Fluxo couldn't verify the SSH listening ports. Check sudo systemctl status ssh.socket before retrying. No firewall changes were made."
+        exit 1
+    fi
 
     if command -v ufw >/dev/null 2>&1; then
-        if ! ufw_status="$(sudo ufw status 2>&1)"; then
+        if ! ufw_status="$(sudo env LC_ALL=C LANGUAGE=C ufw status)"; then
+            installer_report_failure firewall_check_failed
             fluxo_message error "ERROR: Unable to determine UFW's effective state. No firewall changes were made."
             printf '%s\n' "$ufw_status"
             exit 1
@@ -1548,6 +1700,7 @@ preflight_host() {
         case "$ufw_status" in
             "Status: active"*)
                 if [ "$ufw_config_enabled" != true ]; then
+                    installer_report_failure firewall_inconsistent
                     fluxo_message error "ERROR: UFW reports active, but /etc/ufw/ufw.conf does not."
                     echo "Resolve the inconsistent firewall state before installing Fluxo."
                     exit 1
@@ -1556,24 +1709,28 @@ preflight_host() {
                 ;;
             "Status: inactive"*)
                 if [ "$ufw_config_enabled" = true ]; then
+                    installer_report_failure firewall_inconsistent
                     fluxo_message error "ERROR: UFW reports inactive while /etc/ufw/ufw.conf reports enabled."
                     echo "Resolve the inconsistent firewall state before installing Fluxo."
                     exit 1
                 fi
                 ;;
             *)
+                installer_report_failure firewall_check_failed
                 fluxo_message error "ERROR: UFW returned an unrecognized effective state. No firewall changes were made."
                 printf '%s\n' "$ufw_status"
                 exit 1
                 ;;
         esac
     elif sudo test -e /etc/ufw/ufw.conf; then
+        installer_report_failure firewall_inconsistent
         fluxo_message error "ERROR: UFW configuration exists, but the ufw command is unavailable."
         echo "Repair or remove the partial UFW installation before installing Fluxo."
         exit 1
     fi
 
     if [ "$UFW_WAS_ACTIVE" = true ] && [ -n "$MANAGEMENT_CIDR" ]; then
+        installer_report_failure firewall_conflict
         fluxo_message error "ERROR: --management-cidr cannot safely replace rules in an existing active UFW policy."
         echo "Restrict port 9595 manually, then rerun without --management-cidr."
         exit 1
@@ -1663,7 +1820,7 @@ PY_INSTALLER_PREFERENCES
 
 load_installer_preferences() {
     local choices saved_node saved_python saved_mysql saved_postgres saved_redis
-    choices="$(installer_preferences read)" || return 1
+    choices="$(installer_preferences read)" || { installer_report_failure preferences_failed; return 1; }
     read -r saved_node saved_python saved_mysql saved_postgres saved_redis <<< "$choices"
     [ -n "$INSTALL_NODE" ] || [ "$saved_node" = - ] || INSTALL_NODE="$saved_node"
     [ -n "$INSTALL_PYTHON" ] || [ "$saved_python" = - ] || INSTALL_PYTHON="$saved_python"
@@ -1688,6 +1845,12 @@ load_installer_preferences() {
     return 0
 }
 
+installer_input_stopped() {
+    installer_report_failure terminal_required
+    fluxo_message error "ERROR: The terminal closed before installation choices were complete. Rerun interactively or specify the component flags."
+    exit 1
+}
+
 select_optional_components() {
     echo ""
     echo "========================================="
@@ -1703,7 +1866,7 @@ select_optional_components() {
         INSTALL_NODE=true
         echo "Existing Node.js detected ($(node --version)); Fluxo will complete and verify the toolchain."
     else
-        read -r -p "Install the Node.js toolchain (Node.js, npm, pnpm, Yarn, Corepack, and Bun)? It can also be installed later via Runtime > Node.js. (y/n): " INSTALL_NODE < /dev/tty
+        read -r -p "Install the Node.js toolchain (Node.js, npm, pnpm, Yarn, Corepack, and Bun)? It can also be installed later via Runtime > Node.js. (y/n): " INSTALL_NODE < /dev/tty || installer_input_stopped
         if [ "$INSTALL_NODE" = "y" ] || [ "$INSTALL_NODE" = "Y" ]; then
             INSTALL_NODE=true
         else
@@ -1750,7 +1913,7 @@ select_optional_components() {
         echo "  3) Both MySQL and PostgreSQL"
         echo "  4) None (install later via GUI)"
         while true; do
-            read -r -p "Choose an option (1-4): " DB_REPLY < /dev/tty
+            read -r -p "Choose an option (1-4): " DB_REPLY < /dev/tty || installer_input_stopped
             case "$DB_REPLY" in
                 1) INSTALL_MYSQL=true; INSTALL_POSTGRES=false; break ;;
                 2) INSTALL_MYSQL=false; INSTALL_POSTGRES=true; break ;;
@@ -1778,7 +1941,7 @@ select_optional_components() {
             echo "Skipping Redis."
         fi
     else
-        read -r -p "Install Redis? It can also be installed later via Runtime > Databases. (y/n): " INSTALL_REDIS < /dev/tty
+        read -r -p "Install Redis? It can also be installed later via Runtime > Databases. (y/n): " INSTALL_REDIS < /dev/tty || installer_input_stopped
         if [ "$INSTALL_REDIS" = "y" ] || [ "$INSTALL_REDIS" = "Y" ]; then
             INSTALL_REDIS=true
         else
@@ -1930,7 +2093,14 @@ PY_INSTALLED_FLUXO_VERSION
 }
 
 show_installer_current_version() {
-    if [ "${FLUXO_PANEL_VERIFY_ONLY:-}" = 1 ]; then return 0; fi
+    if [ "${FLUXO_PANEL_VERIFY_ONLY:-}" = 1 ]; then
+        if [ "${FLUXO_PANEL_REPORT:-}" = 1 ] && [[ "$0" =~ ^/var/lib/fluxo-panel-update/stage-[0-9]+/verify\.sh$ ]]; then
+            INSTALLER_REPORT_ORIGIN=existing
+            INSTALLER_REPORT_ACTIVE=true
+            installer_report_open
+        fi
+        return 0
+    fi
     local current_version
     if ! current_version="$(installer_current_fluxo_version)" || [ -z "$current_version" ]; then
         current_version='Unable to determine'
@@ -2413,6 +2583,11 @@ if [ "${FLUXO_PANEL_VERIFY_ONLY:-}" = 1 ]; then
 fi
 
 prepare_fluxo_binary() {
+    # Reject unsupported fresh hosts before selecting or running a Linux artifact.
+    if [ "${INSTALLER_REPORT_ORIGIN:-}" = fresh ]; then
+        installer_report_context preflight host_preflight
+        validate_host_platform
+    fi
     installer_report_context release release_download
     local arch download_url checksum_url actual expected
     PREPARED_BINARY="$(mktemp)"
@@ -3288,6 +3463,18 @@ else:
 '
 }
 
+report_incomplete_scheduler_setup() {
+    fluxo_message error "ERROR: Scheduled-job setup could not finish."
+    if [ "$EXISTING_INSTALL" = false ] && wait_for_fluxo_dashboard "$INSTALLED_FLUXO_VERSION" 5; then
+        echo "The Fluxo dashboard is running on port $DASHBOARD_PORT. Scheduled jobs may be unavailable."
+        local login_state
+        if login_state="$(read_installer_login_state)" && [[ "$login_state" = pending\ * ]]; then
+            echo "To get your first login token, run sudo cat /var/lib/fluxo/.fluxo_credentials on this server."
+        fi
+    fi
+    echo "Review the error above, then rerun the same Fluxo release with your original options to finish setup."
+}
+
 finish_installer_execution_setup() {
     installer_report_context execution scheduler_setup
     local use_http=0 panel_domain execution_pass before_floor after_floor
@@ -3303,8 +3490,7 @@ finish_installer_execution_setup() {
             /usr/local/bin/fluxo execution-compatibility install >/dev/null; then
             :
         else
-            fluxo_message error "ERROR: Scheduled-job setup could not finish. The installed release and recovery evidence are retained."
-            echo "Review the error above before rerunning this same release's normal installer."
+            report_incomplete_scheduler_setup
             return 1
         fi
         installer_report_context service service_health
@@ -3328,7 +3514,10 @@ finish_installer_execution_setup() {
         fi
         installer_report_context execution scheduler_setup
         installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo FLUXO_USE_HTTP="$use_http" \
-            /usr/local/bin/fluxo execution-compatibility install-complete >/dev/null || return 1
+            /usr/local/bin/fluxo execution-compatibility install-complete >/dev/null || {
+                report_incomplete_scheduler_setup
+                return 1
+            }
         after_floor="$(read_installer_execution_floor_id)" || return 1
         if [ "$before_floor" = "$after_floor" ] &&
            { [ "${1:-}" != recover ] || [ "$execution_pass" != 1 ]; }; then
@@ -3424,6 +3613,7 @@ preflight_base_installation() {
 }
 
 # Fluxo panel update protocol: 1
+# Fluxo panel reporting protocol: 1
 # Serialize root installations, including terminal and dashboard upgrades.
 # The verifier above never holds this lock while handing off to the installer.
 if [ "$EUID" = 0 ]; then
@@ -3673,6 +3863,13 @@ for line in states.splitlines():
 if any(current.get(package)!=version for package,version in policy["packages"].items() if package not in allowed) or any(package not in known and package not in allowed for package in current):
     sys.exit("The installed scheduling provider changed during setup. Review its state and retry the installer.")
 if "--pending" in sys.argv:sys.exit(0)
+# APT may spend minutes downloading packages. Check again under its lock
+# before dpkg can start cron or activate a newly added schedule.
+if policy["action"] == "install-cron":
+    candidate=(root/"policy-candidate").read_text().strip()
+    latest=json.loads(subprocess.check_output([candidate,"scheduler-installer-policy","fresh"],stdin=subprocess.DEVNULL))
+    if latest["action"] != "install-cron" or latest["packages"] != policy["packages"]:
+        sys.exit("Scheduling configuration changed during setup. Review the cron files and retry. Fluxo did not start cron.")
 for line in sys.stdin:
     archive=line.rstrip("\n")
     if not archive:continue
@@ -3771,7 +3968,10 @@ PY_INSTALLER_APT_CUSTODY
     INSTALLER_APT_ENV=("APT_CONFIG=$INSTALLER_APT_GUARD_DIR/apt.conf")
     if [ "$policy_action" = install-cron ]; then
         installer_apt -o APT::Update::Error-Mode=any update
-        installer_apt install -y cron
+        printf '%s\n' "$PREPARED_BINARY" | sudo tee "$INSTALLER_APT_GUARD_DIR/policy-candidate" >/dev/null
+        # Minimal images can lack the stock login and user lookup modules.
+        # Let Ubuntu configure missing modules without replacing custom files.
+        installer_apt install -y --no-upgrade cron libpam-cap libnss-systemd
         sudo systemctl enable --now cron.service
         # The planned first installation is over. Later dependency transactions
         # must not reconfigure or restart this newly provisioned provider.
@@ -3891,7 +4091,8 @@ install_wp_cli() (
 INSTALLER_REPORT_STAGE=security
 installer_report_context security firewall_setup
 echo "Initializing UFW Firewall safely..."
-current_ufw_status="$(sudo ufw status 2>&1)" || {
+current_ufw_status="$(sudo env LC_ALL=C LANGUAGE=C ufw status)" || {
+    installer_report_failure firewall_check_failed
     fluxo_message error "ERROR: UFW state could not be revalidated immediately before firewall setup."
     printf '%s\n' "$current_ufw_status"
     exit 1
@@ -3904,6 +4105,7 @@ case "$current_ufw_status" in
     "Status: active"*) current_ufw_active=true ;;
     "Status: inactive"*) current_ufw_active=false ;;
     *)
+        installer_report_failure firewall_check_failed
         fluxo_message error "ERROR: UFW returned an unrecognized state immediately before firewall setup."
         printf '%s\n' "$current_ufw_status"
         exit 1
@@ -3911,6 +4113,7 @@ case "$current_ufw_status" in
 esac
 if [ "$current_ufw_active" != "$current_ufw_config_enabled" ] ||
    [ "$current_ufw_active" != "$UFW_WAS_ACTIVE" ]; then
+    installer_report_failure firewall_inconsistent
     fluxo_message error "ERROR: UFW state changed or became inconsistent after preflight."
     echo "No Fluxo firewall rules were added. Review UFW and rerun the installer."
     exit 1
@@ -3921,6 +4124,11 @@ if [ "$UFW_WAS_ACTIVE" = true ]; then
 elif [ "$EXISTING_INSTALL" = true ]; then
     echo "UFW was inactive before this upgrade. Preserving that state and leaving its rules unchanged."
 else
+    if ! live_ssh_ports="$(firewall_ssh_ports "$SSH_CONFIG_PORTS")" || [ "$live_ssh_ports" != "$SSH_PORTS" ]; then
+        installer_report_failure ssh_port_unknown
+        fluxo_message error "ERROR: The SSH listening ports changed or could not be verified. Check ssh.socket and rerun the installer. No firewall rules were added."
+        exit 1
+    fi
     while IFS= read -r ssh_port; do
         installer_report_run sudo ufw allow "${ssh_port}/tcp"
     done <<< "$SSH_PORTS"
@@ -3932,13 +4140,15 @@ else
         installer_report_run sudo ufw allow 9595/tcp
     fi
     installer_report_run sudo ufw --force enable
-    enabled_ufw_status="$(sudo ufw status 2>&1)" || {
+    enabled_ufw_status="$(sudo env LC_ALL=C LANGUAGE=C ufw status)" || {
+        installer_report_failure firewall_check_failed
         fluxo_message error "ERROR: UFW could not be verified after enabling it."
         printf '%s\n' "$enabled_ufw_status"
         exit 1
     }
     if [[ "$enabled_ufw_status" != "Status: active"* ]] ||
        ! sudo grep -Eq '^ENABLED=yes$' /etc/ufw/ufw.conf 2>/dev/null; then
+        installer_report_failure firewall_inconsistent
         fluxo_message error "ERROR: UFW did not reach a consistent active state after setup."
         exit 1
     fi

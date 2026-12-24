@@ -108,7 +108,7 @@ func (h *Host) PanelStatus(ctx context.Context) (PanelUpdate, error) {
 }
 
 // The manifest is useful for discovery, but can lag a promotion.
-func verifyPublishedInstaller(ctx context.Context, target string, script []byte) error {
+func verifyPublishedInstaller(ctx context.Context, target string, script []byte, r *panelReport) error {
 	endpoint := "https://api.github.com/repos/FabioTECH1/fluxo/releases/"
 	path := "latest"
 	if updatecheck.IsTestVersion(target) {
@@ -125,6 +125,10 @@ func verifyPublishedInstaller(ctx context.Context, target string, script []byte)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
+		if res.StatusCode >= 400 && res.StatusCode <= 599 {
+			r.http = res.StatusCode
+			r.cause = "http_error"
+		}
 		return errors.New("Cannot confirm the latest release")
 	}
 	return matchInstaller(io.LimitReader(res.Body, 2<<20), target, script)
@@ -157,12 +161,40 @@ func checkOffer(ctx context.Context, from, to string) error {
 	return nil
 }
 
+// The result becomes visible before the worker finishes bounded delivery.
+// Give an immediate retry time to reuse the unit name before creating a ticket.
+// Never wait with the maintenance gate or package locks held.
+func (h *Host) waitPanelExit(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, panelReportTimeout+time.Second)
+	defer cancel()
+	for {
+		state, err := h.Run(ctx, "/usr/bin/systemctl", "show", panelUnit, "--property=ActiveState", "--value")
+		if err != nil {
+			return errors.New("Cannot confirm update service status")
+		}
+		switch strings.TrimSpace(state) {
+		case "inactive", "failed":
+			return nil
+		case "active", "activating", "deactivating", "reloading":
+			if h.pause(ctx, 200*time.Millisecond) != nil {
+				return errors.New("The previous Fluxo update is finishing. Try again shortly")
+			}
+		default:
+			return errors.New("Cannot confirm update service status")
+		}
+	}
+}
+
 func (h *Host) SchedulePanel(ctx context.Context, from, to string) (PanelUpdate, error) {
 	var p PanelUpdate
 	if prior, err := h.PanelStatus(ctx); err != nil {
 		return p, err
 	} else if prior.Active() {
 		return p, errors.New("A Fluxo update is already running")
+	} else if prior.ID != "" {
+		if err := h.waitPanelExit(ctx); err != nil {
+			return p, err
+		}
 	}
 	if err := checkOffer(ctx, from, to); err != nil {
 		return p, err
@@ -293,18 +325,28 @@ func ExecutePanelUpdate(id, version string) error {
 	if e != nil {
 		return e
 	}
+	// Only a validated worker ticket can produce a result. Release the gate
+	// before delivery. Checks, rejected requests and status polling stay local.
+	var r panelReport
+	var p PanelUpdate
+	defer func() {
+		if r.stage != "" {
+			h.reportPanel(p, r)
+		}
+	}()
 	defer unlock()
-	p, e := h.readPanel()
+	p, e = h.readPanel()
 	if e != nil {
 		return e
 	}
 	if p.ID != id || p.From != version || p.Phase != "queued" || time.Since(p.Started) > time.Minute || time.Since(p.Started) < 0 {
 		return errors.New("Stale panel update request")
 	}
-	return h.runPanel(p)
+	r = panelStep("preflight", "host_preflight")
+	return h.runPanel(p, &r)
 }
 
-func (h *Host) runPanel(p PanelUpdate) (err error) {
+func (h *Host) runPanel(p PanelUpdate, r *panelReport) (err error) {
 	failed := "verification_failed"
 	defer func() {
 		if err != nil {
@@ -350,10 +392,13 @@ func (h *Host) runPanel(p PanelUpdate) (err error) {
 	env := []string{"FLUXO_VERSION=v" + p.Target, "DEBIAN_FRONTEND=noninteractive"}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
-	if err = syscmd.RunMaintenance(ctx, "", log, append(env, "FLUXO_PANEL_VERIFY_ONLY=1", "FLUXO_PANEL_FROM="+p.From, "FLUXO_PANEL_STAGE="+dir), "/bin/bash", verifier); err != nil {
+	*r = panelStep("release", "release_download")
+	if err = syscmd.RunMaintenance(ctx, "", log, append(env, panelReportEnv, "FLUXO_PANEL_VERIFY_ONLY=1", "FLUXO_PANEL_FROM="+p.From, "FLUXO_PANEL_STAGE="+dir), "/bin/bash", verifier); err != nil {
+		r.commandFailure(h, verifier, err)
 		return fmt.Errorf("verify installer: %w", err)
 	}
 	// Only the embedded verifier publishes this path, by atomic rename.
+	*r = panelStep("release", "release_provenance")
 	script := filepath.Join(dir, "install.sh")
 	st, e := os.Lstat(script)
 	if e != nil || !st.Mode().IsRegular() || st.Size() == 0 {
@@ -363,15 +408,18 @@ func (h *Host) runPanel(p PanelUpdate) (err error) {
 	if err != nil {
 		return err
 	}
-	if err = verifyPublishedInstaller(ctx, p.Target, data); err != nil {
+	if err = verifyPublishedInstaller(ctx, p.Target, data, r); err != nil {
 		return err
 	}
 	// Protocol 1 guarantees both installer exclusion and a status endpoint.
 	if !bytes.Contains(data, []byte("\n# Fluxo panel update protocol: 1\n")) {
 		failed = "incompatible"
+		*r = panelStep("compatibility", "compatibility")
+		r.cause = "compatibility_required"
 		return errors.New("This release requires the SSH installer")
 	}
 	failed = "blocked"
+	*r = panelStep("preflight", "host_preflight")
 	workCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
 	releaseWork, err := packages.PanelWork(workCtx, false)
@@ -379,23 +427,31 @@ func (h *Host) runPanel(p PanelUpdate) (err error) {
 		return err
 	}
 	defer releaseWork()
+	*r = panelStep("release", "release_download")
 	if err = checkOffer(ctx, p.From, p.Target); err != nil {
 		return err
 	}
+	*r = panelStep("preflight", "host_preflight")
 	err = waitForPanelAdmission(ctx, h.panelAdmission, func() error {
 		p.SchedulerWait = true
 		return h.savePanel(p)
 	})
 	if err != nil {
 		p.SchedulerWait = err == errScheduledJobsBusy
+		if p.SchedulerWait {
+			*r = panelStep("execution", "scheduler_setup")
+			r.cause = "timeout"
+		}
 		return err
 	}
 	if p.SchedulerWait {
 		p.SchedulerWait = false
+		*r = panelStep("release", "release_download")
 		if err = checkOffer(ctx, p.From, p.Target); err != nil {
 			return err
 		}
 	}
+	*r = panelStep("preflight", "host_preflight")
 	if err = sameInstalledImage(); err != nil {
 		return err
 	}
@@ -404,10 +460,19 @@ func (h *Host) runPanel(p PanelUpdate) (err error) {
 		return err
 	}
 	failed = "installation_failed"
+	if workerReports(data) {
+		env = append(env, panelReportEnv)
+	} else {
+		// Protocol 1 predates the handoff. Leave that installer's report alone.
+		defer func() { r.stage = "" }()
+	}
+	*r = panelStep("execution", "unknown")
 	// No request deadline or browser cancellation may kill dpkg mid-transaction.
 	if err = syscmd.RunMaintenance(context.Background(), "", log, env, "/bin/bash", script); err != nil {
+		r.commandFailure(h, script, err)
 		return fmt.Errorf("installer: %w", err)
 	}
+	*r = panelStep("finalize", "installation_state")
 	if err = h.installedTool("/usr/local/bin/fluxo"); err != nil {
 		return err
 	}
@@ -415,10 +480,17 @@ func (h *Host) runPanel(p PanelUpdate) (err error) {
 	if err != nil || strings.TrimSpace(got) != "fluxo version "+p.Target {
 		return errors.New("Installed version differs from the reviewed release")
 	}
+	*r = panelStep("service", "panel_health")
+	r.cause = "service_unhealthy"
 	running, err := h.Run(context.Background(), "/usr/bin/systemctl", "is-active", "fluxo.service")
 	if err != nil || strings.TrimSpace(running) != "active" {
 		return errors.New("Dashboard is unavailable")
 	}
 	p.Phase = "completed"
-	return h.savePanel(p)
+	*r = panelStep("finalize", "finalize")
+	if err = h.savePanel(p); err != nil {
+		return err
+	}
+	*r = panelReport{stage: "complete", step: "finalize", cause: "unknown"}
+	return nil
 }

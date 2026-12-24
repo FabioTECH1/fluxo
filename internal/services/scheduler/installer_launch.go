@@ -25,10 +25,18 @@ func InstallerLaunchPending(err error) bool {
 	return false
 }
 
-// InstallerAdmissionPending combines the two independently typed transient
-// observations used by automatic installation. Neither means absence or grants
-// permission to mutate: the caller must repeat its complete admission checks.
-// Both classifiers refuse joined errors and unrelated/invalid evidence.
+// Allow a bounded retry after releasing all installer gates. A transient
+// systemd unit may appear or disappear during a full loader inspection.
+// Never accept the changed snapshot or retry a mixed refusal.
 func InstallerAdmissionPending(err error) bool {
-	return InstallerLaunchPending(err) || InstallerCronDrainPending(err)
+	if InstallerLaunchPending(err) || InstallerCronDrainPending(err) {
+		return true
+	}
+	for err != nil {
+		if changed, ok := err.(*pamDirectorySnapshotChanged); ok {
+			return changed != nil && changed.path == "/run/systemd/transient"
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
 }

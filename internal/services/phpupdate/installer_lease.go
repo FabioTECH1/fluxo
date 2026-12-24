@@ -139,8 +139,8 @@ func installerAdmissionPending(err error) bool {
 
 func prepareInstallerLease(ctx context.Context, dataDir string, parentPID int, parentKey string, cronRestartAttempted *bool) (string, error) {
 	id, err := prepareInstallerLeaseOnce(ctx, dataDir, parentPID, parentKey, cronRestartAttempted)
-	if errors.Is(err, scheduler.ErrNoblePackageEvidenceNeeded) {
-		if proofErr := scheduler.PrepareNoblePackageEvidence(ctx, dataDir); proofErr != nil {
+	if errors.Is(err, scheduler.ErrUbuntuPackageEvidenceNeeded) {
+		if proofErr := scheduler.PrepareUbuntuPackageEvidence(ctx, dataDir); proofErr != nil {
 			return "", proofErr
 		}
 		id, err = prepareInstallerLeaseOnce(ctx, dataDir, parentPID, parentKey, cronRestartAttempted)
@@ -171,7 +171,7 @@ func prepareInstallerLeaseOnce(ctx context.Context, dataDir string, parentPID in
 			if err == nil || *cronRestartAttempted || dataDir != "/var/lib/fluxo" {
 				return err
 			}
-			attempted, err := scheduler.RefreshInstallerCronie(ctx, err, func() error {
+			attempted, err := scheduler.RefreshInstallerScheduler(ctx, err, func() error {
 				if err := checkInstallerMaintenanceState(ctx, dataDir); err != nil {
 					return err
 				}
@@ -229,6 +229,15 @@ func CheckInstallerDatabase(ctx context.Context, dataDir string) error {
 func CheckInstallerSchedulerDatabase(ctx context.Context, dataDir string) error {
 	return checkInstallerDatabase(ctx, dataDir, func(ctx context.Context) error {
 		return maintenancetask.InstallerSchedulerQuiescent(ctx, true)
+	})
+}
+
+// CheckInstallerSchedulerRefresh checks durable work and maintenance ownership
+// while the installed panel holds exclusive lifecycle admission. Registrations
+// must be qualified again against the new process after a guarded restart.
+func CheckInstallerSchedulerRefresh(ctx context.Context, dataDir string) error {
+	return checkInstallerDatabase(ctx, dataDir, func(ctx context.Context) error {
+		return maintenancetask.InstallerSchedulerQuiescent(ctx, false)
 	})
 }
 

@@ -204,6 +204,26 @@ func installSchedulerPolicyOnce(ctx context.Context, dataDir, version string, co
 		return e
 	}
 	if complete && !pending {
+		// A fresh install can replace PCRE2 while installing PHP, after
+		// cron started. No upgrade lease ran on this path. Only a fully
+		// inspected stale provider can request a restart, and only once.
+		err = scheduler.WaitInstallerLoaderAcknowledgements(ctx)
+		if err == nil || !active {
+			return err
+		}
+		_, err = scheduler.RefreshInstallerScheduler(ctx, err, func() error {
+			if e := phpupdate.CheckInstallerSchedulerRefresh(ctx, dataDir); e != nil {
+				return e
+			}
+			current, running, e := installerPanelBinding(ctx, dataDir, imageSHA)
+			if e != nil || !running || current != service {
+				return errors.New("Fluxo changed before the scheduler could restart")
+			}
+			return nil
+		}, os.Stderr)
+		if err != nil {
+			return err
+		}
 		return scheduler.WaitInstallerLoaderAcknowledgements(ctx)
 	}
 	if pending && intent.Phase == "published" {
