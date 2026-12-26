@@ -2,13 +2,18 @@ package scheduler
 
 import (
 	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The scheduled CI job supplies signed Ubuntu packages. Never install them
@@ -53,9 +58,11 @@ func TestUbuntuSystemdArchive(t *testing.T) {
 	if installed["cron"] != c.packageVersion {
 		t.Fatalf("review new %s %s cron package %q", series, arch, installed["cron"])
 	}
-	if _, err = validatePAMCandidateVendorVersions(id, c.systemdVersion, installed); err != nil {
+	updates, err := validatePAMCandidateVendorVersions(id, c.systemdVersion, installed)
+	if err != nil {
 		t.Fatal(err)
 	}
+	checkUbuntuMaintenanceArchiveRecords(t, series, arch, updates)
 	if series == "noble" {
 		if _, err = validatePAMCandidateVendorVersions(cronieLoaderPAMProfileID, "", installed); err != nil {
 			t.Fatal(err)
@@ -81,6 +88,40 @@ func TestUbuntuSystemdArchive(t *testing.T) {
 			got[name] = hash
 		}
 		checkSystemdLimits(t, withDump, got)
+	}
+}
+
+// apt-get authenticated these indexes in the isolated CI cache. Exercise the
+// same package record checks used when the running panel prepares proof.
+func checkUbuntuMaintenanceArchiveRecords(t *testing.T, series, arch string, updates map[string]ubuntuPackageUpdate) {
+	t.Helper()
+	if len(updates) == 0 {
+		return
+	}
+	data, err := json.Marshal(updates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	const check = `
+import apt
+import json
+import runpy
+import sys
+series, arch = sys.argv[1:]
+check_record = runpy.run_path('ubuntu_packages_archive.py')['maintenance_archive_record']
+cache = apt.Cache(memonly=True)
+for name, expected in json.load(sys.stdin).items():
+    candidate = cache[name + ':' + arch].candidate
+    record = check_record(candidate, series, arch, name, expected['source'], expected['version'])
+    if int(record['Size']) > 32 << 20:
+        raise RuntimeError('archive exceeds the runtime size limit: ' + name)
+`
+	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-IB", "-c", check, series, arch)
+	cmd.Stdin = bytes.NewReader(data)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("validate signed maintenance package records: %v\n%s", err, out)
 	}
 }
 

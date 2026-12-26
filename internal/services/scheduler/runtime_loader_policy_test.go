@@ -128,3 +128,19 @@ func TestRuntimeLoaderRetryRequiresSingleTypedObservation(t *testing.T) {
 		})
 	}
 }
+
+func TestLoaderPublicationRejectsLastObservationOfReplacementDuringRuntime(t *testing.T) {
+	store, _, _ := loaderStoreFixture()
+	saved := store.Epochs[store.Current].Provider
+	if err := validateLoaderPublicationCandidate(saved, saved, true); err != nil {
+		t.Fatal(err)
+	}
+	replaced := saved
+	replaced.Identity.PID++
+	if err := validateLoaderPublicationCandidate(saved, replaced, true); err == nil {
+		t.Fatal("runtime publication accepted a replaced provider")
+	}
+	if err := validateLoaderPublicationCandidate(saved, replaced, false); err != nil {
+		t.Fatalf("installer replacement recovery regressed: %v", err)
+	}
+}

@@ -244,7 +244,29 @@ func TestPanelPackageEvidenceAdmission(t *testing.T) {
 	if !canQueuePanelAdmission(missing) || canQueuePanelAdmission(hard) || canQueuePanelAdmission(errors.Join(missing, hard)) {
 		t.Fatal("only missing evidence may be resolved by the worker")
 	}
-	// If the worker cannot obtain proof, the operation must still stop.
+	for _, tc := range []struct {
+		name                string
+		initial, prep, next error
+		want                error
+		calls               string
+	}{
+		{"nothing to verify", nil, nil, nil, nil, ""},
+		{"verify and admit", missing, nil, nil, nil, "prepare,check,"},
+		{"recheck finds another blocker", missing, nil, hard, hard, "prepare,check,"},
+		{"archive verification fails", missing, hard, nil, hard, "prepare,"},
+		{"already refused", hard, nil, nil, hard, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := ""
+			err := recheckPanelAdmissionAfterPackageVerification(tc.initial,
+				func() error { calls += "check,"; return tc.next },
+				func() error { calls += "prepare,"; return tc.prep })
+			if err != tc.want || calls != tc.calls {
+				t.Fatalf("got error %v and calls %q, want %v and %q", err, calls, tc.want, tc.calls)
+			}
+		})
+	}
+	// A terminal verification failure is not a reason to wait for cron.
 	err := waitForPanelAdmission(context.Background(), func(context.Context) error { return hard }, func() error {
 		t.Fatal("proof failure was presented as waiting for cron")
 		return nil

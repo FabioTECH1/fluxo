@@ -113,13 +113,11 @@ func admission(ctx context.Context, prepareEvidence bool) (func(), error) {
 		return nil, e
 	}
 	const dataDir = "/var/lib/fluxo"
-	e = phpupdate.CheckInstallerUpgradeDatabase(ctx, dataDir)
-	if prepareEvidence && scheduler.UbuntuPackageEvidencePending(e) {
-		// The verified update worker holds the same package locks used by
-		// the installer. Re-read all maintenance checks after preparing proof.
-		if e = scheduler.PrepareUbuntuPackageEvidenceLocked(ctx, dataDir); e == nil {
-			e = phpupdate.CheckInstallerUpgradeDatabase(ctx, dataDir)
-		}
+	check := func() error { return phpupdate.CheckInstallerUpgradeDatabase(ctx, dataDir) }
+	e = check()
+	if prepareEvidence {
+		e = recheckPanelAdmissionAfterPackageVerification(e, check,
+			func() error { return scheduler.PrepareUbuntuPackageEvidenceLocked(ctx, dataDir) })
 	}
 	if e != nil {
 		release()
@@ -142,6 +140,18 @@ func admission(ctx context.Context, prepareEvidence bool) (func(), error) {
 	}
 	return release, nil
 }
+
+// The verified update worker holds the same package locks as the installer.
+func recheckPanelAdmissionAfterPackageVerification(err error, check, prepare func() error) error {
+	if !scheduler.UbuntuPackageEvidencePending(err) {
+		return err
+	}
+	if err = prepare(); err != nil {
+		return err
+	}
+	return check()
+}
+
 func sameInstalledImage() error {
 	if e := New().installedTool("/usr/local/bin/fluxo"); e != nil {
 		return e

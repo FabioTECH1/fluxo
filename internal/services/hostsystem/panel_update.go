@@ -455,12 +455,11 @@ func (h *Host) runPanel(p PanelUpdate, r *panelReport) (err error) {
 		}
 		return err
 	}
-	if p.SchedulerWait {
-		p.SchedulerWait = false
-		*r = panelStep("release", "release_download")
-		if err = checkOffer(ctx, p.From, p.Target); err != nil {
-			return err
-		}
+	p.SchedulerWait = false
+	// Package verification can take time even when cron was already idle.
+	*r = panelStep("release", "release_download")
+	if err = checkOffer(ctx, p.From, p.Target); err != nil {
+		return err
 	}
 	*r = panelStep("preflight", "host_preflight")
 	if err = sameInstalledImage(); err != nil {

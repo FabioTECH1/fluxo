@@ -180,6 +180,10 @@ func InstallerLoaderRecoveryQuiescent(ctx context.Context, publication string) e
 // exact plan; a partial publication uses existing exact-side recovery. A sealed
 // publication is verified without replaying nonces or genuine acknowledgements.
 func ApplyInstallerLoaderPolicyLocked(ctx context.Context, plan LoaderPublicationPlan) error {
+	return applyLoaderPolicyLocked(ctx, plan, false)
+}
+
+func applyLoaderPolicyLocked(ctx context.Context, plan LoaderPublicationPlan, sameProcess bool) error {
 	if err := requireLoaderWriter(ctx); err != nil {
 		return err
 	}
@@ -203,8 +207,8 @@ func ApplyInstallerLoaderPolicyLocked(ctx context.Context, plan LoaderPublicatio
 	if err != nil {
 		return err
 	}
-	if err = validateInstallerLoaderContinuity(plan.Epoch.Provider, now); err != nil || now.PolicyHash != plan.Epoch.Provider.PolicyHash {
-		return errors.New("Scheduler inputs changed during installer publication; retain the exact recovery evidence")
+	if err = validateLoaderPublicationCandidate(plan.Epoch.Provider, now, sameProcess); err != nil {
+		return err
 	}
 	if err = VerifyCronBackendEmpty(ctx, now.Identity); err != nil {
 		return err
@@ -217,6 +221,24 @@ func ApplyInstallerLoaderPolicyLocked(ctx context.Context, plan LoaderPublicatio
 		return err
 	}
 	return ApplyLoaderPublicationLocked(ctx, &j, plan)
+}
+
+// Runtime publication is bound to its observed daemon generation through the
+// final qualification. The stopped-panel installer can renew a replacement.
+func validateLoaderPublicationCandidate(saved, now LoaderProvider, sameProcess bool) error {
+	if sameProcess {
+		if err := validateRuntimeLoaderContinuity(saved, now); err != nil {
+			return err
+		}
+		if now.PolicyHash != saved.PolicyHash {
+			return errors.New("Scheduler inputs changed before automatic policy publication")
+		}
+		return nil
+	}
+	if err := validateInstallerLoaderContinuity(saved, now); err != nil || now.PolicyHash != saved.PolicyHash {
+		return errors.New("Scheduler inputs changed during installer publication; retain the exact recovery evidence")
+	}
+	return nil
 }
 
 func installerLoaderPublication(s loaderEpochStore, plan LoaderPublicationPlan) (LoaderPublicationPlan, bool, error) {

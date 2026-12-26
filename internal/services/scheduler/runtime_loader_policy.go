@@ -114,17 +114,7 @@ func PlanRuntimeLoaderPolicyLocked(ctx context.Context) (*LoaderPublicationPlan,
 }
 
 func ApplyRuntimeLoaderPolicyLocked(ctx context.Context, plan LoaderPublicationPlan) error {
-	current, err := inspectLoaderProvider(ctx, &plan.Epoch.Provider)
-	if err != nil {
-		return err
-	}
-	if err = validateRuntimeLoaderContinuity(plan.Epoch.Provider, current); err != nil {
-		return err
-	}
-	if current.PolicyHash != plan.Epoch.Provider.PolicyHash {
-		return errors.New("Scheduler inputs changed before automatic policy publication")
-	}
-	// This protocol persists the exact plan before core/trigger writes, preserves
-	// predecessor history, and publishes every enabled target UNACKNOWLEDGED.
-	return ApplyInstallerLoaderPolicyLocked(ctx, plan)
+	// The shared publication protocol preserves the predecessor and requires
+	// genuine acknowledgements before the new jobs may run.
+	return applyLoaderPolicyLocked(ctx, plan, true)
 }
