@@ -391,6 +391,8 @@ test('panel update requires a password, submits once and resumes a running job w
   job.scheduler_wait=true;
   const waiting=await mount(view);
   assert.match(text(waiting.root),/Waiting for scheduled tasks to finish/);
+  assert.match(text(labelled(waiting.root, 'Update progress')[0]), /Waiting for scheduled tasks…/);
+  assert.doesNotMatch(text(labelled(waiting.root, 'Update progress')[0]), /Installing update…/);
   assert.equal(buttons(waiting.root,'Review update').length,0);
   waiting.app.unmount();
   job.phase='blocked';
@@ -406,7 +408,7 @@ test('panel update requires a password, submits once and resumes a running job w
 });
 
 test('panel update keeps its install step during reconnects and confirms success from the running version', async t => {
-  const job = { id: 'current', from: '0.4.74-test.1', target: '0.4.74-test.2', phase: 'installing' };
+  const job = { id: 'current', from: '0.4.74-test.1', target: '0.4.74-test.2', phase: 'verifying' };
   let offline = false, reloads = 0, resolveVersion;
   const apiClient = {
     getUpdateStatus: async () => ({}),
@@ -419,18 +421,29 @@ test('panel update keeps its install step during reconnects and confirms success
   t.after(() => { page.app.unmount(); delete globalThis.window; });
   globalThis.window = { location: { reload: () => reloads++ } };
 
-  const states = () => nodes(labelled(page.root, 'Update progress')[0], n => n.type === 'li')
-    .map(n => text(n.children.at(-1)));
+  const rows = () => nodes(labelled(page.root, 'Update progress')[0], n => n.type === 'li');
+  const states = () => rows().map(n => text(n.children.at(-1)));
+  const labels = () => rows().map(n => text(n.children.at(-2)));
   const activeStep = () => nodes(page.root, n => n.props['aria-current'] === 'step')
     .map(n => text(n.children.at(-2)));
   const advance = async () => { t.mock.timers.tick(3000); await settle(); };
+  const installerRow = rows()[1];
+  assert.deepEqual(activeStep(), ['Verifying installer…']);
+  assert.deepEqual(labels(), ['Update requested', 'Verifying installer…', 'Update installation', 'Dashboard connection', 'Version check']);
+  assert.deepEqual(states(), ['complete', 'current', 'pending', 'pending', 'pending']);
+
+  job.phase = 'installing';
+  await advance();
+  assert.equal(rows()[1], installerRow, 'the same checklist row stays mounted when its wording changes');
+  assert.equal(labels()[1], 'Installer verified');
+  assert.deepEqual(activeStep(), ['Installing update…']);
   const installing = ['complete', 'complete', 'current', 'pending', 'pending'];
   assert.deepEqual(states(), installing);
 
   offline = true;
   await advance();
   assert.match(text(page.root), /Reconnecting to Fluxo/);
-  assert.deepEqual(activeStep(), ['Update installed']);
+  assert.deepEqual(activeStep(), ['Installing update…']);
   assert.deepEqual(states(), installing);
 
   offline = false;
@@ -446,13 +459,16 @@ test('panel update keeps its install step during reconnects and confirms success
   await advance();
   assert.match(text(page.root), /Confirming the installed version/);
   assert.deepEqual(states(), ['complete', 'complete', 'complete', 'complete', 'current']);
-  assert.deepEqual(activeStep(), ['Installed version confirmed']);
+  assert.equal(labels()[2], 'Update installed');
+  assert.equal(labels()[3], 'Dashboard reconnected');
+  assert.deepEqual(activeStep(), ['Confirming installed version…']);
   assert.equal(buttons(page.root, 'Refresh dashboard').length, 0);
 
   resolveVersion({version: job.target});
   await settle();
   assert.equal(reloads, 0);
   assert.deepEqual(states(), ['complete', 'complete', 'complete', 'complete', 'complete']);
+  assert.equal(labels()[4], 'Installed version confirmed');
   buttons(page.root,'Refresh dashboard')[0].props.onClick();
   assert.equal(reloads, 1);
 });

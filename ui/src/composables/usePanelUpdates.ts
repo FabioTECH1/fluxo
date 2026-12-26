@@ -2,6 +2,14 @@ import { computed, effectScope, getCurrentInstance, onMounted, onScopeDispose, r
 import { apiClient } from '../api/client';
 import { apiErrorMessage } from '../utils/apiError';
 
+const progressSteps = [
+  { id: 'request', pending: 'Update request', active: 'Requesting update…', done: 'Update requested' },
+  { id: 'verify', pending: 'Installer verification', active: 'Verifying installer…', done: 'Installer verified' },
+  { id: 'install', pending: 'Update installation', active: 'Installing update…', done: 'Update installed' },
+  { id: 'reconnect', pending: 'Dashboard connection', active: 'Reconnecting to Fluxo…', done: 'Dashboard reconnected' },
+  { id: 'version', pending: 'Version check', active: 'Confirming installed version…', done: 'Installed version confirmed' },
+] as const;
+
 // The global banner and the cached System page share one session per dashboard.
 const sessions = new WeakMap<App, ReturnType<typeof createSession>>();
 
@@ -48,11 +56,18 @@ function createUpdates() {
   const lastStage = ref(0);
   const schedulerWait = ref(false);
   const steps = computed(() => {
-    const labels = ['Update requested', 'Installer verified', 'Update installed', 'Dashboard reconnected', 'Installed version confirmed'];
-    const stage = completed.value ? labels.length : lastStage.value;
-    return labels.map((label, i) => ({
-      label, state: i < stage ? 'complete' : i > stage ? 'pending' : failure.value ? 'failed' : 'current',
-    }));
+    const stage = completed.value ? progressSteps.length : lastStage.value;
+    return progressSteps.map((step, i) => {
+      const state = i < stage ? 'complete' : i > stage ? 'pending' : failure.value ? 'failed' : 'current';
+      const activeLabel = step.id === 'install' && schedulerWait.value && phase.value !== 'installing'
+        ? 'Waiting for scheduled tasks…'
+        : step.active;
+      return {
+        id: step.id,
+        label: state === 'complete' ? step.done : state === 'current' ? activeLabel : step.pending,
+        state,
+      };
+    });
   });
   const message = computed(() => {
     switch (phase.value) {

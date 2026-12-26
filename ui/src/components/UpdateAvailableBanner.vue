@@ -16,7 +16,7 @@
         </div>
       </div>
       <ol class="space-y-3" aria-label="Update progress">
-        <li v-for="step in steps" :key="step.label" class="flex items-center gap-2.5 text-sm" :class="step.state === 'pending' ? 'text-gray-500 dark:text-gray-400' : 'text-gray-900 dark:text-gray-100'" :aria-current="step.state === 'current' ? 'step' : undefined">
+        <li v-for="step in steps" :key="step.id" class="flex items-center gap-2.5 text-sm" :class="step.state === 'pending' ? 'text-gray-500 dark:text-gray-400' : 'text-gray-900 dark:text-gray-100'" :aria-current="step.state === 'current' ? 'step' : undefined">
           <CheckCircleIcon v-if="step.state === 'complete'" class="size-4 shrink-0 text-green-600 dark:text-green-400" aria-hidden="true" />
           <ArrowPathIcon v-else-if="step.state === 'current'" class="size-4 shrink-0 animate-spin text-blue-600 motion-reduce:animate-none" aria-hidden="true" />
           <ExclamationTriangleIcon v-else-if="step.state === 'failed'" class="size-4 shrink-0 text-red-600" aria-hidden="true" />
