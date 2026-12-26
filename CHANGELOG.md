@@ -1,5 +1,9 @@
 # Release notes
 
+## [v0.4.74](https://github.com/FabioTECH1/fluxo/compare/v0.4.73...v0.4.74) — 2026-12-27
+
+Update fixes and improvements
+
 ## [v0.4.73](https://github.com/FabioTECH1/fluxo/compare/v0.4.72...v0.4.73) — 2026-12-24
 
 Compatibility improvements, enhanced error reporting, and bug fixes.
@@ -113,37 +117,6 @@ If you’re running v0.4.71 or earlier, upgrade through SSH once to enable dashb
 - Keep Storage content visible while refreshing the Files and Databases tabs.
 - Connect adjacent readings in Traffic Analytics across the Overview, API, and Pages charts while preserving collection gaps.
 
-## v0.4.62-go-test.6 — 2026-12-06 (opt-in test)
-
-- Match Laravel Go feature rows, confirmations and notifications to the existing PHP interface. Put the Go application log first and remove duplicate Runtime feedback.
-- Preserve the project's `.env.example`, custom settings and existing keys when creating new Go sites. Apply managed production and database settings without regenerating existing site environments.
-- Explain when saved Go environment changes need a restart or deployment, with a link to the existing process controls.
-- Make frontend tools conditional for Go projects, allow backend-only builds without npm or public assets, and preserve frontend build failures.
-- Space new Go deployment defaults and show concise build stages without listing compiler packages. Keep the compiler selector visible during refresh and use the deployed Go console for route-list commands.
-- Add compact, read-only PHP version details. Clarify runtime setup warnings and installer background-task wording.
-- Existing environments and saved deployment commands remain unchanged. This prerelease is for VPS testing and remains off the stable installer channel.
-
-## v0.4.62-go-test.5 — 2026-12-05 (opt-in test)
-
-- Make the Laravel Go database connection optional. Selected MySQL/MariaDB and PostgreSQL databases configure the matching environment URL; database-free sites no longer require PostgreSQL or automatic migrations.
-- Connect Go compiler actions to shared progress, success and error notifications, with persistent failure details and status tracking after navigation.
-- Simplify Node.js and Python setup prompts to Runtime and Check again links; disable presets until their build tools are ready. Remove redundant database selection messages.
-- Check assigned application ports before creation and show conflicts beneath the port field.
-- Existing site environments and deployment scripts stay as saved. This prerelease remains off the stable installer channel.
-
-## v0.4.62-go-test.3 — 2026-12-05 (opt-in test)
-
-- Fix upgrades from v0.4.61: read-only preflight accepts the wholly absent Go extension, then normal startup adds its tables and operation index without changing existing application data.
-- Keep strict refusal for partial or damaged Go storage and for Go applications whose compiler state is missing. Add regression coverage using the published v0.4.61 database schema.
-
-## v0.4.62-go-test.2 — 2026-12-05 (opt-in test)
-
-- Add Laravel Go sites with source builds, controlled activation, health checks and rollback, plus maintenance mode, database queue workers and guarded scheduling.
-- Add Runtime > Go to install supported compiler versions, select defaults and review updates or removal. Existing sites retain their selected compiler until explicitly changed.
-- Group Laravel languages during site creation and reuse the existing PHP feature controls. Rust remains unavailable for provisioning.
-- Isolate Go builds with a memory budget and preserve the active app when commands fail. Enforce project compiler requirements and retain compiler recovery references.
-- This prerelease is for VPS testing. It stays off latest and does not change the stable installer channel.
-
 ## v0.4.61 — 2026-11-28
 
 - Keep completed, dismissed restart results hidden after navigation, app reloads and failed status checks. Preserve the actual restart-required warning, show newly observed service changes and track new restart requests without automatically submitting another.
@@ -164,27 +137,6 @@ If you’re running v0.4.71 or earlier, upgrade through SSH once to enable dashb
 - Show exact PHP/Node package and component updates with optional official target-release highlights. Keep the existing fresh review, acknowledgements and maintenance gates.
 - Refresh the Node update card and retained WordPress configuration behaviour. Restore the PHP helper introduction and link it to Runtime > PHP.
 
-## v0.4.58-test.5 — 2026-11-28 (opt-in test)
-
-- Distinguish refused restart requests from uncertain scheduling, recover obsolete browser tracking, and verify changed boots before checking services. Minimise uses the shared loading toast; opening the restart modal removes it. Align the progress summary and keep completed or refused results closeable.
-
-## v0.4.58-test.4 — 2026-11-28 (opt-in test)
-
-- Keep cached WordPress editors idle after navigation, ignore late responses from inactive views and use General settings when switching from WordPress configuration to a different application type.
-
-## v0.4.58-test.3 — 2026-11-28 (opt-in test)
-
-- Keep restart-required banners concise and retain confirmed request, boot and service milestones in the shared restart modal. Show automatic reconnection during temporary restart disconnects while preserving scheduling, authentication and service errors.
-
-## v0.4.58-test.2 — 2026-11-28 (opt-in test)
-
-- Add a searchable site switcher with framework, PHP and repository details; preserve compatible sections and existing unsaved-change guards.
-- Move restart reasons into the shared modal and keep confirmation, reconnect and bounded service results in one minimisable flow. Actual reboot requirements remain persistent; completed results can be dismissed.
-- Add PHP/Node update-detail modals with exact package/component versions and optional official target-release highlights. Package revisions and extension-only updates are distinguished; installation still requires the existing fresh review and acknowledgements.
-
-- Refresh the retained WordPress configuration editor after Cron toggles or configuration saves, while reusing it during ordinary navigation and preserving unsaved edits.
-- Match the WordPress Features card to the compact Laravel feature card, with an uppercase heading and the existing scheduling helper text.
-
 ## v0.4.57 — 2026-11-24
 
 - Add an optional WordPress Cron toggle to each WordPress site's Overview, off by default. Use existing guarded application jobs and PHP/Node maintenance coordination, preserve custom scheduling, and restore visitor-triggered scheduling when disabled.
@@ -201,98 +153,10 @@ If you’re running v0.4.71 or earlier, upgrade through SSH once to enable dashb
 - Show ordinary token management for verified GitHub accounts without a repair prompt in the deployment-access report. Reserve repair wording for a reported deploy-key registration failure; retain reconnect and relevant failure actions.
 - Preserve the Domains list when navigating between site tabs, reuse normal cached reads, and refresh after domain or SSL changes without blanking existing rows. Continue checking current managed-network status before enabling edits.
 
-## v0.4.55-base-test.3 — dashboard fixes and retained Traffic history
-
-- Add retention-aware Traffic ranges through 365 days and All retained history for manual retention.
-- Summarize longer periods before returning chart data, preserving gaps, UTC boundaries and request-weighted averages.
-- Collection, deletion and storage policies are unchanged. Earlier immutable base-test.2 assets remain unchanged.
-
-- Include the ten completed dashboard fixes: readable errors throughout the panel, safe exact-panel/wildcard coexistence, application identity styling, running-kernel display, quieter Activity, Network inside Site Settings, shared sticky side columns and Traffic layout/copy/navigation polish.
-
-This opt-in prerelease stays off main/latest. Exact public acceptance is recorded separately after publication; earlier native and browser checks retain their original source scopes.
-
-## v0.4.55-base-test.2 — server, Network and Nginx controls
-
-- Add Settings > System security-update controls using existing Ubuntu unattended-upgrades/APT policy, a persistent actual restart-required notice, and explicitly confirmed manual reboot with changed-boot/authenticated-return/expected-service reporting. Preserve administrator policy and report unknown or unsupported states.
-- Add managed site password protection with the existing show/hide/Generate field, exact-path 301/302 redirects, and compact wildcard domain configuration. Preserve custom-vhost conflicts, ACME, exact-host priority, active root SSL and complete imported/cloned certificate coverage.
-- Discover Nginx updates from the actual binary-owning package and effective APT policy, including Debian/distro revisions, holds and pinning. Use existing daily discovery with persisted due time and explicit manual checks; preserve previous results as stale on errors.
-- Offer a candidate-bound dismissible notice with compact SSH instructions. Fluxo does not install Nginx packages or change repositories; the existing panel action is truthfully named Reload Nginx. Running binary adoption remains unverified.
-- Preserve the stock APT dump parser correction and all existing analytics/runtime/installer features, retained history and exact completed stable bridge v0.4.55 admission. Admitted bases, including base-test.1, update directly.
-
-This immutable opt-in prerelease stays off main/latest/stable. Scoped System/Network native 76 + 5 results retain their original source/image identities; they are not a full exact-new-release acceptance claim. The new release has one separately recorded exact-public AMD64 existing-base update route. No new native ARM, actual ACME, external DNS, full runtime apply or universal performance claim is made. Prior immutable trials remain unchanged.
-
-## v0.4.55-base-test.1 — installer readiness
-
-- Create the private lease-helper output streams before asynchronous startup so the first strict-shell poll cannot race their creation.
-- For helper readiness timeout or a retained running helper, preserve diagnostics and show the exact same-release installer command with the original flags. Recovery/review instructions take priority; custom sources keep their original-source guidance.
-- Require the exact completed stable v0.4.55 bridge for legacy entry and exclude that bridge from the base update banner. Existing admitted bases, including base4, update directly.
-- Show explicit Node check results for updates found or no updates available, while preserving failed/stale/unavailable distinctions without another check. This presentation change is base-only.
-- Retain safe terminal colour/plain fallback, current features, archives, genuine receipts and all authority/recovery contracts. This immutable opt-in test release stays off main/latest.
-
-## v0.4.54-base-test.4 — terminal presentation
-
-- Add restrained colours for human installer and toolchain messages on supported interactive terminals. Redirected output, unknown terminals, `TERM=dumb` and `NO_COLOR` stay plain; machine metadata, JSON, logs and coordination protocols stay unstyled.
-- Present a compact base-readiness refusal with the original diagnostic above it. Show the exact tagged bridge download and execution command only for bridge preparation; retain separate exact-image recovery and installation-review actions.
-- Preserve stable v0.4.54 admission, direct admitted-base updates, existing runtime guards and all durable contracts. This opt-in prerelease remains off main/latest; previous test assets are immutable.
-
-## v0.4.54-base-test.2 — stable bridge handoff
-
-- Accept the exact completed stable v0.4.54 bridge through the normal automatic handoff. Earlier stable and experimental bridge images receive the current exact installer command before provisioning.
-- Keep admitted base installations on the direct update path, including base-test.1, and exclude the stable bridge from the base update banner.
-- Retire the previous preview-only bridge admission exception. Preserve current schema/reader contracts, data, keys, history, recovery archives and all runtime guards.
-
-This opt-in base remains off main/latest. The previous base-test.1 tag and assets remain immutable. A new server installs the base directly; an existing legacy server completes stable v0.4.54 first. Any unfinished operation still requires its original exact installer.
-
-## v0.4.54-base-test.1 — opt-in clean base
-
-- Add a build-scoped, exact-image handoff from completed public bridge-test.7 without changing default stable admission. Existing admitted bases continue directly; retained receipts cannot turn a bridge image into an admitted base.
-- Recheck owned installer admission before Node snapshots and Python setup. Both Node installation and preservation wait for qualified cron activity without weakening the lease or turning an ordinary update into repair consent.
-- Let valid current Scheduler launches settle before installer readiness by releasing admission between complete checks. Preserve the base's bounded cron drainage, real maintenance refusals and exact upgrade ownership.
-- Wait between complete Scheduler setup attempts for qualified cron work to drain, releasing installer gates during each pause. Preserve the exact interrupted operation and the original completion deadline; other refusals remain immediate.
-- Revalidate supported Scheduler policy changes automatically on the same live cron engine after package updates, preserving archived history and requiring fresh genuine acknowledgements. Pending recovery, replaced engines and unsupported configuration remain protected.
-- Commit Scheduler registration before guarded publication, prevent duplicate enable requests, and preserve saved job evidence if publication fails. Distinguish pending maintenance, busy access and lock-validation errors; prevent repeated Scheduler/Nightwatch clicks.
-- Use the reviewed graceful shutdown signal and timeout for supported custom PHP services during new PHP/Node maintenance reviews. Preserve stopped services and once-only recovery; old unfinished approvals keep their original natural-exit behavior.
-- Keep accepted repair/rollback operations visible through status-read failures and prevent overlapping PHP/Node requests in the UI; hide only redundant notification navigation.
-- Offer the existing repair confirmation or a fresh update check directly from runtime error details. Preserve the original diagnostics when either review or check fails.
-- Include phpdbg companion packages in PHP branch review and process detection while retaining package-source and transaction guards.
-- Coordinate protected hook-free manual Certbot lineages without changing SSL or DNS settings; show when renewal is not automatic and preserve pending-reverter, hook and helper-capability checks.
-- Restore runtime update readiness from fresh inventory and saved discoveries, with compact PHP review and route-aware availability notices.
-- Wait safely for existing runtime inspections during installation while retaining verified brief-cron drainage, parent identity and maintenance barriers.
-- Recognize supported Sury PHP build labels through authenticated package records while retaining provider, Ubuntu-series, source, integrity, continuity and transaction checks.
-- Compact the Node review into one issue summary with expandable diagnostics, job review and maintenance details; preserve restart and rollback warnings and execution guards.
-
-This opt-in preview is separate from main/latest and retains the stable v0.4.53 bridge policy. Only this exact tagged build additionally admits the exact verified completed bridge-test.7 images through the full handoff; other previews and unfinished operations are refused. Exact-artifact qualification and scope are recorded separately. The existing v0.4.53-base-test.1 assets stay immutable; see its [qualification record](scripts/ci/evidence/base-0.4.53-base-test.1-release.md).
-
-## v0.4.53-base-test.1 — opt-in clean base
-
-- Refresh older maintenance helpers automatically during normal installation when a recognized current profile needs new capabilities. Preserve archived helpers, reader contracts and job intent, and require genuine new acknowledgements. Capable helpers take the unchanged path.
-- Qualify reviewed packaged Imagick startup for Composer maintenance and protected conditional Certbot Nginx hooks using bound package, module, loader and configuration evidence. Preserve unknown configurations for review; do not replace user hooks or enable missing jobs.
-- Recognize reviewed official Ubuntu Sury revision forms without changing repository authorization or downgrade guards. Remove the historical cleanup-command conversion from ordinary base startup; retain fresh defaults and ongoing reconciliation.
-- Native Ubuntu 24.04 AMD64/ARM64 qualification passed public v0.4.52 handoff, current runtime profiles and ordinary automatic helper refresh. See the [scoped source report](scripts/ci/evidence/runtime-compat-source-qualification.md); inherited current-index archive limitations and public base release gates remain explicit.
-
-- Show deployment Duration in history and output using actual start/finish timestamps. Running values increase; historical or interrupted attempts without reliable timing remain unavailable.
-
-- Compact Source Control access reports with separate observational retries and existing-key registration repair; preserve identity reviews and private keys, and identify only failures supported by the check evidence.
-- Configure server-wide traffic analytics retention for 30/60/90/180/365 days or manual history deletion. Keep the 30-day default and pause collection at the bounded analytics storage limit without evicting retained history.
-
-- Preserve a verified managed Node.js toolchain during ordinary panel updates without repeating Corepack installation or pnpm/Yarn preparation. Authenticate older healthy payloads without reinstalling them; report defects for explicit repair under the existing runtime guards.
-- Install the current database and execution schemas directly on genuinely new servers. Record exact fresh-install recovery identity before provisioning; preserve partial state and original activation evidence on interruption.
-- Check base eligibility before package, repository, configuration, service or database changes. Older and damaged installations receive the exact published v0.4.53 bridge installer command and instructions to rerun the base installer afterward. Legacy entry requires its pinned AMD64/ARM64 images; fresh base installs and already-admitted base updates continue directly. The bridge attempts historical site-account link restoration automatically without blocking installation; deployment-key repair remains in Source Control.
-- Admit a completed supported bridge automatically using its current schema, installation/key identity, committed execution floor, retained archives and current readiness. No separate host certification or internal Scheduler command is required. Recognize completed base installations for ordinary later updates.
-- Isolate historical startup conversions from normal base startup. Retain live PHP/Node recovery readers, compatible dispatchers, helpers, history and rollback archives, along with the permanent GitHub, editor and package-download fixes.
-- Retained native candidate qualification covers nine exact AMD64/ARM64 fresh, authenticated public v0.4.51 bridge handoff and ordinary-update cases on the named Ubuntu profiles; see the [source report](scripts/ci/evidence/base-source-qualification.json). Those results remain bound to their original artifacts. This opt-in base follows the separately released v0.4.53 bridge. Prior immutable base-test trials retain their original identities and policy. The base remains off main and latest; it must be explicitly selected by its tagged installer. The explicitly skipped interruption scenario remains excluded.
-
 ## v0.4.51 — 2026-11-19
 
 - Shorten GitHub recovery into a stored/new identity comparison with the verified GitHub account ID, retained site list and password-confirmed approval. A read-only review replaces manual username entry; changing the token discards the review, and approval checks the reviewed numeric ID again.
 - Includes v0.4.50's legacy GitHub recovery, file-editor syntax colours and installer download retry. The affected user confirmed the v0.4.50 reconnect works; no unrelated VM suites were repeated for this presentation and review update.
-
-## v0.4.50 — 2026-11-19 (off-latest trial)
-
-This patch candidate adds explicit legacy GitHub recovery and file-editor syntax colours. Its artifacts passed verification and the affected user confirmed reconnect works. This immutable trial is superseded by the v0.4.51 review refinement.
-
-- Add password-confirmed administrator recovery for a legacy GitHub connection whose old token is rejected before its numeric identity was recorded. Review existing repository links and confirm the new token's owner; preserve account/site IDs and private keys. Known identities retain strict token-replacement checks.
-- Detect file-manager syntax from filenames and share lazy-loaded language parsers across the existing editor. Add PHP/Blade PHP-and-HTML, JS/TS/JSX/TSX, JSON, HTML/Vue, CSS, shell/environment, Python, YAML, TOML and recognized Nginx highlighting. WordPress configuration and Nginx vhosts use their corresponding modes. Unknown files stay plain text; highlighting does not format or rewrite content.
 
 ## Website installer update — 2026-11-19
 
@@ -311,45 +175,6 @@ The current upgrade bridge includes the GitHub connection, PHP maintenance, ARM6
 - Add reviewed native ARM64 Ubuntu profiles, shared PHP/Node.js/Fluxo notices, side-by-side repository and branch fields on desktop, and aligned compact toggles.
 - All eight public ARM64 profiles and an ordinary Ubuntu 24.04 amd64 v0.4.40 upgrade passed using the immutable v0.4.49 artifacts. The additional early-interruption native scenario was skipped at the release owner's explicit request. Isolated regressions passed, but no native pass is claimed for that boundary. See the [release qualification record](scripts/ci/evidence/bridge-0.4.49-release.json) for exact-artifact upgrade evidence and limits.
 
-## v0.4.48 — 2026-11-19 (unpromoted candidate)
-
-Final source review found an early pre-fence interruption-recovery gap after the durable installer pointer. Historical helper compaction can advance the original task state and make exact replay refuse it. This release remains off latest and is superseded by v0.4.49; its immutable artifacts and original evidence are retained.
-
-### Upgrade bridge and recovery
-- Upgrade supported historical Noble/Cronie task registrations through the normal installer after independently proving that their earlier execution generation retired. Preserve archived sources, helpers, history and planned nonces, and require genuine acknowledgements.
-- Wait briefly for genuine cron work to drain under the installer lease, and resume durable conversion before waiting for replacement receipts. Hard maintenance blockers take precedence over retryable read-only checks.
-- Read combined historical Scheduler/task archives through the ordinary Scheduler reader. Bind dispatcher synchronization to the executing panel image rather than a replaceable pathname.
-- Recover an interrupted historical conversion after a verified new kernel boot using its exact original release, operation and archive. A second same-boot Cronie replacement requires an operator-approved reboot and the same normal installer; it never silently retargets a pending registration.
-- Resume an authenticated pending installer operation when the enabled panel has failed closed after reboot. Clear systemd's failed status only after verifying the original image, installation, service and archive, a fully visible cgroup v2 hierarchy, and an empty panel domain. Keep ordinary failed-service admission strict.
-- Remove the unrelated Node dispatcher check from PHP update inventory, and show the package diff inside the PHP review modal.
-
-### GitHub connections and notices
-- Show token expiry and independent SSH deployment access. Replace a token without changing site links or rotating existing private keys; reconnect only links recorded for the same verified numeric GitHub identity.
-- Prevent disconnected sites borrowing another account's token, isolate SSH checks from Git URL rewrites, serialize deploy-key changes, and retain recoverable registration tracking after partial remote success.
-- Share the existing error-banner geometry across PHP, managed Node.js/npm and Fluxo update notices, with text actions and accessible dismissal.
-
-### Architecture and qualification
-- Add native ARM64 qualification for the reviewed Ubuntu 22.04, 24.04 and 26.04 profiles, including Noble Cronie and Resolute systemd 259.9, while retaining AMD64 definitions and execution admission checks.
-- All eight assets, four source-bound attestations and both architecture builds passed public verification. Eight native ARM profiles and both exact-public amd64 interrupted-reboot recovery cases passed; original failed fixture attempts remain recorded. See the [qualification record](scripts/ci/evidence/bridge-0.4.48-release.json) for the final gate and promotion status. Installation remains separate from optional whole-host baseline certification.
-
-## v0.4.48-bridge.1 — 2026-11-18 (preview, off latest)
-
-### Upgrade bridge corrections
-- Let the normal installer convert acknowledged historical Noble/Cronie task registrations after a same-boot cron generation replacement, only after proving the old daemon and execution hierarchy are retired and recorded work is settled. Archive original cores/triggers and both identities, retain old helpers/history, and require fresh genuine acknowledgements.
-- Resume a durable installer operation before first-receipt waiting, including interruption after task-core publication but before the reader floor. Inspect all PHP/Node maintenance tables before allowing a read-only retry, so checks cannot mask mutations, generations or barriers.
-- Wait for genuine startup receipts before first reader readiness checks. Retry only read-only queued PHP/Node checks within the existing deadline, releasing lifecycle admission between attempts; runtime mutations and recovery barriers remain refused.
-- Remove the unrelated Node dispatcher readiness check from PHP maintenance inventory. Safely synchronize the trusted Scheduler dispatcher under its gate when no upgrade holds or non-quiescent invocations exist.
-- Show the package update diff in the PHP review modal while preserving the versions table layout.
-
-### ARM64 compatibility preview
-- Add native loader/PAM/library/package selection and execution-domain/APT qualification for the tested Ubuntu 22.04, 24.04 and 26.04 ARM64 profiles, including Noble Cronie and a separate Resolute systemd 259.9 profile. Preserve existing AMD64 definitions, saved provider identities and reader roles.
-- Six combined-source ARM cases passed, including fresh installs, public-v0.4.47 upgrades and genuine guarded PHP/root task execution. The separate historical AMD64 correction passed a Node-enabled published-v0.4.40 normal upgrade, durable interruption/recovery, surviving-work refusals and subsequent genuine cron execution.
-
-### Trial and scope
-- This is an off-latest preview for an existing-install VPS trial. Stable/latest remains v0.4.47; install the preview explicitly using its tagged installer and `FLUXO_VERSION=v0.4.48-bridge.1`.
-- Source-candidate results come from distinct builds and do not certify this final release artifact. Public asset/provenance verification follows publication; host trial acceptance remains separate. See the [bridge guide](docs/operations/baseline-bridge.md) and [native evidence](scripts/ci/ARM64.md).
-- Historical ARM V1 recovery, optional ARM Node/Python/database/Redis provisioning, live ACME and full Laravel Scheduler behavior remain outside qualification. Historical recovery support is retained; this is not the clean baseline release.
-
 ## v0.4.47 — 2026-11-18
 
 ### Upgrade bridge
@@ -362,24 +187,6 @@ Final source review found an early pre-fence interruption-recovery gap after the
 - Independent Astra 6.2 source review and affected race/vet checks passed. A normal newer-installer trial recovered the genuine stranded v0.4.46 operation on the isolated Ubuntu 24.04/Cronie fixture, preserving records, keys, original intent/plan bytes, helpers and history. A normal rerun completed after earlier cron jobs drained naturally. This source trial used explicit local SHA authorization.
 - v0.4.46 remains an unpromoted candidate. Its recorded Ubuntu 22.04/26.04 public-install and actual Scheduler execution results remain bound to that artifact. Final v0.4.47 asset acceptance is recorded in the [bridge guide](docs/operations/baseline-bridge.md).
 - Use the normal installer; no separate activation or withdrawal command is needed. Prepared or partially applied old operations retain their exact-image recovery requirements. Native ARM64, live ACME, fresh optional-tool retrieval and arbitrary custom providers remain outside the bounded qualification.
-
-## v0.4.46 — 2026-11-18 (unpromoted candidate)
-
-### Added and changed
-- Publish the upgrade bridge for existing Fluxo installations. The normal installer automatically prepares supported execution formats and renews supported scheduled-job configuration after package maintenance, cron restarts or reboots.
-- Resume interrupted setup through the same release's normal installer. Preserve installation records, credentials, keys, sites, database records, helper history and original recovery evidence; wait for active work and genuine job acknowledgements.
-- Add interactive Laravel Tinker with password verification, one-use connection tickets, authenticated TLS/WebSocket routing and supervised process cleanup.
-- Reuse the persistent failure banner across runtime, deployment, backup and certificate failures. Limit dashboard previews to three items and add links to the full lists.
-
-### Fixed
-- Preserve durable restart intent before stopping the panel; reuse a running panel during recovery of an already-published operation. Restore the original Scheduler operation before renewing task evidence after a cron-generation change.
-- Preserve older journal formats and extension fields during early installer admission, and preserve historical schema variants without rewriting stored backup paths or reviving retired deployment commands.
-- Recognize inactive APT source backup files and qualified legacy PHP daemon executable syntax while retaining current code, configuration, receipt and execution-domain checks.
-
-### Validation and scope
-- Merged CI, affected Go race suites, vet, frontend builds and independent Astra 6.2 source review passed. The immutable release assets include source-bound provenance and checksums.
-- The release targets the tested Ubuntu 22.04, 24.04 and 26.04 amd64 profiles, including Ubuntu 24.04 Cronie 1.7.1-1. Native ARM64, arbitrary custom providers/hooks, live ACME renewal and fresh optional-tool retrieval remain outside the bounded qualification. See the [bridge guide](docs/operations/baseline-bridge.md) for exact-artifact evidence and retained historical limits.
-- Install or update using the normal installer. The bridge retains live historical recovery support; a future baseline release may remove it only after outstanding obligations are safely retired.
 
 ## v0.4.45 — 2026-10-30
 
@@ -453,70 +260,6 @@ Final source review found an early pre-fence interruption-recovery gap after the
 ### Validation and upgrade notes
 - Full Go tests, installer preference and existing installer regressions, and UI/site/docs builds passed. Earlier hotfix reports retain their explicit live-acceptance limits; this release does not claim a new full live VPS upgrade or ARM runtime acceptance.
 - This is a stable release and becomes the default selected by the installer. Existing published hotfix tags remain available for pinned repairs.
-
-## v0.4.39-hotfix.5 — 2026-10-29
-
-### Fixed
-- Remember optional Node.js, Python, database-engine and Redis installer choices, including declined components. Explicit component flags override saved choices. Older installations without a saved record preserve installed components and skip absent optional components on upgrades without prompting.
-- Save preferences atomically in root-owned `/var/lib/fluxo-installer/preferences.json`. Malformed or unsafe records refuse installation rather than silently changing component choices. Preferences record intent, not successful provisioning; components installed later through Runtime are not removed or disabled.
-- Shorten Node.js migration, update, repair and rollback confirmations to the version change, affected domains/services, scheduled-job count and relevant warnings. Actual blockers and confirmation requirements remain unchanged.
-
-### Scope
-- Installer preference fixtures, existing installer/update-check regressions, full Go tests and UI/site/docs builds passed. No full live VPS upgrade or new runtime-switch acceptance was performed for this installer/UI-only change.
-- This is an explicitly selected prerelease below reserved `v0.4.40`. Stable `latest` is unchanged; pin `FLUXO_VERSION=v0.4.39-hotfix.5` when installing.
-
-## v0.4.39-hotfix.4 — 2026-10-29
-
-### Fixed
-- Coordinate supported scheduled jobs with Node.js/PHP maintenance instead of blocking them by command name. The exact generated System Cleanup, Renew SSL Certificates and Update Composer jobs use qualified fixed root dispatchers; ordinary local jobs running as `fluxo` or `www-data` use guarded non-root execution.
-- Scheduled ticks and Run now share durable admission. Running work and detached children finish naturally before a runtime switch; pending maintenance skips new launches. Interrupted execution retains an unknown outcome until verified reconciliation and is never replayed automatically.
-- Authenticate scheduled Node children by their exact runtime, current helper role, shared lease, credentials and boot/start identity. Preserve unrelated-process and wrong-runtime blockers.
-- Recover interrupted empty initialization and orphaned partial registrations without resetting history, recreating deleted database rows or launching their commands. Changed job rows can still be safely revoked after verified cron acknowledgement/drain.
-- Preserve independent jobs, schedules, stopped/deleted intent and immutable runtime plans. Document the shared scheduled-job review receipts and root reconciliation command.
-
-### Scope
-- Root support requires the documented qualified implementation/configuration. Initial APT cleanup allows an empty removal plan and cache cleanup; nonempty package/script plans, custom root commands/hooks/plugins and external delegation still require operator review.
-- Local Ubuntu 24.04 amd64 VM acceptance covered real cron/systemd, API admission, descendant drainage, interruption/no replay, default-root profiles and guarded Certbot/Composer execution. Full Go/race/vet, amd64/arm64 builds and UI/site/docs builds passed. This turn did not repeat signed runtime activation/reboot, full installed panel-main, ARM runtime or issued-lineage certificate renewal acceptance.
-- This is an explicitly selected prerelease below reserved `v0.4.40`. Stable `latest` is unchanged; pin `FLUXO_VERSION=v0.4.39-hotfix.4` when installing.
-
-## v0.4.39-hotfix.3 — 2026-10-29
-
-### Fixed
-- PHP version installation now asks for confirmation through the shared confirmation modal before starting. Canceling makes no installation request.
-- Laravel Scheduler maintenance qualification now follows the site's active deployment directory, including zero-downtime `current/artisan` layouts. Review and execution bind the current site layout while preserving the PHP interpreter specified by the task.
-- Node.js maintenance outcomes appear in Activity. The duplicate Recent maintenance list is removed from the Node.js runtime page, and periodic checks do not create Activity noise. Active progress and recovery controls remain available.
-
-### Scope
-- System Cleanup, Renew SSL Certificates, and Update Composer remain unsupported root scheduled-task blockers for Node.js maintenance. This release does not bypass them or add the unfinished root-task adapter.
-- This is an explicitly selected prerelease below reserved `v0.4.40`. Stable `latest` is unchanged; pin `FLUXO_VERSION=v0.4.39-hotfix.3` when installing.
-
-## v0.4.39-hotfix.2 — 2026-10-29
-
-### Fixed
-
-- Offer an explicit reviewed migration for qualified legacy NodeSource installations created by older Fluxo versions. Select an authenticated official Node.js release within the installed supported LTS major, update its bundled npm, and retain the exact APT source for verified rollback while it remains unchanged. Migration does not overwrite or remove dpkg-owned runtime files, change other package managers, or install updates automatically.
-- Coordinate managed Node.js, Bun and qualified PHP consumers through durable holds, complete process-domain drains and health verification. Preserve stopped/disabled intent and completed finite Artisan receipts through repair, rollback and interruption recovery.
-- Determine PHP installation state from package metadata and actual executables. Residual configuration directories no longer appear as installed FPM versions; incomplete installations and metadata errors receive distinct guidance without admitting an unsafe runtime operation. Recorded maintenance recovery remains available.
-- Remove owned Node start permits before releasing maintenance admission, retaining recovery state if cleanup fails.
-
-### Upgrade notes
-
-- This is an explicitly selected prerelease below the reserved `v0.4.40`; stable `latest` is unchanged. Install using `FLUXO_VERSION=v0.4.39-hotfix.2` and retain your existing component flags.
-- After upgrading, review legacy migration in **Runtime > Node.js**. Unsupported custom layouts remain blocked; do not fabricate ownership receipts or manually redirect runtime links. PHP residual configuration is preserved, not automatically deleted.
-- Includes the installer corrections from `v0.4.39-hotfix.1`. Supported-scope acceptance covered Ubuntu 24.04 amd64, real migration/rollback, journal faults, native package locks and reboot recovery. ARM builds passed; live ARM and full installed-panel-main acceptance were not run.
-
-## v0.4.39-hotfix.1 — 2026-10-23
-
-### Fixed
-
-- Target the installed production database during Node.js toolchain installation instead of inspecting an unrelated `fluxo.db` in the SSH working directory. The installer supplies explicit production configuration; direct CLI use retains admission checks for the production database and any explicitly configured absolute custom data directory. Relative custom directories are rejected before installation.
-- Report successful Node.js snapshot restoration correctly during failed-install exit cleanup. Successful restored-path and application-health checks no longer inherit the original installation error. Genuine copy, removal and rename failures still retain their snapshots and report incomplete rollback; the original installation failure remains an error.
-
-### Upgrade notes
-
-- This hotfix is a prerelease and does not replace the stable `latest` release. Select `FLUXO_VERSION=v0.4.39-hotfix.1` explicitly when installing it.
-- No schema migration, database deletion, ownership change or maintenance-journal reset is required. If v0.4.39 stopped with `unsafe ownership or permissions: .`, first confirm the restored panel and Node.js state, preserve its snapshots, then rerun the v0.4.39-hotfix.1 installer with your original component choices. See [installer troubleshooting](https://fluxo.fabiotech.dev/docs/reference/troubleshooting#node-js-installer-rejects-the-ssh-working-directory).
-- Includes the reviewed Node.js/PHP maintenance workflows from v0.4.39. Their supported-consumer and recovery requirements remain unchanged.
 
 ## v0.4.39 — 2026-10-23
 
