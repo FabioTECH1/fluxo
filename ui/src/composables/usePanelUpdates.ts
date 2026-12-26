@@ -51,7 +51,7 @@ function createUpdates() {
     const labels = ['Update requested', 'Installer verified', 'Update installed', 'Dashboard reconnected', 'Installed version confirmed'];
     const stage = completed.value ? labels.length : lastStage.value;
     return labels.map((label, i) => ({
-      label, state: i === 2 && stage === 3 ? 'pending' : i < stage ? 'complete' : i > stage ? 'pending' : failure.value ? 'failed' : 'current',
+      label, state: i < stage ? 'complete' : i > stage ? 'pending' : failure.value ? 'failed' : 'current',
     }));
   });
   const message = computed(() => {
@@ -175,8 +175,7 @@ function createUpdates() {
         }
         return;
       }
-      // Losing contact alone cannot prove installation succeeded.
-      if (phase.value === 'installing') lastStage.value = 3;
+      // Show the connection status while keeping the last reported update step.
       phase.value = 'reconnecting';
       if (++disconnected >= 40) {
         phase.value = 'unconfirmed';

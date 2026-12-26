@@ -405,28 +405,54 @@ test('panel update requires a password, submits once and resumes a running job w
   assert.equal(calls.length,1);
 });
 
-test('panel update reconnects and refreshes only after the running version matches', async t => {
-  const job = { id: 'current', from: '0.4.70', target: '0.4.71', phase: 'installing' };
-  let offline = false, reloads = 0;
+test('panel update keeps its install step during reconnects and confirms success from the running version', async t => {
+  const job = { id: 'current', from: '0.4.74-test.1', target: '0.4.74-test.2', phase: 'installing' };
+  let offline = false, reloads = 0, resolveVersion;
   const apiClient = {
     getUpdateStatus: async () => ({}),
     get: async () => { if (offline) throw Error('offline'); return job; },
-    getVersion: async () => ({version: job.target}),
+    getVersion: () => new Promise(resolve => { resolveVersion = resolve; }),
   };
   const view = await component('UpdateAvailableBanner', {...common,'../api/client':{apiClient}});
   t.mock.timers.enable({apis:['setTimeout']});
   const page = await mount(view);
   t.after(() => { page.app.unmount(); delete globalThis.window; });
   globalThis.window = { location: { reload: () => reloads++ } };
+
+  const states = () => nodes(labelled(page.root, 'Update progress')[0], n => n.type === 'li')
+    .map(n => text(n.children.at(-1)));
+  const activeStep = () => nodes(page.root, n => n.props['aria-current'] === 'step')
+    .map(n => text(n.children.at(-2)));
+  const advance = async () => { t.mock.timers.tick(3000); await settle(); };
+  const installing = ['complete', 'complete', 'current', 'pending', 'pending'];
+  assert.deepEqual(states(), installing);
+
   offline = true;
-  t.mock.timers.tick(3000); await settle();
-  assert.match(text(page.root), /Reconnecting/);
-  assert.equal(reloads, 0);
+  await advance();
+  assert.match(text(page.root), /Reconnecting to Fluxo/);
+  assert.deepEqual(activeStep(), ['Update installed']);
+  assert.deepEqual(states(), installing);
+
+  offline = false;
+  await advance();
+  assert.match(text(page.root), /Installing Fluxo v0\.4\.74-test\.2/);
+  assert.deepEqual(states(), installing);
+
+  offline = true;
+  await advance();
+  assert.deepEqual(states(), installing);
   offline = false;
   job.phase = 'completed';
-  t.mock.timers.tick(3000); await settle();
+  await advance();
+  assert.match(text(page.root), /Confirming the installed version/);
+  assert.deepEqual(states(), ['complete', 'complete', 'complete', 'complete', 'current']);
+  assert.deepEqual(activeStep(), ['Installed version confirmed']);
+  assert.equal(buttons(page.root, 'Refresh dashboard').length, 0);
+
+  resolveVersion({version: job.target});
+  await settle();
   assert.equal(reloads, 0);
-  assert.match(text(page.root), /Installed version confirmed/);
+  assert.deepEqual(states(), ['complete', 'complete', 'complete', 'complete', 'complete']);
   buttons(page.root,'Refresh dashboard')[0].props.onClick();
   assert.equal(reloads, 1);
 });
