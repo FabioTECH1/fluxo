@@ -237,3 +237,19 @@ func TestPanelFailedLogsSurviveRetry(t *testing.T) {
 		}
 	}
 }
+
+func TestPanelPackageEvidenceAdmission(t *testing.T) {
+	missing := fmt.Errorf("%w: libc6 2.39-0ubuntu8.14", scheduler.ErrUbuntuPackageEvidenceNeeded)
+	hard := errors.New("package evidence disagrees with installed manifest")
+	if !canQueuePanelAdmission(missing) || canQueuePanelAdmission(hard) || canQueuePanelAdmission(errors.Join(missing, hard)) {
+		t.Fatal("only missing evidence may be resolved by the worker")
+	}
+	// If the worker cannot obtain proof, the operation must still stop.
+	err := waitForPanelAdmission(context.Background(), func(context.Context) error { return hard }, func() error {
+		t.Fatal("proof failure was presented as waiting for cron")
+		return nil
+	})
+	if err != hard {
+		t.Fatalf("worker ignored verification failure: %v", err)
+	}
+}

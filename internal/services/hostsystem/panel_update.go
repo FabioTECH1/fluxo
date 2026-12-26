@@ -230,7 +230,7 @@ func (h *Host) SchedulePanel(ctx context.Context, from, to string) (PanelUpdate,
 	defer releaseWork()
 	// Only the independent worker may wait. It repeats every admission
 	// check before installation, including checks after the scheduler gate.
-	if err = h.panelAdmission(ctx); err != nil && !temporarySchedulerWait(err) {
+	if err = h.panelAdmission(ctx, false); err != nil && !canQueuePanelAdmission(err) {
 		return p, err
 	}
 	p = PanelUpdate{ID: uuid.NewString(), From: from, Target: to, Phase: "queued", Started: time.Now().UTC()}
@@ -243,7 +243,7 @@ func (h *Host) SchedulePanel(ctx context.Context, from, to string) (PanelUpdate,
 	return p, err
 }
 
-func (h *Host) panelAdmission(ctx context.Context) error {
+func (h *Host) panelAdmission(ctx context.Context, prepareEvidence bool) error {
 	reboot, e := h.RebootState()
 	if e != nil {
 		return e
@@ -257,14 +257,23 @@ func (h *Host) panelAdmission(ctx context.Context) error {
 	if _, e = h.read("/var/lib/fluxo-installer/preferences.json"); e != nil {
 		return errors.New("Installer choices are unavailable. Update through SSH first")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	release, err := Admission(ctx)
+	if !prepareEvidence {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
+	release, err := admission(ctx, prepareEvidence)
 	if err != nil {
 		return err
 	}
 	release()
 	return nil
+}
+
+// A missing receipt can only be prepared by the worker, after it has
+// authenticated the target installer. All installation checks still run.
+func canQueuePanelAdmission(err error) bool {
+	return temporarySchedulerWait(err) || scheduler.UbuntuPackageEvidencePending(err)
 }
 
 func temporarySchedulerWait(err error) bool {
@@ -432,7 +441,9 @@ func (h *Host) runPanel(p PanelUpdate, r *panelReport) (err error) {
 		return err
 	}
 	*r = panelStep("preflight", "host_preflight")
-	err = waitForPanelAdmission(ctx, h.panelAdmission, func() error {
+	err = waitForPanelAdmission(ctx, func(ctx context.Context) error {
+		return h.panelAdmission(ctx, true)
+	}, func() error {
 		p.SchedulerWait = true
 		return h.savePanel(p)
 	})

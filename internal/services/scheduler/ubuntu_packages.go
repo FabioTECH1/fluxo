@@ -29,6 +29,18 @@ var ubuntuArchiveProgram string
 
 var ErrUbuntuPackageEvidenceNeeded = errors.New("Scheduler needs Ubuntu archive evidence for this package revision")
 
+// UbuntuPackageEvidencePending identifies a missing receipt for an eligible
+// revision. Do not retry joined failures that may also carry a hard refusal.
+func UbuntuPackageEvidencePending(err error) bool {
+	for err != nil {
+		if err == ErrUbuntuPackageEvidenceNeeded {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
+}
+
 const ubuntuEvidenceDir = "/var/lib/fluxo"
 const ubuntuArchiveLimit = 32 << 20
 
@@ -39,13 +51,22 @@ type ubuntuPackageFamily struct {
 	optional     []string
 }
 
-// These additional dependency lines were reviewed only for Ubuntu 24.04.
-// The other releases keep their existing PAM and libcap pins.
-var noblePackageFamilies = []ubuntuPackageFamily{
-	{source: "glibc", line: "2.39-0ubuntu8.", first: 12, last: 13, required: []string{"libc6"}},
-	{source: "pam", line: "1.5.3-5ubuntu5.", first: 7, last: 7, required: []string{"libpam0g", "libpam-modules", "libpam-modules-bin"}},
-	{source: "libcap2", line: "1:2.66-5ubuntu2.", first: 4, last: 4, required: []string{"libcap2", "libpam-cap"}},
-	{source: "libselinux", line: "3.5-2ubuntu2.", first: 1, last: 1, required: []string{"libselinux1"}},
+// Additional package lines used by the reviewed Ubuntu loader profiles.
+var ubuntuPackageFamilies = map[string][]ubuntuPackageFamily{
+	"jammy": {
+		{source: "pam", line: "1.4.0-11ubuntu2.", first: 8, last: 8, required: []string{"libpam0g", "libpam-modules", "libpam-modules-bin"}},
+		{source: "libcap2", line: "1:2.44-1ubuntu0.22.04.", first: 3, last: 3, required: []string{"libcap2", "libpam-cap"}},
+	},
+	"noble": {
+		{source: "glibc", line: "2.39-0ubuntu8.", first: 12, last: 13, required: []string{"libc6"}},
+		{source: "pam", line: "1.5.3-5ubuntu5.", first: 7, last: 7, required: []string{"libpam0g", "libpam-modules", "libpam-modules-bin"}},
+		{source: "libcap2", line: "1:2.66-5ubuntu2.", first: 4, last: 4, required: []string{"libcap2", "libpam-cap"}},
+		{source: "libselinux", line: "3.5-2ubuntu2.", first: 1, last: 1, required: []string{"libselinux1"}},
+	},
+	"resolute": {
+		{source: "pam", line: "1.7.0-5ubuntu3.", first: 2, last: 2, required: []string{"libpam0g", "libpam-modules", "libpam-modules-bin"}},
+		{source: "libcap2", line: "1:2.75-10ubuntu", first: 2, last: 2, required: []string{"libcap2", "libpam-cap"}},
+	},
 }
 
 // Only the final Ubuntu packaging revision may advance without a new review.
@@ -99,16 +120,17 @@ func ubuntuPackageUpdates(series string, installed map[string]string) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	families := []ubuntuPackageFamily{systemd}
-	if series == "noble" {
-		families = append(families, noblePackageFamilies...)
-	}
+	families := append([]ubuntuPackageFamily{systemd}, ubuntuPackageFamilies[series]...)
+	return qualifyUbuntuPackageFamilies(series, installed, families)
+}
+
+func qualifyUbuntuPackageFamilies(series string, installed map[string]string, families []ubuntuPackageFamily) (map[string]ubuntuPackageUpdate, error) {
 	var updates map[string]ubuntuPackageUpdate
 	for _, family := range families {
 		version := installed[family.required[0]]
 		n, ok := family.revision(version)
 		if !ok {
-			if series == "resolute" {
+			if series == "resolute" && family.source == "systemd" {
 				return nil, fmt.Errorf("Scheduler cannot verify systemd %q on Ubuntu 26.04. Supported maintenance lines start at 259.5-0ubuntu3.4 and 259.9-0ubuntu0.1. Check for a newer Fluxo release", version)
 			}
 			return nil, fmt.Errorf("Scheduler requires the Ubuntu %s %s maintenance line %s%d or later within that line, found %q. Check for a newer Fluxo release",

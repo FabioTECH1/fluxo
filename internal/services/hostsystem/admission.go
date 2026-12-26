@@ -76,6 +76,10 @@ func (h *Host) Gate(ctx context.Context) (func(), error) {
 // Admission uses the existing maintenance locks, never a check-then-reboot
 // gap. A separate systemd helper retains them after the HTTP response.
 func Admission(ctx context.Context) (func(), error) {
+	return admission(ctx, false)
+}
+
+func admission(ctx context.Context, prepareEvidence bool) (func(), error) {
 	if os.Geteuid() != 0 {
 		return nil, errors.New("System management requires the installed root service")
 	}
@@ -108,7 +112,16 @@ func Admission(ctx context.Context) (func(), error) {
 		release()
 		return nil, e
 	}
-	if e = phpupdate.CheckInstallerUpgradeDatabase(ctx, "/var/lib/fluxo"); e != nil {
+	const dataDir = "/var/lib/fluxo"
+	e = phpupdate.CheckInstallerUpgradeDatabase(ctx, dataDir)
+	if prepareEvidence && scheduler.UbuntuPackageEvidencePending(e) {
+		// The verified update worker holds the same package locks used by
+		// the installer. Re-read all maintenance checks after preparing proof.
+		if e = scheduler.PrepareUbuntuPackageEvidenceLocked(ctx, dataDir); e == nil {
+			e = phpupdate.CheckInstallerUpgradeDatabase(ctx, dataDir)
+		}
+	}
+	if e != nil {
 		release()
 		return nil, e
 	}

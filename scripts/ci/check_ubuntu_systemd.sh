@@ -32,19 +32,19 @@ APT::Update::Error-Mode "any";
 Acquire::Languages "none";
 Acquire::Retries "2";
 CONFIG
-components=main
-if [[ $series == resolute ]]; then components="main universe"; fi
+components="main universe"
 cat > "$scratch/ubuntu.sources" <<SOURCES
 Types: deb
 URIs: $mirror
-Suites: $series-updates $series-security
+Suites: $series $series-updates $series-security
 Components: $components
 Architectures: $arch
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg F6ECB3762474EDA9D21B7022871920D1991BC93C
 SOURCES
 export LC_ALL=C
 apt-get -qq update
-packages=(systemd libpam-systemd libnss-systemd libsystemd0 libudev1)
+packages=(systemd libpam-systemd libnss-systemd libsystemd0 libudev1 cron libc6 libpam0g libpam-modules libpam-modules-bin libcap2 libpam-cap libselinux1)
+if [[ $series == noble ]]; then packages+=(cronie); fi
 if [[ $series != jammy ]]; then packages+=(libsystemd-shared); fi
 apt-cache policy "${packages[@]}" | awk '/^[^ ]+:$/ {pkg=$1; sub(/:$/, "", pkg)} /Candidate:/ {print pkg, $2}' > "$scratch/versions"
 cat "$scratch/versions"
@@ -60,3 +60,4 @@ cat "$scratch/versions"
 )
 FLUXO_SYSTEMD_CHECK_DIR="$scratch" FLUXO_SYSTEMD_SERIES="$series" FLUXO_SYSTEMD_ARCH="$arch" \
   go test -count=1 -v -run '^TestUbuntuSystemdArchive$' ./internal/services/scheduler
+go test -count=1 -run '^TestPanelPackageEvidenceAdmission$' ./internal/services/hostsystem

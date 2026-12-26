@@ -277,25 +277,14 @@ func schedulerSeries(id string) string {
 // Only select the revisions requiring archive evidence. Both built-in and
 // evidence-backed revisions still require full native qualification.
 func validatePAMCandidateVendorVersions(id, systemdOverride string, installed map[string]string) (map[string]ubuntuPackageUpdate, error) {
-	var pam, capVersion string
 	switch id {
-	case nobleLoaderPAMProfileID, cronieLoaderPAMProfileID:
-		if id == cronieLoaderPAMProfileID && installed["cronie"] != "1.7.1-1" {
+	case cronieLoaderPAMProfileID:
+		if installed["cronie"] != "1.7.1-1" {
 			return nil, errors.New("reviewed Cronie package version differs")
 		}
-	case jammyCronCandidateID:
-		pam, capVersion = "1.4.0-11ubuntu2.8", "1:2.44-1ubuntu0.22.04.3"
-	case resoluteCronCandidateID:
-		pam, capVersion = "1.7.0-5ubuntu3.2", "1:2.75-10ubuntu2"
+	case nobleLoaderPAMProfileID, jammyCronCandidateID, resoluteCronCandidateID:
 	default:
 		return nil, errors.New("unknown cron profile")
-	}
-	if pam != "" {
-		for pkg, version := range map[string]string{"libpam0g": pam, "libpam-modules": pam, "libpam-modules-bin": pam, "libpam-cap": capVersion, "libcap2": capVersion} {
-			if installed[pkg] != version {
-				return nil, fmt.Errorf("reviewed vendor package version differs: %s", pkg)
-			}
-		}
 	}
 
 	// The profile already used for file checks must correspond to this

@@ -22,7 +22,7 @@ import (
 // switches/restarts a cron engine. The existing publication ledger owns crash
 // recovery and fresh cron acknowledgements; no new intent format is introduced.
 func ReconcileRuntimeSchedulerPolicy(ctx context.Context, dataDir string) error {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	return retryRuntimeSchedulerPolicy(ctx, func() error { return reconcileRuntimeSchedulerPolicyOnce(ctx, dataDir) }, func(ctx context.Context) error {
 		select {
@@ -59,7 +59,7 @@ func reconcileRuntimeSchedulerPolicyOnce(ctx context.Context, dataDir string) er
 		return errors.New("automatic Scheduler policy renewal requires the installed root scope")
 	}
 	needed, err := scheduler.RuntimeLoaderPolicyNeeded(ctx)
-	needsPackageEvidence := errors.Is(err, scheduler.ErrUbuntuPackageEvidenceNeeded)
+	needsPackageEvidence := scheduler.UbuntuPackageEvidencePending(err)
 	if !needsPackageEvidence && (err != nil || !needed) {
 		return err
 	}

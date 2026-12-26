@@ -50,6 +50,36 @@ func TestNoblePackageUpdatesQualifyEachCoherentFamily(t *testing.T) {
 	}
 }
 
+func TestUbuntuPAMAndLibcapMaintenanceRevisionsRequireArchiveEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		profile, systemd, source, version string
+		names                             []string
+	}{
+		{jammyCronCandidateID, "249.11-0ubuntu3.23", "pam", "1.4.0-11ubuntu2.9", []string{"libpam0g", "libpam-modules", "libpam-modules-bin"}},
+		{jammyCronCandidateID, "249.11-0ubuntu3.23", "libcap2", "1:2.44-1ubuntu0.22.04.4", []string{"libcap2", "libpam-cap"}},
+		{resoluteCronCandidateID, "259.5-0ubuntu3.4", "pam", "1.7.0-5ubuntu3.3", []string{"libpam0g", "libpam-modules", "libpam-modules-bin"}},
+		{resoluteCronCandidateID, "259.5-0ubuntu3.4", "libcap2", "1:2.75-10ubuntu3", []string{"libcap2", "libpam-cap"}},
+	} {
+		t.Run(tc.profile+"/"+tc.source, func(t *testing.T) {
+			installed := pamVersionTestInstalled(tc.profile, tc.systemd)
+			want := make(map[string]ubuntuPackageUpdate, len(tc.names))
+			for _, name := range tc.names {
+				installed[name] = tc.version
+				want[name] = ubuntuPackageUpdate{Source: tc.source, Version: tc.version}
+			}
+			updates, err := validatePAMCandidateVendorVersions(tc.profile, "", installed)
+			if err != nil || !maps.Equal(updates, want) {
+				t.Fatalf("expected signed evidence for %v, got %v: %v", want, updates, err)
+			}
+			name := tc.names[0]
+			installed[name] += "+local"
+			if _, err = validatePAMCandidateVendorVersions(tc.profile, "", installed); err == nil {
+				t.Fatalf("accepted local revision of %s", name)
+			}
+		})
+	}
+}
+
 func TestUbuntuArchivePathUsesUbuntuPoolAndDropsEpoch(t *testing.T) {
 	update := ubuntuPackageUpdate{Source: "libcap2", Version: "1:2.66-5ubuntu2.5"}
 	const want = "pool/main/libc/libcap2/libpam-cap_2.66-5ubuntu2.5_arm64.deb"

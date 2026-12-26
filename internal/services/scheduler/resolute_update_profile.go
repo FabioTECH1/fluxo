@@ -28,7 +28,11 @@ func resoluteUpdateProfile(c distributionCronCandidate, architecture string, sta
 	}
 	// Selection does not grant authority. vendorPayloads checks the same
 	// version against a protected snapshot and enforces all archive proofs.
-	if _, err = ubuntuPackageUpdates("resolute", installed); err != nil {
+	family, err := systemdFamily("resolute", installed["libnss-systemd"])
+	if err != nil {
+		return c, err
+	}
+	if _, err = qualifyUbuntuPackageFamilies("resolute", installed, []ubuntuPackageFamily{family}); err != nil {
 		return c, err
 	}
 	version := installed["libnss-systemd"]

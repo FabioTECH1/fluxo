@@ -351,7 +351,7 @@ func StartBackendReconciler(ctx context.Context, renewPolicy ...func(context.Con
 				return
 			case <-timer.C:
 			}
-			attempt, cancel := context.WithTimeout(ctx, 20*time.Second)
+			attempt, cancel := context.WithTimeout(ctx, time.Minute)
 			var renew func(context.Context) error
 			if len(renewPolicy) == 1 {
 				renew = renewPolicy[0]
@@ -374,11 +374,11 @@ func StartBackendReconciler(ctx context.Context, renewPolicy ...func(context.Con
 	}()
 }
 
-// Only the typed policy mismatch requests automatic qualification. Unsupported
-// profiles, missing evidence and pending publications retain their refusal.
+// Only a policy mismatch or a missing archive receipt requests renewal.
+// Unsupported profiles, conflicting evidence and pending publications still refuse.
 func reconcileBackendWithPolicyRenewal(ctx context.Context, reconcile, renew func(context.Context) error) error {
 	err := reconcile(ctx)
-	if !errors.Is(err, ErrLoaderPolicyChanged) || renew == nil {
+	if renew == nil || !(errors.Is(err, ErrLoaderPolicyChanged) || UbuntuPackageEvidencePending(err)) {
 		return err
 	}
 	if err = renew(ctx); err != nil {

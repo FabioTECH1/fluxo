@@ -68,7 +68,7 @@ func TestRuntimeDistributionPolicyContinuityStillBindsSameProcess(t *testing.T) 
 	}
 }
 
-func TestBackendReconcilerRenewsOnlyTypedPolicyMismatch(t *testing.T) {
+func TestBackendReconcilerRenewsOnlyRecoverablePolicyFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string
 		first, renewErr      error
@@ -77,6 +77,9 @@ func TestBackendReconcilerRenewsOnlyTypedPolicyMismatch(t *testing.T) {
 		{"unchanged", nil, nil, 1, 0},
 		{"unsupported", errors.New("unreviewed PAM input"), nil, 1, 0},
 		{"policy", ErrLoaderPolicyChanged, nil, 2, 1},
+		{"missing package evidence", fmt.Errorf("inspection: %w", ErrUbuntuPackageEvidenceNeeded), nil, 2, 1},
+		{"conflicting errors", errors.Join(ErrUbuntuPackageEvidenceNeeded, errors.New("protected state changed")), nil, 1, 0},
+		{"package evidence unavailable", ErrUbuntuPackageEvidenceNeeded, errors.New("Ubuntu archive unavailable"), 1, 1},
 		{"pending", ErrLoaderPolicyChanged, errors.New("maintenance pending"), 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,10 +97,10 @@ func TestBackendReconcilerRenewsOnlyTypedPolicyMismatch(t *testing.T) {
 			if tc.renewErr != nil && !errors.Is(result, tc.renewErr) {
 				t.Fatal("failed renewal hidden", result)
 			}
-			if tc.name == "unsupported" && !errors.Is(result, tc.first) {
+			if tc.wantRenew == 0 && !errors.Is(result, tc.first) {
 				t.Fatal("unsupported inspection swallowed")
 			}
-			if tc.name == "policy" && result != nil {
+			if tc.wantCalls == 2 && result != nil {
 				t.Fatal(result)
 			}
 		})

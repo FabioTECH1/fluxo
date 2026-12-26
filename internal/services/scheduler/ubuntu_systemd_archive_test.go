@@ -50,12 +50,16 @@ func TestUbuntuSystemdArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	versions := pamVersionTestInstalled(id, installed["systemd"])
-	if series == "jammy" {
-		delete(versions, "libsystemd-shared")
+	if installed["cron"] != c.packageVersion {
+		t.Fatalf("review new %s %s cron package %q", series, arch, installed["cron"])
 	}
-	if _, err = validatePAMCandidateVendorVersions(id, c.systemdVersion, versions); err != nil {
+	if _, err = validatePAMCandidateVendorVersions(id, c.systemdVersion, installed); err != nil {
 		t.Fatal(err)
+	}
+	if series == "noble" {
+		if _, err = validatePAMCandidateVendorVersions(cronieLoaderPAMProfileID, "", installed); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	got := systemdLimitsFromArchive(t, filepath.Join(dir, "payload.tar"))

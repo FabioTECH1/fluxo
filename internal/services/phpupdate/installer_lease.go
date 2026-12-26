@@ -139,7 +139,7 @@ func installerAdmissionPending(err error) bool {
 
 func prepareInstallerLease(ctx context.Context, dataDir string, parentPID int, parentKey string, cronRestartAttempted *bool) (string, error) {
 	id, err := prepareInstallerLeaseOnce(ctx, dataDir, parentPID, parentKey, cronRestartAttempted)
-	if errors.Is(err, scheduler.ErrUbuntuPackageEvidenceNeeded) {
+	if scheduler.UbuntuPackageEvidencePending(err) {
 		if proofErr := scheduler.PrepareUbuntuPackageEvidence(ctx, dataDir); proofErr != nil {
 			return "", proofErr
 		}
