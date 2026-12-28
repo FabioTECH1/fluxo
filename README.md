@@ -1,235 +1,120 @@
 # Fluxo
 
-An open-source server control panel licensed under [GNU AGPLv3](LICENSE).
+Fluxo is an open-source, self-hosted server control panel for Ubuntu, inspired by Laravel Forge. Use it to provision your own servers, deploy web applications from Git, and manage sites and services from one dashboard.
 
-Fluxo is a self-hosted web server control panel inspired by Laravel Forge. It helps you provision servers, manage Laravel PHP, Go, and Rust applications, WordPress, custom PHP, Python, static HTML, and Node.js sites, databases, SSL certificates, cron jobs, daemons, and firewall rules — all from a clean web dashboard.
+[Interactive demo](https://fluxo.fabiotech.dev/demo/) · [Install](#installation) · [Upgrade](#upgrade) · [Documentation](https://fluxo.fabiotech.dev/docs/) · [Release notes](CHANGELOG.md)
 
-[Try the interactive demo](https://fluxo.fabiotech.dev/demo/) without signing up.
+## What Fluxo manages
 
-Read the complete installation and operations handbook at **[fluxo.fabiotech.dev/docs](https://fluxo.fabiotech.dev/docs/)**.
+| Area | Capabilities |
+| --- | --- |
+| [Applications](docs/sites/index.md) | Host Laravel applications in PHP, Go, or Rust, plus WordPress, custom PHP, Node.js, Python, and static sites. |
+| [Deployments](docs/deployments/index.md) | Deploy from Git, follow build logs, and roll back to an earlier release where supported. Choose standard or zero-downtime deployment for supported site types. |
+| [Domains and HTTPS](docs/site-management/domains-ssl.md) | Manage certificates, domain aliases, and wildcard subdomains. Configure site password protection and redirects, or [edit the Nginx vhost](docs/site-management/vhost.md). |
+| [Site operations](docs/site-management/processes.md) | Manage scheduled jobs, queue workers, and background processes. Use [site commands](docs/site-management/commands.md) and configure [Laravel features](docs/site-management/laravel-features.md) such as Scheduler and Horizon where supported. |
+| [Databases](docs/operations/databases.md) and [backups](docs/operations/backups.md) | Create MySQL, MariaDB, or PostgreSQL databases with dedicated application accounts. Schedule off-server backups of site files and databases to Amazon S3 or Cloudflare R2. |
+| [Runtimes](docs/operations/runtimes.md) | Run multiple PHP versions and select Go or Rust compilers per site. Manage the Node.js toolchain and optional Python app tools. |
+| [Server operations](docs/operations/monitoring.md) | Monitor server health and [traffic](docs/operations/traffic-analytics.md), manage firewall rules, and review [Nginx package updates](docs/operations/runtimes.md#nginx) and [Ubuntu system settings](docs/operations/settings.md#system). |
 
-See the [release notes](CHANGELOG.md) for version-specific fixes and upgrade guidance.
+## Server requirements
 
-Use the [installation guide](docs/getting-started/installation.md) for a fresh server and the [upgrade guide](docs/getting-started/upgrade.md) for an existing installation.
+Use a fresh VPS or dedicated server with root or sudo access over SSH.
 
-- **[Traffic Analytics](docs/operations/traffic-analytics.md)** — origin request and API reports, collection controls, configurable retention, and bounded history ranges through 365 days or all retained history.
-- **[Site Network and wildcard routing](docs/site-management/domains-ssl.md)** — managed whole-site password protection, exact-path redirects and wildcard subdomains with separate DNS and certificate requirements.
-- **[Nginx update awareness](docs/operations/runtimes.md#nginx)** — daily and manual checks against configured APT repositories, with SSH instructions. Package installation remains an operator action.
-- **[System settings](docs/operations/settings.md#system)** — supported Ubuntu automatic security-update controls, the running kernel, restart-required notices and confirmed manual server restarts with service-status reporting.
+| Requirement | Supported value |
+| --- | --- |
+| OS | Ubuntu 22.04, 24.04, or 26.04 LTS |
+| Architecture | `amd64` or `arm64` on a supported Ubuntu profile |
+| CPU | At least 1 core |
+| Memory | At least 1 GB of RAM |
+| Storage | At least 10 GB |
 
-Older installations that have not entered the base follow [Upgrade an older installation](docs/operations/baseline-bridge.md). Existing admitted bases update directly. Interrupted operations retain their exact-release recovery requirements.
-
-Release artifacts are signed and immutable.
-
----
-
-## License
-
-Copyright © 2026 Fottify Software Solutions. Fluxo is licensed under the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). Commercial use is permitted. Distributed modified versions must remain under AGPLv3, and modified versions used over a network must offer corresponding source to their users. See [LICENSE](LICENSE) for the complete terms. Fluxo is provided without warranty.
-
-Independent applications hosted or managed by Fluxo do not become AGPL-licensed merely by using the panel. Third-party dependencies retain their own licenses. Previously published releases retain their original license terms.
-
-Contributions use the same AGPLv3 license. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Requirements
-
-| Requirement | Value |
-|---|---|
-| **OS** | Ubuntu 22.04, 24.04 or 26.04 LTS |
-| **Architecture** | `amd64` and `arm64`; reviewed Ubuntu profiles |
-| **CPU** | At least 1 CPU core |
-| **Memory** | At least 1 GB of RAM (2 GB or more recommended) |
-| **Storage** | At least 10 GB (40 GB or more recommended) |
-| **Server** | A fresh VPS with root SSH access |
-
-The 1 GB minimum supports Fluxo, one small low-traffic site, and one local database engine when at least 1 GB of swap is configured. Use 2 GB or more for a more comfortable small production server and at least 4 GB for Node.js builds, Redis, multiple databases, or several active sites. Site releases, databases, logs, uploads, and backups require capacity beyond the baseline; see the [complete requirements guide](https://fluxo.fabiotech.dev/docs/getting-started/requirements) for sizing details.
-
-Release-specific platform checks and limits are recorded in the [release evidence](scripts/ci/evidence/base-0.4.58-release.md).
-
----
+The minimum covers one small, low-traffic site and one local database. On a server with 1 GB of RAM, configure at least 1 GB of swap. Start with 2 GB of RAM or more for a small production server, and allow more memory and disk space for builds, multiple sites, and retained releases. See the [requirements guide](docs/getting-started/requirements.md) for workload sizing, network access, and firewall ports.
 
 ## Installation
 
-Run the following command on your server as **root**:
+Connect to the server over SSH and run the installer.
 
 ```bash
 curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash
 ```
 
-The script performs these tasks:
+The installer downloads the latest stable release, verifies its checksum and signed build provenance, and sets up Nginx, PHP, and the Fluxo service. It checks the dashboard before printing your first-login credentials. Current release assets are immutable.
 
-1. Validate Ubuntu, the server architecture, SSH, UFW, and any existing Fluxo installation
-2. Collect the Node.js, database, and Redis choices
-3. Download the Fluxo binary, verify its SHA256 checksum, and verify signed GitHub build provenance for attested releases
-4. Install Nginx, PHP 8.4, Certbot, Composer, WP-CLI, UFW, Fail2Ban, and Git
-5. Configure safe firewall defaults and the validated `fluxo` account; optionally enable key-only root SSH with `--harden-ssh`
-6. Install and start the `fluxo` systemd service
+### Choose optional components
 
-Pass flags to supply those choices in advance.
+The installer prompts for a database engine, Node.js, and Redis. You can set those choices with flags instead. This example selects MariaDB or MySQL, enables Redis, and skips Node.js setup.
 
 ```bash
-curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash -s -- --db-engine=mysql --redis --no-node
+curl -fsSL https://fluxo.fabiotech.dev/install.sh |
+  sudo bash -s -- --db-engine=mysql --redis --no-node
 ```
 
-### Choose optional runtimes
+Add `--python` for Python app tools, `--go` for Laravel Go, or `--rust` for Laravel Rust. You can also set up these runtimes later from **Runtime** in the dashboard. The installer saves your component choices for retries and upgrades. See the [installation guide](docs/getting-started/installation.md) for all flags and unattended setup.
 
-Add `--python` for Python app tools. On a fresh server, use `--go` for Laravel
-Go or `--rust` for Laravel Rust. You can also set up these runtimes later from
-the dashboard. Python uses Ubuntu's system interpreter and creates an isolated
-environment for each deployed site.
+### First login
 
-See [Installation](docs/getting-started/installation.md) for the complete
-flag reference, saved choices, and interrupted-installation steps.
-See [Laravel Go](docs/sites/laravel-go.md) and
-[Laravel Rust](docs/sites/laravel-rust.md) for project requirements and
-[Laravel features](docs/site-management/laravel-features.md) for the
-PHP, Go, and Rust support table.
+1. Open `https://SERVER_IP:9595`, replacing `SERVER_IP` with the server's IP address. The dashboard starts with a self-signed certificate.
+2. Choose an administrator username and enter the bootstrap token printed by the installer as the password.
+3. Download the credentials export when prompted and store it securely.
 
-The installer saves optional-component choices and reuses them on retries and upgrades. Explicit flags override saved choices; skipping a component does not remove an installed runtime. See [Installation](docs/getting-started/installation.md) for saved choices and [Existing Node.js toolchains](docs/getting-started/upgrade.md#existing-node-js-toolchains) for runtime preservation and repair.
+To use a trusted hostname for the dashboard, configure **Settings → General → Panel Domain**. The [first login guide](docs/getting-started/first-login.md) also covers recovering access to your account.
 
-Published binaries from `v0.4.10` onward include an attached GitHub build-provenance bundle. The installer verifies the expected repository, release tag, signing workflow, hosted runner, artifact digest, and transparency-log signature before executing the candidate. The bundle is fetched as a public release asset, so installation does not require a GitHub account or token. Its temporary GitHub CLI verifier is version-pinned with hashes embedded in the installer. The release workflow also pins every third-party Action and embeds the checked-in Node.js and Bun architecture hashes, npm integrity values for Corepack, pnpm, and Yarn, and exact Composer and WP-CLI baselines into each Fluxo release. Fluxo keeps Composer on the stable Composer 2 channel with a weekly maintenance job.
+If the dashboard does not open, check the service with `sudo systemctl status fluxo --no-pager` and review [dashboard firewall access](docs/getting-started/requirements.md#cloud-firewall).
 
-After installation, access the dashboard at:
+## Deploy your first site
 
-```
-https://SERVER_IP:9595
-```
+For an application you deploy from Git, create the site and review its first deployment in the dashboard.
 
-Replace `SERVER_IP` with your server address. The dashboard uses a self-signed TLS certificate; verify the address and accept the initial browser warning to proceed.
+1. Connect GitHub under **Settings → Source Control** if your repository requires access.
+2. Open **Sites → Add Site**, choose the application type, and enter the domain.
+3. Select the repository and branch. Attach a database if your application needs one.
+4. Set the application's environment variables, run **Deploy**, and check the deployment log.
+5. Point the site's DNS records to the server, configure HTTPS, and open the site.
 
-After signing in, you can connect a trusted hostname from **Settings → General → Panel Domain** using Let's Encrypt, an existing certificate, or a compatible cloned custom certificate. The direct IP address and port remain available as a recovery path.
-
-When a newer Fluxo release is published, the dashboard displays an informational banner with the installed and latest versions. Install panel releases with the installer from the server terminal after reviewing the release notes. PHP and Node.js runtime updates have separate reviewed workflows in the dashboard.
-
----
-
-## First Login
-
-Fluxo generates a unique admin token on first boot and displays it once when installation completes. Use it with your chosen username to log in; that username becomes the permanent administrator username.
-
-> Store the displayed token securely. A recovery copy remains in the root-only credentials file (`chmod 0600`) until you download and acknowledge the complete credentials TXT in the dashboard. Database and sudo passwords are generated by the daemon and stored encrypted; their only plaintext export is that one-time TXT.
-
-### Account Recovery
-
-If you forget the administrator username, retrieve it without changing the account or invalidating sessions:
-
-```bash
-sudo fluxo --show-admin-username
-```
-
-Change your password from the dashboard (Settings → Change Password). If you're locked out, generate a new token via the CLI:
-
-```bash
-sudo fluxo --reset-token
-```
-
-The reset command displays both the administrator username and the new token, and retains a root-only recovery copy. Before the first account is claimed, both commands report that you must choose a username during the initial login.
-
----
+See [site creation](docs/sites/index.md) for provisioning options and [deployment strategies](docs/deployments/index.md) for release behavior and rollback. If you're setting up WordPress without a Git repository, follow the [WordPress guide](docs/sites/wordpress.md).
 
 ## Upgrade
 
-Review the [upgrade guide](docs/getting-started/upgrade.md), back up applications and Fluxo data, and finish pending runtime maintenance before upgrading. Existing admitted bases use the normal installer:
+Review the [release notes](CHANGELOG.md), back up your applications and Fluxo data, and let active maintenance finish before updating. Stable installations receive stable releases.
 
-```bash
-curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash
-```
+### Update from the dashboard
 
-Installations that have not entered the base first follow [Upgrade an older installation](docs/operations/baseline-bridge.md). For a pinned release or interrupted operation, use the [matching tagged installer](docs/getting-started/installation.md#install-a-specific-release). Preserve the exact release, recovery evidence, and original options reported by that operation.
+On `v0.4.72` or later, open **Settings → System → Fluxo Updates** over HTTPS. Check for updates, review the release, and confirm the update with your current Fluxo password. The dashboard briefly disconnects during the restart and verifies the installed version after reconnecting.
 
-The installer snapshots the supported installation state and checks the running panel after replacement. PHP and Node.js maintenance use separate reviewed workflows. Read the upgrade guide for preservation, rollback limits, and verification rather than treating a binary replacement as application recovery.
+### Update over SSH
 
----
+Use the [standard installer](#installation) over SSH if your version predates dashboard updates or the dashboard directs you there. The installer reuses saved component choices, takes a rollback snapshot of supported Fluxo state, and verifies the updated panel.
 
-## What's Next
-
-Detailed guides for every workflow below are available in the **[Fluxo documentation](https://fluxo.fabiotech.dev/docs/)**.
-
-- **Create a site** — Laravel, WordPress, PHP, Python apps such as Django, Flask, and FastAPI, static HTML, or Node.js apps such as Next.js and Nuxt
-- **WordPress management** — WP-CLI, hardened Nginx defaults, browser-based admin setup, and an editable `wp-config.php`
-- **Deploy** — Git-based deployments with zero-downtime release symlinks enabled by default, persistent failure alerts, full error output, and one-click rollback
-- **Laravel features** — Scheduler, managed Queue Workers, Nightwatch, Horizon, maintenance mode, and optional Octane worker/proxy support for standard deployments
-- **SSL and panel domain** — Connect the panel or application domains using Let's Encrypt, custom certificates, or compatible certificate cloning
-- **Nginx vhosts** — Inspect and safely customize each site's complete virtual host with validation, rollback, and one-click restoration to Fluxo defaults
-- **Site Network** — Whole-site shared credentials, exact-path redirects and wildcard routing on managed vhosts
-- **Traffic Analytics** — Origin request, page and API reports with collection controls, retention and longer history ranges
-- **System controls** — Ubuntu security-update settings, restart-required status, the running kernel and explicitly confirmed manual restarts
-- **Nginx update awareness** — Daily/manual APT candidate discovery and SSH instructions; package installation stays under operator control
-- **Databases** — Manage MySQL/MariaDB and PostgreSQL databases and dedicated application users, with optional phpMyAdmin access for MySQL/MariaDB
-- **Off-server backups** — Schedule site-file and database backups to private Amazon S3 or Cloudflare R2 destinations
-- **Files** — Browse, upload, download, create, rename, and safely edit small text files inside each site's root
-- **Daemons** — Run persistent processes via systemd
-- **Cron jobs** — Schedule automated tasks
-- **Firewall** — Manage and verify Fluxo-owned UFW rules from the dashboard, with installer baseline rules protected from accidental deletion
-
----
-
-## Contributing
-
-Pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
----
+Some older installations need a one-time [legacy upgrade](docs/operations/baseline-bridge.md). If an update was interrupted, keep the original release and options for recovery. The [upgrade guide](docs/getting-started/upgrade.md) covers both update paths, preserved settings, and recovery.
 
 ## Development
 
-### Prerequisites
-
-- Go >= 1.26.3
-- Node.js 20.19 or newer, or Node.js 22.12 or newer
-
-### Build
+Fluxo runs as a Go daemon with an embedded Vue dashboard and a SQLite database. Use Go 1.26.3 or newer and npm with Node.js 20.19+ (20.x) or 22.12+. From the repository root, build the dashboard before compiling the daemon.
 
 ```bash
-cd ui && npm install && npm run build && cd .. && go build -o fluxo ./cmd/fluxo
+npm ci --prefix ui
+npm --prefix ui run build
+go build -o fluxo ./cmd/fluxo
+./fluxo
 ```
 
-### Frontend Dev Server
+The daemon serves the local dashboard over HTTPS on port `9595`. Run `npm --prefix ui run dev` to work on the frontend with Vite. The [development guide](docs/reference/development.md) covers testing and running the demo and documentation locally.
 
-```bash
-cd ui && npm install && npm run dev
-```
+### Repository layout
 
-### Frontend Typecheck
+| Path | Purpose |
+| --- | --- |
+| `cmd/fluxo/` | Daemon and command-line entry point |
+| `internal/` | Server, database, and service management |
+| `ui/` | Vue dashboard, shared routes, and frontend tests |
+| `demo/` | Interactive demo and simulated data |
+| `docs/` | User and developer documentation |
+| `install.sh` and `functions/` | Installer and public release endpoints |
 
-```bash
-cd ui && npx vue-tsc -b --noEmit
-```
+## Contributing
 
-### Release Tool Pins
+Pull requests are welcome. See the [contribution guide](CONTRIBUTING.md) for setup, coding conventions, and checks to run before opening a pull request.
 
-Before tagging a release that updates managed tooling or the temporary attestation verifier, change the exact versions and authenticated Composer hash in [`.github/release-tool-versions.conf`](.github/release-tool-versions.conf). The release workflow verifies every pinned artifact before building and publishes the selected versions and hash in `TOOLCHAIN-VERSIONS`.
+## License
 
-### Project structure
-
-See the [development guide](docs/reference/development.md) to run the demo and documentation locally.
-
-```
-demo/                        Interactive demo and simulated API
-docs/                        Documentation and VitePress configuration
-functions/                   Release metadata and installer redirects
-install.sh                   Installer source
-cmd/fluxo/main.go            Entrypoint
-internal/
-  config/                    Configuration
-  database/                  SQLite, models, migrations
-  server/                    HTTP handlers, WebSocket, JWT
-  services/                  Nginx, PHP, Git, SSL, firewall, databases, etc.
-  syscmd/                    Secure command runner
-ui/
-  src/
-    components/              Vue components
-    composables/             Shared composables
-```
-
----
-
-## Tech Stack
-
-| Component | Tech |
-|-----------|------|
-| Backend | Go 1.26.3 |
-| Database | SQLite (`modernc.org/sqlite`, CGo-free) |
-| Frontend | Vue 3, TypeScript, Vite, Tailwind v4 |
-| Real-time | WebSockets (`gorilla/websocket`) |
-| Auth | JWT (HS256) |
-| Profiling | pprof at `127.0.0.1:6060` |
+Copyright © 2026 Fottify Software Solutions. Fluxo is licensed under the [GNU Affero General Public License v3.0 only](LICENSE). Hosted applications and previously published releases retain their own license terms. See the [licensing guide](docs/reference/license.md) for details.
