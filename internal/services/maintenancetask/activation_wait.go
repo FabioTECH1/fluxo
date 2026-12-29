@@ -2,6 +2,7 @@ package maintenancetask
 
 import (
 	"context"
+	"fluxo/internal/installdiag"
 	"time"
 )
 
@@ -16,7 +17,7 @@ func WaitActivationAcknowledgements(ctx context.Context) error {
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return installdiag.At(ctx.Err(), "scheduler_setup", "scheduler_ack")
 		case <-time.After(time.Second):
 		}
 	}

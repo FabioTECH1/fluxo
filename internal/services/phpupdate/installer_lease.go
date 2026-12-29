@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fluxo/internal/installdiag"
 	"fmt"
 	"io"
 	"net/url"
@@ -300,7 +301,7 @@ func verifyInstallerCronDrain(ctx context.Context, verify, check, maintenance fu
 		waited = true
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("earlier cron jobs did not drain before the installer deadline: %w", ctx.Err())
+			return installdiag.At(fmt.Errorf("earlier cron jobs did not drain before the installer deadline: %w", ctx.Err()), "", "scheduler_wait")
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -309,7 +310,7 @@ func verifyInstallerCronDrain(ctx context.Context, verify, check, maintenance fu
 // Only read-only check workers may finish during an automatic installer retry.
 // Runtime callers still refuse this error; mutations, recovery generations and
 // barriers retain the ordinary explicit-maintenance refusal.
-var ErrInstallerChecksPending = errors.New("Finish PHP or Node.js checks and maintenance before upgrading Fluxo")
+var ErrInstallerChecksPending = installdiag.At(errors.New("Finish PHP or Node.js checks and maintenance before upgrading Fluxo"), "", "maintenance_active")
 
 func installerOnlyChecks(ctx context.Context, db *sql.DB, table string) (bool, error) {
 	if table != "php_update_operations" && table != "node_update_operations" {
@@ -383,7 +384,7 @@ func checkInstallerMaintenanceDatabase(ctx context.Context, db *sql.DB) error {
 				checksPending = true
 				continue
 			}
-			return errors.New("Finish PHP or Node.js checks and maintenance before upgrading Fluxo")
+			return installdiag.At(errors.New("Finish PHP or Node.js checks and maintenance before upgrading Fluxo"), "", "maintenance_active")
 		}
 	}
 	// All tables must be inspected before a read-only retry is admitted. A

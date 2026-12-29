@@ -16,7 +16,7 @@ import (
 // RefreshInstallerScheduler is called only by the installer under exclusive
 // lifecycle admission after the Scheduler and maintenance invocation checks.
 // The original refusal must identify an otherwise qualified stock cron or Cronie
-// daemon with a replaced PCRE2 mapping. No runtime caller receives this action.
+// daemon with replaced PCRE2 or paired libc6 images. Runtime callers cannot restart it.
 // The result reports whether a restart was attempted, even if it failed.
 func RefreshInstallerScheduler(ctx context.Context, refusal error, beforeRestart func() error, progress io.Writer) (bool, error) {
 	stale, ok := refusal.(*staleCronDaemonMapping)

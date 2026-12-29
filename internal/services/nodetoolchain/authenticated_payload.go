@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fluxo/internal/installdiag"
 	"fmt"
 	"hash"
 	"io"
@@ -113,7 +114,7 @@ func authenticateManagerPayloadsAt(ctx context.Context, progress ProgressFunc, t
 			})
 		})
 		if err != nil {
-			return fmt.Errorf("authenticate existing %s payload (retry assessment or explicitly repair the toolchain before updating): %w", component.name, err)
+			return installdiag.At(fmt.Errorf("authenticate existing %s payload (retry assessment or explicitly repair the toolchain before updating): %w", component.name, err), managerStep(component.name), "runtime_verify")
 		}
 	}
 	// Only the active defaults are assessed. Historical/project-selected cache
@@ -223,7 +224,7 @@ func withAuthenticatedPayload(ctx context.Context, client *http.Client, resource
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("official artifact download returned HTTP %d", resp.StatusCode)
+		return installdiag.HTTP(fmt.Errorf("official artifact download returned HTTP %d", resp.StatusCode), resp.StatusCode)
 	}
 	if resp.ContentLength > payloadDownloadLimit {
 		return errors.New("official artifact exceeds download size limit")
@@ -242,7 +243,7 @@ func withAuthenticatedPayload(ctx context.Context, client *http.Client, resource
 		return errors.New("official artifact exceeds download size limit")
 	}
 	if !bytes.Equal(h.Sum(nil), digest) {
-		return errors.New("official artifact digest does not match the Fluxo release pin")
+		return installdiag.At(errors.New("official artifact digest does not match the Fluxo release pin"), "", "checksum_mismatch")
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err

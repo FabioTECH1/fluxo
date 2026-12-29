@@ -21,7 +21,15 @@ STAGES = frozenset(('preflight', 'release', 'compatibility', 'repositories',
     'packages', 'security', 'binary', 'runtime', 'service', 'execution',
     'finalize', 'complete', 'cleanup'))
 ERRORS = frozenset(('installer_failed', 'preparation_required', 'interrupted', 'cleanup_failed'))
-DIAGNOSTIC_STEPS = frozenset(('unknown', 'release_download', 'release_checksum',
+DIAGNOSTIC_STEPS = frozenset((
+    'node_runtime', 'node_prerequisites', 'node_verify',
+    'corepack', 'pnpm', 'yarn',
+    'bun', 'python_prerequisites', 'python_venv',
+    'python_uv', 'go_toolchain', 'rust_toolchain',
+    'scheduler_lease', 'scheduler_verify', 'scheduler_complete',
+    'mariadb_install', 'postgres_install', 'php_cli',
+    'fail2ban_setup', 'ssh_setup',
+    'unknown', 'release_download', 'release_checksum',
     'release_provenance', 'compatibility', 'host_preflight', 'php_repository',
     'apt_indexes', 'package_install', 'composer_install', 'wp_cli_install',
     'node_admission', 'node_snapshot', 'node_toolchain', 'python_admission',
@@ -30,7 +38,23 @@ DIAGNOSTIC_STEPS = frozenset(('unknown', 'release_download', 'release_checksum',
     'package_guard', 'firewall_setup', 'database_install', 'redis_install',
     'host_configuration', 'upgrade_snapshot', 'managed_daemons',
     'installation_state', 'finalize'))
-DIAGNOSTIC_CAUSES = frozenset(('unknown', 'download_failed', 'dns_failed',
+DIAGNOSTIC_CAUSES = frozenset((
+    'health_connect', 'health_timeout', 'health_tls', 'health_http', 'health_response', 'service_inactive',
+    'scheduler_journal', 'scheduler_library', 'scheduler_inactive', 'scheduler_missing', 'scheduler_ambiguous',
+    'storage_full', 'access_denied', 'read_only',
+    'operation_timeout', 'maintenance_wait', 'maintenance_active',
+    'maintenance_check', 'lock_failed', 'lease_lost',
+    'scheduler_wait', 'scheduler_ack', 'scheduler_backend',
+    'scheduler_history', 'scheduler_admission', 'scheduler_verify_failed',
+    'scheduler_registration', 'ubuntu_evidence', 'execution_check',
+    'apt_indexes_failed', 'apt_download_failed', 'apt_install_failed',
+    'prerequisites_failed', 'registry_failed', 'external_conflict',
+    'runtime_setup', 'runtime_verify', 'ownership_failed',
+    'extract_failed', 'integrity_failed', 'state_failed',
+    'snapshot_failed', 'recovery_failed', 'offer_failed',
+    'version_check', 'service_start_failed', 'service_config_failed',
+    'panel_unhealthy', 'firewall_rule_failed', 'signature_failed',
+    'unknown', 'download_failed', 'dns_failed',
     'connection_failed', 'timeout', 'tls_failed', 'http_error', 'checksum_mismatch',
     'provenance_failed', 'compatibility_required', 'repository_setup_failed',
     'service_unhealthy', 'cleanup_failed', 'command_failed',
@@ -174,6 +198,57 @@ def report(args, identity):
     return result
 
 
+def capacity(value, thresholds, labels):
+    return labels[sum(value >= limit for limit in thresholds)]
+
+
+def failure_context(channel):
+    # Only fixed labels leave this function. Never source or execute os-release.
+    result = dict(channel=channel, os='unknown', arch='unknown',
+                  memory='unknown', disk='unknown')
+    try:
+        with open('/etc/os-release', encoding='ascii', errors='replace') as f:
+            release = dict(line.split('=', 1) for line in f.read(8192).splitlines() if '=' in line)
+        if release.get('ID', '').strip('"\'') == 'ubuntu':
+            result['os'] = {'22.04': 'ubuntu_22', '24.04': 'ubuntu_24',
+                            '26.04': 'ubuntu_26'}.get(release.get('VERSION_ID', '').strip('"\''), 'other')
+        elif release.get('ID'):
+            result['os'] = 'other'
+    except OSError:
+        pass
+    try:
+        result['arch'] = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(os.uname().machine, 'other')
+    except OSError:
+        pass
+    try:
+        with open('/proc/meminfo', encoding='ascii') as f:
+            match = re.search(r'^MemAvailable:\s+([0-9]+) kB$', f.read(8192), re.M)
+        if match:
+            result['memory'] = capacity(int(match[1]), (1<<20, 2<<20, 4<<20),
+                                        ('lt1', '1_2', '2_4', 'ge4'))
+    except (OSError, ValueError):
+        pass
+    try:
+        fs = os.statvfs('/')
+        result['disk'] = capacity(fs.f_bavail * fs.f_frsize, (1<<30, 5<<30, 10<<30, 20<<30),
+                                  ('lt1', '1_5', '5_10', '10_20', 'ge20'))
+    except OSError:
+        pass
+    return result
+
+
+def delivery(value, channel):
+    if value['outcome'] != 'failed' or not value.get('diagnostic'):
+        return value
+    if channel not in ('installer', 'dashboard'):
+        raise ValueError('invalid reporting channel')
+    try:
+        context = failure_context(channel)
+    except Exception:
+        return value  # Optional observation must never suppress a usable report.
+    return dict(value, schema=3, diagnostic=dict(value['diagnostic'], context=context))
+
+
 def send(value):
     # Imported after environment/FD cleanup. No environment proxy or credentials.
     import ssl
@@ -221,7 +296,7 @@ def detach(args, work=None):
         if work is not None:
             work(args)  # Test-only callable, unreachable through installer argv/env.
         else:
-            send(report(args, installation_id()))
+            send(delivery(report(args, installation_id()), 'installer'))
     except BaseException:
         pass
     finally:
@@ -248,11 +323,11 @@ if __name__ == '__main__':
                 # The worker bounds this process and has already released its locks.
                 args, detail = json.load(sys.stdin)
                 os.environ.clear()
-                send(panel_result(args, detail, installation_id()))
+                send(delivery(panel_result(args, detail, installation_id()), 'dashboard'))
             elif sys.argv[1:2] == ['--wait']:
                 # Older dashboard workers cannot accept a diagnostic handoff.
                 os.environ.clear()
-                send(report(sys.argv[2:], installation_id()))
+                send(delivery(report(sys.argv[2:], installation_id()), 'dashboard'))
             else:
                 detach(sys.argv[1:])
     except BaseException:

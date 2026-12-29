@@ -31,6 +31,57 @@ class Reports(unittest.TestCase):
         self.path=Path(self.temp.name)
     def identity(self,p=None):
         return m.installation_id(str(p or self.path/'reporting'),os.geteuid())
+    def test_failure_context_uses_only_fixed_categories(self):
+        report=m.report(BASE+['pnpm','registry_failed','1',''],self.identity())
+        import io
+        files={'/etc/os-release':'ID=ubuntu\nVERSION_ID="24.04"\nNAME=PRIVATE_CANARY',
+               '/proc/meminfo':'MemAvailable: 1048576 kB\nPRIVATE_CANARY'}
+        with mock.patch('builtins.open',side_effect=lambda path,**kw:io.StringIO(files[path])), \
+             mock.patch.object(m.os,'statvfs',return_value=mock.Mock(f_bavail=5<<18,f_frsize=4096)), \
+             mock.patch.object(m.os,'uname',return_value=mock.Mock(machine='aarch64',nodename='PRIVATE_CANARY')):
+            result=m.delivery(report,'installer')
+        self.assertEqual(result['schema'],3)
+        self.assertEqual(result['diagnostic']['context'],dict(channel='installer',os='ubuntu_24',arch='arm64',memory='1_2',disk='5_10'))
+        self.assertNotIn('PRIVATE_CANARY',json.dumps(result))
+        self.assertLess(len(json.dumps(result)),2048)
+        self.assertNotIn('context',report['diagnostic'])
+        with self.assertRaises(ValueError):m.delivery(report,'PRIVATE_CANARY')
+        with mock.patch.object(m,'failure_context',side_effect=OSError):
+            self.assertIs(report,m.delivery(report,'dashboard'))
+
+    def test_success_and_unchanged_never_probe_environment(self):
+        with mock.patch.object(m,'failure_context') as probe:
+            for outcome in ('success','unchanged'):
+                result=m.report(['existing','verify',outcome,'0.4.74','0.4.74','0.4.74','complete','','0','finalize','unknown','',''],self.identity())
+                self.assertIs(m.delivery(result,'installer'),result)
+                self.assertEqual(result['schema'],2)
+                self.assertIsNone(result['diagnostic'])
+            probe.assert_not_called()
+
+    def test_damaged_panel_detail_keeps_safe_fallback(self):
+        base=BASE+['unknown','unknown','','']
+        for detail in ('execution|installer_failed|scheduler_verify|PRIVATE_CANARY|1|','PRIVATE_CANARY'):
+            result=m.delivery(m.panel_result(base,detail,self.identity()),'dashboard')
+            self.assertEqual(result['diagnostic']['cause'],'unknown')
+            self.assertEqual(result['diagnostic']['context']['channel'],'dashboard')
+            self.assertNotIn('PRIVATE_CANARY',json.dumps(result))
+
+    def test_cli_handoff_uses_no_command_output_and_clears_result(self):
+        for result,expected in [('pnpm|http_error|502','pnpm http_error 1 502'),
+                                ('PRIVATE_CANARY|PRIVATE_CANARY|500PRIVATE_CANARY','unknown unknown 1')]:
+            (self.path/'result').write_text(result+'\n')
+            cmd=HELPERS+"""
+set -eu
+installer_report_open
+INSTALLER_REPORT_DIR=$1
+installer_report_context runtime node_toolchain
+installer_report_helper_failure 1 command_failed
+test ! -e "$1/result"
+installer_report_freeze
+echo "$INSTALLER_REPORT_STEP $INSTALLER_REPORT_CAUSE $INSTALLER_REPORT_TOOL_EXIT $INSTALLER_REPORT_HTTP_STATUS"
+"""
+            self.assertEqual(subprocess.check_output(['bash','-c',cmd,'test',str(self.path)],text=True).strip(),expected)
+
     def test_random_stable_protected_id_not_machine_identity(self):
         a=self.identity();self.assertRegex(a,m.UUID);self.assertEqual(a,self.identity())
         self.assertEqual(stat.S_IMODE((self.path/'reporting/id').stat().st_mode),0o600)
@@ -184,6 +235,15 @@ r.detach([],hang)
         self.assertEqual((failed['operation'],failed['outcome'],failed['stage'],failed['exit_code']),('verify','failed','execution',1))
         self.assertIsNone(failed['installed_version'])
         self.assertEqual(failed['diagnostic'],{'step':'scheduler_setup','cause':'command_failed','tool_exit_code':1,'http_status':None})
+    def test_early_success_consumes_piped_script_without_executing_tail(self):
+        marker = 'trap cleanup_installer EXIT'
+        prefix = (ROOT/'install.sh').read_text().split(marker, 1)[0] + marker
+        script = self.path/'piped.sh'
+        script.write_text(prefix + '\ncleanup_installer true\necho Unexpected\n' + '# padding\n'*50000)
+        result = subprocess.run(['bash','-o','pipefail','-c','cat "$1" | bash -s --','_',str(script)],
+                                text=True,capture_output=True,timeout=8)
+        self.assertEqual((result.returncode,result.stdout,result.stderr),(0,'',''))
+
     def test_signal_reporting_preserves_original_process_and_cleanup_status(self):
         current=(ROOT/'install.sh').read_text()
         baseline=subprocess.check_output(['git','show','5b242621bdc60370b2a449f900f854387fe3e19e:install.sh'],cwd=ROOT,text=True)

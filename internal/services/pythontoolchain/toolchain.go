@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fluxo/internal/installdiag"
 	"fmt"
 	"io"
 	"net/http"
@@ -122,13 +123,17 @@ func install(ctx context.Context, lifecycle *packages.APTLifecycle, verifyInstal
 		return before, fmt.Errorf("Python %s is not supported; Python %s or newer is required. Existing Python was left unchanged", before.Version, MinimumPythonVersion)
 	}
 	if err := installPrerequisites(ctx, lifecycle, verifyInstaller); err != nil {
-		return Inspect(ctx), err
+		return Inspect(ctx), installdiag.At(err, "python_prerequisites", "prerequisites_failed")
 	}
 	if err := ensureUV(ctx); err != nil {
-		return Inspect(ctx), err
+		return Inspect(ctx), installdiag.At(err, "python_uv", "runtime_setup")
+	}
+	// Root can run a tool inside a private directory even when deployments cannot.
+	if _, err := syscmd.RunApplicationProbe(ctx, 30*time.Second, "fluxo", "/", "uv", "--version"); err != nil {
+		return Inspect(ctx), installdiag.At(fmt.Errorf("verify uv as the fluxo user: %w", err), "python_uv", "runtime_verify")
 	}
 	if err := validateVenvAsFluxo(ctx); err != nil {
-		return Inspect(ctx), err
+		return Inspect(ctx), installdiag.At(err, "python_venv", "runtime_verify")
 	}
 	status := Inspect(ctx)
 	if !status.ToolchainReady {
@@ -230,7 +235,7 @@ func installUV(ctx context.Context) error {
 		link := filepath.Join("/usr/local/bin", name)
 		current, err := filepath.EvalSymlinks(link)
 		if err == nil && !pathWithin(current, managedRoot) {
-			return fmt.Errorf("%s is managed outside Fluxo at %s", name, current)
+			return installdiag.At(fmt.Errorf("%s is managed outside Fluxo at %s", name, current), "", "external_conflict")
 		}
 		if err != nil && !os.IsNotExist(err) {
 			return err
@@ -243,7 +248,7 @@ func installUV(ctx context.Context) error {
 	defer os.RemoveAll(tempDir)
 	archivePath := filepath.Join(tempDir, archiveName)
 	if err := download(ctx, url, archivePath); err != nil {
-		return fmt.Errorf("download uv %s: %w", version, err)
+		return installdiag.At(fmt.Errorf("download uv %s: %w", version, err), "", "download_failed")
 	}
 	if err := verifySHA256(archivePath, wantHash); err != nil {
 		return fmt.Errorf("verify uv %s: %w", version, err)
@@ -334,7 +339,7 @@ func download(ctx context.Context, url, destination string) error {
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
-			lastErr = fmt.Errorf("unexpected HTTP status %s", resp.Status)
+			lastErr = installdiag.HTTP(fmt.Errorf("unexpected HTTP status %s", resp.Status), resp.StatusCode)
 			resp.Body.Close()
 			continue
 		}
@@ -369,7 +374,7 @@ func verifySHA256(path, want string) error {
 	}
 	got := hex.EncodeToString(hash.Sum(nil))
 	if !strings.EqualFold(got, want) {
-		return fmt.Errorf("SHA-256 mismatch: got %s", got)
+		return installdiag.At(fmt.Errorf("SHA-256 mismatch: got %s", got), "", "checksum_mismatch")
 	}
 	return nil
 }

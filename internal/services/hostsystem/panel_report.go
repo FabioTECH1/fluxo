@@ -44,7 +44,10 @@ func (r *panelReport) commandFailure(h *Host, script string, err error) {
 		r.code = "interrupted"
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		r.cause = "timeout"
+		r.cause = "operation_timeout"
+		if r.stage == "release" {
+			r.cause = "timeout"
+		}
 	}
 	// The file is optional and only exists inside this attempt's private stage.
 	// The shared reporter validates each field before accepting the classification.

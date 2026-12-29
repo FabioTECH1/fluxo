@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fluxo/internal/installdiag"
 	"fmt"
 	"io"
 	"net/http"
@@ -81,7 +82,7 @@ func fetch(ctx context.Context, url string, out io.Writer, max int64) error {
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || response.ContentLength > max {
-		return fmt.Errorf("Rust distribution download unavailable (%d)", response.StatusCode)
+		return installdiag.HTTP(fmt.Errorf("Rust distribution download unavailable (%d)", response.StatusCode), response.StatusCode)
 	}
 	n, err := io.Copy(out, io.LimitReader(response.Body, max+1))
 	if err != nil || n > max {
@@ -635,7 +636,7 @@ func installComponent(ctx context.Context, stage string, distribution Distributi
 		return err
 	}
 	if hex.EncodeToString(digest.Sum(nil)) != component.SHA256 {
-		return errors.New("Rust archive checksum does not match the signed manifest")
+		return installdiag.At(errors.New("Rust archive checksum does not match the signed manifest"), "", "checksum_mismatch")
 	}
 	var signature bytes.Buffer
 	if err := fetch(ctx, component.URL+".asc", &signature, 16<<10); err != nil {

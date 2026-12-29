@@ -28,10 +28,10 @@ Fluxo recognizes specific unchanged Ubuntu maintenance files. If setup stops,
 review your cron files and configure the scheduler you intend to use before retrying.
 Keep any custom jobs you need.
 
-If a package update replaces the PCRE2 library while cron is running, Fluxo waits
-for active jobs to finish. It can restart a verified, idle Ubuntu cron or Cronie service
-and check it again. If Fluxo can't verify the service, review the first error before
-you change the server.
+Cron can keep using old files after a package update. If Ubuntu replaces
+PCRE2 or both the C library and its loader, Fluxo waits for active jobs to
+finish. It can restart a verified, idle cron or Cronie service and check the
+new process. If setup stops, review the first error before changing the server.
 
 If Fluxo can't verify a systemd package, check the first error. If the Ubuntu
 indexes are out of date, run `sudo apt update` and check for repository errors.

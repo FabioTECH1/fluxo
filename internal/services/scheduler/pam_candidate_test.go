@@ -296,3 +296,52 @@ func TestPAMCandidateOnlyReviewedPCRE2IsRestartable(t *testing.T) {
 		t.Fatalf("replacement without a vendor payload was accepted: %#v", err)
 	}
 }
+
+func TestPAMCandidateReplacedLibcRequiresAuthenticatedPair(t *testing.T) {
+	a, err := nativePAMArchitecture()
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := filepath.Join("/usr/lib", a.triplet)
+	libc := filepath.Join(dir, "libc.so.6")
+	loader := filepath.Join(dir, filepath.Base(a.interpreter))
+	pcre := filepath.Join(dir, "libpcre2-8.so.0.14.0")
+	inspection := &pamCandidateInspection{
+		resolutions: map[string]string{"libc.so.6": libc, filepath.Base(loader): loader, "libpcre2-8.so.0": pcre},
+		payload:     map[string]pamCandidatePayload{libc: {Package: "libc6"}, loader: {Package: "libc6"}, pcre: {Package: "libpcre2-8-0"}},
+		observed:    map[string]pamCandidateObservation{libc: {Ino: 1001}, loader: {Ino: 1002}},
+		report:      pamCandidateReport{Dependencies: map[string][]string{libc: {loader}, loader: nil}},
+	}
+	mapping := func(path, inode string) string {
+		return "7f000000-7f001000 r-xp 00000000 08:13 " + inode + " " + path + " (deleted)\n"
+	}
+	first, second := mapping(libc, "345"), mapping(loader, "346")
+	pair := first + second
+	check := func(profile, maps string, reviewed bool) staleCronDaemonMapping {
+		t.Helper()
+		err := inspection.verifyDaemonExecutableMappings([]byte(maps), profile)
+		stale, ok := err.(*staleCronDaemonMapping)
+		if !ok || stale.reviewed != reviewed {
+			t.Fatalf("profile %s, mappings %q: %#v", profile, maps, err)
+		}
+		return *stale
+	}
+	const profile = resoluteCronCandidateID
+	good := check(profile, pair, true)
+	if good == check(profile, mapping(libc, "347")+second, true) {
+		t.Fatal("recheck lost mapping identity")
+	}
+	check(profile, mapping(filepath.Join(dir, "libpcre2-8.so.0.11.2"), "300")+pair, true)
+	check("unknown", pair, false)
+	for _, bad := range []string{first, second, pair + first, pair + second, pair + mapping("/opt/unknown", "123"), mapping(libc, "0") + second, mapping(libc, "1001") + second, first + mapping(loader, "x"), mapping("/lib/libc.so.6", "345") + second} {
+		check(profile, bad, false)
+	}
+	delete(inspection.report.Dependencies, loader)
+	check(profile, pair, false)
+	inspection.report.Dependencies[loader] = nil
+	inspection.payload[libc] = pamCandidatePayload{Package: "foreign"}
+	check(profile, pair, false)
+	inspection.payload[libc] = pamCandidatePayload{Package: "libc6"}
+	delete(inspection.resolutions, "libc.so.6")
+	check(profile, pair, false)
+}

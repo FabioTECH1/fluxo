@@ -189,6 +189,13 @@ func executionMetadata(args []string) bool {
 			os.Exit(1)
 		}
 		if err != nil {
+			if args[1] == "install" || args[1] == "install-complete" {
+				step := "scheduler_setup"
+				if args[1] == "install-complete" {
+					step = "scheduler_complete"
+				}
+				reportInstallerFailure(err, step, "scheduler_registration")
+			}
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fluxo/internal/installdiag"
 	"fmt"
 	"go/version"
 	"io"
@@ -81,7 +82,7 @@ func get(ctx context.Context, address string, timeout time.Duration) (*http.Resp
 	}
 	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
-		return nil, fmt.Errorf("official Go download returned HTTP %d", res.StatusCode)
+		return nil, installdiag.HTTP(fmt.Errorf("official Go download returned HTTP %d", res.StatusCode), res.StatusCode)
 	}
 	return res, nil
 }

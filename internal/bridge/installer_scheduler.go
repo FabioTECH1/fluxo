@@ -204,7 +204,7 @@ func installSchedulerPolicyOnce(ctx context.Context, dataDir, version string, co
 		return e
 	}
 	if complete && !pending {
-		// A fresh install can replace PCRE2 while installing PHP, after
+		// A fresh install can replace PCRE2 or libc6 after
 		// cron started. No upgrade lease ran on this path. Only a fully
 		// inspected stale provider can request a restart, and only once.
 		err = scheduler.WaitInstallerLoaderAcknowledgements(ctx)

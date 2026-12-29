@@ -168,6 +168,7 @@ normalStartup:
 	}
 	if err := preflightExecutionCommand(os.Args[1:]); err != nil {
 		reportCommandError(os.Args[1:], err)
+		reportInstallerFailure(err, "", "execution_check")
 		os.Exit(1)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "server-reboot-execute" {
@@ -398,6 +399,7 @@ normalStartup:
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			reportInstallerFailure(err, "scheduler_verify", "scheduler_verify_failed")
 			os.Exit(1)
 		}
 		return
@@ -513,6 +515,7 @@ normalStartup:
 		}
 		if err := phpupdate.HoldInstallerLease(os.Getenv("FLUXO_DATA_DIR"), parent, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			reportInstallerFailure(err, "scheduler_lease", "scheduler_admission")
 			os.Exit(1)
 		}
 		return
@@ -607,9 +610,19 @@ normalStartup:
 		}
 		return
 	}
+	// The installer may inherit a private umask (including through sudo-rs).
+	// Shared tool executables must remain traversable by the deployment user.
+	// Limit this to the dedicated install process, never the daemon or caller.
+	if len(os.Args) >= 3 && os.Args[2] == "install" {
+		switch os.Args[1] {
+		case "node-toolchain", "python-toolchain", "go-toolchain", "rust-toolchain":
+			syscall.Umask(0022)
+		}
+	}
 	if len(os.Args) > 1 && os.Args[1] == "rust-toolchain" {
 		if err := installRustToolchain(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			reportInstallerFailure(err, "rust_toolchain", "runtime_setup")
 			os.Exit(1)
 		}
 		return
@@ -617,6 +630,7 @@ normalStartup:
 	if len(os.Args) > 1 && os.Args[1] == "go-toolchain" {
 		if err := installGoToolchain(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			reportInstallerFailure(err, "go_toolchain", "runtime_setup")
 			os.Exit(1)
 		}
 		return
@@ -634,6 +648,7 @@ normalStartup:
 		dataDirs, err := nodeToolchainDataDirs()
 		if err != nil {
 			terminal.Println(os.Stderr, terminal.Error, err)
+			reportInstallerFailure(err, "node_admission", "state_failed")
 			os.Exit(1)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -641,12 +656,14 @@ normalStartup:
 		if installerLease != "" {
 			if err := scheduler.VerifyInstallerLease(ctx, installerLease); err != nil {
 				terminal.Println(os.Stderr, terminal.Error, err)
+				reportInstallerFailure(err, "node_admission", "scheduler_admission")
 				os.Exit(1)
 			}
 		} else {
 			lease, err := packages.Lifecycle(ctx, false)
 			if err != nil {
 				terminal.Println(os.Stderr, terminal.Error, err)
+				reportInstallerFailure(err, "node_admission", "lock_failed")
 				os.Exit(1)
 			}
 			defer lease()
@@ -664,10 +681,12 @@ normalStartup:
 				}
 				if err = check(ctx, dataDir); err != nil {
 					terminal.Println(os.Stderr, terminal.Error, err)
+					reportInstallerFailure(err, "node_admission", "maintenance_check")
 					os.Exit(1)
 				}
 			} else if !os.IsNotExist(err) {
 				terminal.Println(os.Stderr, terminal.Error, err)
+				reportInstallerFailure(err, "node_admission", "state_failed")
 				os.Exit(1)
 			}
 		}
@@ -680,6 +699,7 @@ normalStartup:
 		})
 		if err != nil {
 			terminal.Println(os.Stderr, terminal.Error, "Node.js toolchain check failed:", err)
+			reportInstallerFailure(err, "node_toolchain", "runtime_setup")
 			os.Exit(1)
 		}
 		terminal.Printf(os.Stdout, terminal.Success, "Node.js toolchain ready: Node.js %s, npm %s, pnpm %s, Yarn %s, Corepack %s, Bun %s\n",
@@ -700,9 +720,14 @@ normalStartup:
 		status, err := installPythonToolchain(ctx)
 		if err != nil {
 			terminal.Println(os.Stderr, terminal.Error, "Python application support installation failed:", err)
+			reportInstallerFailure(err, "python_toolchain", "runtime_setup")
 			os.Exit(1)
 		}
-		terminal.Printf(os.Stdout, terminal.Success, "Python application support ready: Python %s, pip %s, uv %s\n", status.Version, status.Pip, status.UV)
+		pip := "pip in virtual environments"
+		if status.Pip != "" {
+			pip = "pip " + status.Pip
+		}
+		terminal.Printf(os.Stdout, terminal.Success, "Python application support ready: Python %s, %s, uv %s\n", status.Version, pip, status.UV)
 		return
 	}
 

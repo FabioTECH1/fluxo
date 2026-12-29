@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fluxo/internal/installdiag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,7 +85,7 @@ func acquireFile(ctx context.Context, path string, shared bool) (*os.File, error
 		select {
 		case <-ctx.Done():
 			f.Close()
-			return nil, fmt.Errorf("wait for maintenance lock: %w", ctx.Err())
+			return nil, installdiag.At(fmt.Errorf("wait for maintenance lock: %w", ctx.Err()), "", "maintenance_wait")
 		case <-time.After(250 * time.Millisecond):
 		}
 	}

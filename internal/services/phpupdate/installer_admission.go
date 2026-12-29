@@ -3,6 +3,7 @@ package phpupdate
 import (
 	"context"
 	"errors"
+	"fluxo/internal/installdiag"
 	"fmt"
 	"log"
 	"time"
@@ -18,7 +19,7 @@ func retryInstallerLeaseAdmission(waitCtx context.Context, parentAlive func() bo
 	announced := false
 	for {
 		if err := waitCtx.Err(); err != nil {
-			return nil, "", fmt.Errorf("waiting for Scheduler launch admission: %w", err)
+			return nil, "", installdiag.At(fmt.Errorf("waiting for Scheduler launch admission: %w", err), "", "scheduler_wait")
 		}
 		if !parentAlive() {
 			return nil, "", errors.New("Installer exited while waiting for maintenance access; no upgrade lease was created")
@@ -29,7 +30,7 @@ func retryInstallerLeaseAdmission(waitCtx context.Context, parentAlive func() bo
 		}
 		if err := waitCtx.Err(); err != nil {
 			release()
-			return nil, "", fmt.Errorf("waiting for Scheduler launch admission: %w", err)
+			return nil, "", installdiag.At(fmt.Errorf("waiting for Scheduler launch admission: %w", err), "", "scheduler_wait")
 		}
 		if !parentAlive() {
 			release()
@@ -56,7 +57,7 @@ func retryInstallerLeaseAdmission(waitCtx context.Context, parentAlive func() bo
 		}
 		// No lifecycle, package, journal or database gate crosses this pause.
 		if err := pause(waitCtx); err != nil {
-			return nil, "", fmt.Errorf("waiting for Scheduler launch admission: %w", err)
+			return nil, "", installdiag.At(fmt.Errorf("waiting for Scheduler launch admission: %w", err), "", "scheduler_wait")
 		}
 	}
 }

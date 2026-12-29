@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fluxo/internal/installdiag"
 	"fmt"
 	"io"
 	"net"
@@ -185,7 +186,7 @@ func InstallWithProgress(ctx context.Context, progress ProgressFunc) (Status, er
 	reportProgress(progress, "Waiting for exclusive access to the Node.js toolchain...")
 	releaseLock, err := acquireToolchainLock(ctx)
 	if err != nil {
-		return Inspect(ctx), err
+		return Inspect(ctx), installdiag.At(err, "node_toolchain", "lock_failed")
 	}
 	defer releaseLock()
 
@@ -193,20 +194,20 @@ func InstallWithProgress(ctx context.Context, progress ProgressFunc) (Status, er
 		return Inspect(ctx), fmt.Errorf("the fluxo system user must exist before installing the Node.js toolchain: %w", err)
 	}
 	if err := ensurePrerequisites(ctx, progress); err != nil {
-		return Inspect(ctx), err
+		return Inspect(ctx), installdiag.At(err, "node_prerequisites", "prerequisites_failed")
 	}
 	reportProgress(progress, "Checking for an interrupted Node.js installation...")
 	if err := recoverAbandonedInstallSnapshots(ctx); err != nil {
-		return Inspect(ctx), err
+		return Inspect(ctx), installdiag.At(err, "node_snapshot", "recovery_failed")
 	}
 	state, err := loadManagedState()
 	if err != nil {
-		return Status{}, err
+		return Status{}, installdiag.At(err, "node_toolchain", "state_failed")
 	}
 	reportProgress(progress, "Creating the Node.js toolchain rollback snapshot...")
 	snapshot, err := createInstallSnapshot(ctx)
 	if err != nil {
-		return Inspect(ctx), err
+		return Inspect(ctx), installdiag.At(err, "node_snapshot", "snapshot_failed")
 	}
 	committed := false
 	defer func() {
@@ -229,25 +230,25 @@ func InstallWithProgress(ctx context.Context, progress ProgressFunc) (Status, er
 	// preservation assessment must authenticate the resulting payload afresh.
 	state.Integrity = nil
 	if err := saveManagedState(state); err != nil {
-		return rollback(err)
+		return rollback(installdiag.At(err, "node_toolchain", "state_failed"))
 	}
 	if err := ensureNode(ctx, &state, progress); err != nil {
-		return rollback(err)
+		return rollback(installdiag.At(err, "node_runtime", "runtime_setup"))
 	}
 	if err := ensureCorepackPackageManagers(ctx, &state, progress); err != nil {
-		return rollback(err)
+		return rollback(installdiag.At(err, "corepack", "runtime_setup"))
 	}
 	if err := ensureBun(ctx, &state, progress); err != nil {
-		return rollback(err)
+		return rollback(installdiag.At(err, "bun", "runtime_setup"))
 	}
 	if err := validateManagedToolchain(ctx, state); err != nil {
-		return rollback(err)
+		return rollback(installdiag.At(err, "node_verify", "runtime_verify"))
 	}
 
 	reportProgress(progress, "Verifying the complete Node.js toolchain...")
 	status := Inspect(ctx)
 	if !status.ToolchainReady {
-		return rollback(fmt.Errorf("Node.js toolchain installation is incomplete: missing %s", strings.Join(status.Missing, ", ")))
+		return rollback(installdiag.At(fmt.Errorf("Node.js toolchain installation is incomplete: missing %s", strings.Join(status.Missing, ", ")), "node_verify", "runtime_verify"))
 	}
 	committed = true
 	return status, nil
@@ -261,7 +262,7 @@ func reportProgress(progress ProgressFunc, format string, args ...any) {
 
 func validateManagedToolchain(ctx context.Context, state managedState) error {
 	if err := validateManagedOwnership(state); err != nil {
-		return err
+		return installdiag.At(err, "", "ownership_failed")
 	}
 	return validateManagedExecutables(ctx)
 }
@@ -813,7 +814,7 @@ func ensurePrerequisitesWithCommands(ctx context.Context, progress ProgressFunc,
 	if _, err := runWithProgressHeartbeat(progress, "System package refresh", heartbeatInterval, func() (string, error) {
 		return runEnv(ctx, packageCommandTimeout, aptEnvironment, "apt-get", updateArgs...)
 	}); err != nil {
-		return fmt.Errorf("update package lists for Node.js prerequisites: %w", err)
+		return installdiag.At(fmt.Errorf("update package lists for Node.js prerequisites: %w", err), "node_prerequisites", "apt_indexes_failed")
 	}
 
 	reportProgress(progress, "Installing Node.js system prerequisites: %s...", strings.Join(missing, ", "))
@@ -822,7 +823,7 @@ func ensurePrerequisitesWithCommands(ctx context.Context, progress ProgressFunc,
 	if _, err := runWithProgressHeartbeat(progress, "Node.js prerequisite installation", heartbeatInterval, func() (string, error) {
 		return runEnv(ctx, packageCommandTimeout, aptEnvironment, "apt-get", installArgs...)
 	}); err != nil {
-		return fmt.Errorf("install Node.js prerequisites: %w", err)
+		return installdiag.At(fmt.Errorf("install Node.js prerequisites: %w", err), "node_prerequisites", "apt_install_failed")
 	}
 
 	reportProgress(progress, "Node.js system prerequisites installed successfully.")
@@ -915,14 +916,14 @@ func ensureNode(ctx context.Context, state *managedState, progress ProgressFunc)
 	installedVersion := commandVersion(ctx, "node")
 	if !versionAtLeast(installedVersion, MinimumNodeVersion) {
 		path, _ := exec.LookPath("node")
-		return fmt.Errorf("Node.js %s at %s takes precedence over Fluxo's managed LTS release; upgrade or remove that external installation", installedVersion, path)
+		return installdiag.At(fmt.Errorf("Node.js %s at %s takes precedence over Fluxo's managed LTS release; upgrade or remove that external installation", installedVersion, path), "node_runtime", "external_conflict")
 	}
 	if pinnedVersion != "" && !versionsEqual(installedVersion, pinnedVersion) {
 		path, _ := exec.LookPath("node")
-		return fmt.Errorf("Node.js %s at %s takes precedence over Fluxo's pinned managed release %s; remove or relocate that external installation", installedVersion, path, pinnedVersion)
+		return installdiag.At(fmt.Errorf("Node.js %s at %s takes precedence over Fluxo's pinned managed release %s; remove or relocate that external installation", installedVersion, path, pinnedVersion), "node_runtime", "external_conflict")
 	}
 	if commandVersion(ctx, "npm") == "" {
-		return fmt.Errorf("npm is unavailable after installing the Fluxo-managed Node.js LTS release")
+		return installdiag.At(fmt.Errorf("npm is unavailable after installing the Fluxo-managed Node.js LTS release"), "node_runtime", "runtime_verify")
 	}
 	return nil
 }
@@ -970,7 +971,7 @@ func installOfficialNodeLTS(ctx context.Context, progress ProgressFunc) error {
 	archivePath := filepath.Join(tempDir, filename)
 	reportProgress(progress, "Downloading Node.js %s for linux-%s...", version, arch)
 	if err := downloadFileWithProgress(ctx, baseURL+"/"+filename, archivePath, 150<<20, progress, "Node.js"); err != nil {
-		return fmt.Errorf("download Node.js: %w", err)
+		return installdiag.At(fmt.Errorf("download Node.js: %w", err), "node_runtime", "download_failed")
 	}
 	reportProgress(progress, "Verifying the Node.js download...")
 	if err := verifyFileChecksum(archivePath, expectedChecksum); err != nil {
@@ -995,7 +996,7 @@ func installOfficialNodeLTS(ctx context.Context, progress ProgressFunc) error {
 	defer os.RemoveAll(stagingRoot)
 	reportProgress(progress, "Installing Node.js %s...", version)
 	if _, err := syscmd.Run(ctx, 2*time.Minute, "tar", "--extract", "--xz", "--file", archivePath, "--directory", stagingRoot, "--no-same-owner"); err != nil {
-		return fmt.Errorf("extract Node.js: %w", err)
+		return installdiag.At(fmt.Errorf("extract Node.js: %w", err), "node_runtime", "extract_failed")
 	}
 
 	rootName := strings.TrimSuffix(filename, ".tar.xz")
@@ -1128,7 +1129,7 @@ func ensureCorepackPackageManagers(ctx context.Context, state *managedState, pro
 	} {
 		reportProgress(progress, "Verifying %s with the npm registry...", check.name)
 		if err := verifyNPMIntegrity(ctx, npmPath, check.name, check.spec, check.integrity, progress); err != nil {
-			return err
+			return installdiag.At(err, managerStep(check.name), "registry_failed")
 		}
 	}
 	corepackSpec := pinnedPackageSpec("corepack", corepackVersion, "latest")
@@ -1136,7 +1137,7 @@ func ensureCorepackPackageManagers(ctx context.Context, state *managedState, pro
 	if _, err := runRegistryCommandWithRetry(ctx, progress, "Corepack", func() (string, error) {
 		return syscmd.Run(ctx, 2*time.Minute, npmPath, "install", "--global", "--prefix", managedRoot, corepackSpec)
 	}); err != nil {
-		return fmt.Errorf("install Corepack: %w", err)
+		return installdiag.At(fmt.Errorf("install Corepack: %w", err), "corepack", "registry_failed")
 	}
 	state.Corepack = true
 	if err := saveManagedState(*state); err != nil {
@@ -1151,32 +1152,32 @@ func ensureCorepackPackageManagers(ctx context.Context, state *managedState, pro
 	managedCorepack := filepath.Join(managedRoot, "bin", "corepack")
 	if currentVersion := commandVersion(ctx, "corepack"); corepackVersion != "" && !versionsEqual(currentVersion, corepackVersion) {
 		path, _ := exec.LookPath("corepack")
-		return fmt.Errorf("Corepack %s at %s takes precedence over Fluxo's pinned managed release %s; remove or relocate that external installation", currentVersion, path, corepackVersion)
+		return installdiag.At(fmt.Errorf("Corepack %s at %s takes precedence over Fluxo's pinned managed release %s; remove or relocate that external installation", currentVersion, path, corepackVersion), "corepack", "external_conflict")
 	}
 	pnpmSpec := pinnedPackageSpec("pnpm", pnpmVersion, "latest")
 	reportProgress(progress, "Preparing pnpm %s...", versionForProgress(pnpmVersion))
 	if _, err := runRegistryCommandWithRetry(ctx, progress, "pnpm", func() (string, error) {
 		return syscmd.RunAsUserInDir(ctx, 2*time.Minute, "fluxo", fluxoHome, managedCorepack, "install", "--global", pnpmSpec)
 	}); err != nil {
-		return fmt.Errorf("prepare pnpm: %w", err)
+		return installdiag.At(fmt.Errorf("prepare pnpm: %w", err), "pnpm", "registry_failed")
 	}
 	yarnSpec := pinnedPackageSpec("yarn", yarnVersion, "stable")
 	reportProgress(progress, "Preparing Yarn %s...", versionForProgress(yarnVersion))
 	if _, err := runRegistryCommandWithRetry(ctx, progress, "Yarn", func() (string, error) {
 		return syscmd.RunAsUserInDir(ctx, 2*time.Minute, "fluxo", fluxoHome, managedCorepack, "install", "--global", yarnSpec)
 	}); err != nil {
-		return fmt.Errorf("prepare Yarn: %w", err)
+		return installdiag.At(fmt.Errorf("prepare Yarn: %w", err), "yarn", "registry_failed")
 	}
 	installedPNPM := packageManagerVersion(ctx, "pnpm")
 	installedYarn := packageManagerVersion(ctx, "yarn")
 	if installedPNPM == "" || installedYarn == "" {
-		return fmt.Errorf("Corepack installed but pnpm or Yarn could not be executed")
+		return installdiag.At(fmt.Errorf("Corepack installed but pnpm or Yarn could not be executed"), "node_verify", "runtime_verify")
 	}
 	if pnpmVersion != "" && !versionsEqual(installedPNPM, pnpmVersion) {
-		return fmt.Errorf("pnpm %s takes precedence over Fluxo's pinned managed release %s", installedPNPM, pnpmVersion)
+		return installdiag.At(fmt.Errorf("pnpm %s takes precedence over Fluxo's pinned managed release %s", installedPNPM, pnpmVersion), "pnpm", "external_conflict")
 	}
 	if yarnVersion != "" && !versionsEqual(installedYarn, yarnVersion) {
-		return fmt.Errorf("Yarn %s takes precedence over Fluxo's pinned managed release %s", installedYarn, yarnVersion)
+		return installdiag.At(fmt.Errorf("Yarn %s takes precedence over Fluxo's pinned managed release %s", installedYarn, yarnVersion), "yarn", "external_conflict")
 	}
 	return nil
 }
@@ -1225,14 +1226,14 @@ func ensureBun(ctx context.Context, state *managedState, progress ProgressFunc) 
 	archivePath := filepath.Join(tempDir, assetName)
 	reportProgress(progress, "Downloading Bun %s...", versionForProgress(pinnedVersion))
 	if err := downloadFileWithProgress(ctx, baseURL+"/"+assetName, archivePath, 100<<20, progress, "Bun"); err != nil {
-		return fmt.Errorf("download Bun: %w", err)
+		return installdiag.At(fmt.Errorf("download Bun: %w", err), "bun", "download_failed")
 	}
 	reportProgress(progress, "Verifying and installing Bun...")
 	if err := verifyFileChecksum(archivePath, expectedChecksum); err != nil {
 		return fmt.Errorf("verify Bun download: %w", err)
 	}
 	if _, err := syscmd.Run(ctx, 2*time.Minute, "unzip", "-q", archivePath, "-d", tempDir); err != nil {
-		return fmt.Errorf("extract Bun: %w", err)
+		return installdiag.At(fmt.Errorf("extract Bun: %w", err), "bun", "extract_failed")
 	}
 	bunPath := filepath.Join(tempDir, strings.TrimSuffix(assetName, ".zip"), "bun")
 	info, err := os.Stat(bunPath)
@@ -1299,6 +1300,18 @@ func validatedPinnedChecksum(value, tool string) (string, error) {
 	return value, nil
 }
 
+func managerStep(name string) string {
+	switch name {
+	case "Corepack":
+		return "corepack"
+	case "pnpm":
+		return "pnpm"
+	case "Yarn":
+		return "yarn"
+	}
+	return "node_toolchain"
+}
+
 func verifyNPMIntegrity(ctx context.Context, npmPath, tool, spec, expected string, progress ProgressFunc) error {
 	expected = strings.TrimSpace(expected)
 	if expected == "" {
@@ -1319,7 +1332,7 @@ func verifyNPMIntegrity(ctx context.Context, npmPath, tool, spec, expected strin
 		return fmt.Errorf("verify %s package integrity: %w", tool, err)
 	}
 	if strings.TrimSpace(out) != expected {
-		return fmt.Errorf("%s registry integrity does not match the Fluxo release metadata", tool)
+		return installdiag.At(fmt.Errorf("%s registry integrity does not match the Fluxo release metadata", tool), "", "checksum_mismatch")
 	}
 	return nil
 }
@@ -1626,7 +1639,7 @@ func downloadFileAttempt(ctx context.Context, rawURL, destination string, maxByt
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		retryable := response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError
-		return retryable, fmt.Errorf("%s returned HTTP %d", parsedURL.Hostname(), response.StatusCode)
+		return retryable, installdiag.HTTP(fmt.Errorf("%s returned HTTP %d", parsedURL.Hostname(), response.StatusCode), response.StatusCode)
 	}
 	if response.ContentLength > maxBytes {
 		return false, fmt.Errorf("download exceeds the %d-byte size limit", maxBytes)
@@ -1677,7 +1690,7 @@ func downloadFileAttempt(ctx context.Context, rawURL, destination string, maxByt
 			return false, fmt.Errorf("write downloaded file: %w", writeError.err)
 		}
 		if stalled.Load() {
-			return true, fmt.Errorf("network stalled while downloading from %s: no data received for %s", parsedURL.Hostname(), downloadIdleTimeout)
+			return true, installdiag.At(fmt.Errorf("network stalled while downloading from %s: no data received for %s", parsedURL.Hostname(), downloadIdleTimeout), "", "timeout")
 		}
 		if ctx.Err() != nil {
 			return false, fmt.Errorf("download canceled: %w", ctx.Err())
@@ -1813,7 +1826,7 @@ func verifyFileChecksum(path, expected string) error {
 	}
 	actual := hex.EncodeToString(hash.Sum(nil))
 	if actual != strings.ToLower(expected) {
-		return fmt.Errorf("checksum mismatch: expected %s, got %s", expected, actual)
+		return installdiag.At(fmt.Errorf("checksum mismatch: expected %s, got %s", expected, actual), "", "checksum_mismatch")
 	}
 	return nil
 }
@@ -1833,7 +1846,7 @@ func ensureCommandLink(name, target string) error {
 		if resolved, lookErr := exec.LookPath(name); lookErr == nil && resolved == linkPath {
 			return nil
 		}
-		return fmt.Errorf("cannot install %s because %s is not managed by Fluxo", name, linkPath)
+		return installdiag.At(fmt.Errorf("cannot install %s because %s is not managed by Fluxo", name, linkPath), "", "external_conflict")
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("inspect %s: %w", linkPath, err)
 	}

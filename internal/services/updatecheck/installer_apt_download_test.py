@@ -71,8 +71,13 @@ INSTALLER_APT_GUARD_DIR="$TMPDIR"
                                     env=env, capture_output=True, text=True, timeout=5)
             diagnostic = (root / 'diagnostic').read_text()
             step = 'apt_indexes' if scenario == 'refresh-failed' or command[-1] == 'update' else 'package_install'
-            cause, code = ('command_failed', '100') if expected == 100 else ('unknown', '')
-            self.assertEqual(diagnostic, '|'.join(['packages', step, cause, code, '']))
+            cause, code = ('apt_download_failed', '100') if expected == 100 else ('unknown', '')
+            if scenario == 'refresh-failed':
+                cause = 'apt_indexes_failed'
+            if scenario == 'install-failed':
+                cause = 'apt_install_failed'
+            http = '404' if scenario == 'persistent' else ''
+            self.assertEqual(diagnostic, '|'.join(['packages', step, cause, code, http]))
             self.assertNotIn('mirror.example', diagnostic)
             calls = [json.loads(line) for line in (root / 'calls.jsonl').read_text().splitlines()]
             self.assertEqual(result.returncode, expected, result.stdout + result.stderr)

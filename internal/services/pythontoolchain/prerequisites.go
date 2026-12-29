@@ -2,6 +2,7 @@ package pythontoolchain
 
 import (
 	"context"
+	"fluxo/internal/installdiag"
 	"fmt"
 	"strings"
 	"time"
@@ -52,7 +53,7 @@ func ensurePrerequisites(ctx context.Context, inspect func(context.Context) (str
 		return err
 	}
 	if _, err := run(ctx, 5*time.Minute, "update"); err != nil {
-		return fmt.Errorf("update package metadata: %w", err)
+		return installdiag.At(fmt.Errorf("update package metadata: %w", err), "", "apt_indexes_failed")
 	}
 	// An operator may have installed the missing components during the refresh.
 	missing, err = check()
@@ -61,7 +62,7 @@ func ensurePrerequisites(ctx context.Context, inspect func(context.Context) (str
 	}
 	args := append([]string{"install", "-y", "--no-install-recommends", "--no-upgrade"}, missing...)
 	if _, err := run(ctx, 10*time.Minute, args...); err != nil {
-		return fmt.Errorf("install missing Python prerequisites: %w", err)
+		return installdiag.At(fmt.Errorf("install missing Python prerequisites: %w", err), "", "apt_install_failed")
 	}
 	return nil
 }

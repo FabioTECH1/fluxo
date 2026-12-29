@@ -2,6 +2,7 @@ package packages
 
 import (
 	"errors"
+	"fluxo/internal/installdiag"
 	"os"
 	"strconv"
 	"strings"
@@ -40,5 +41,5 @@ func VerifySharedLifecycleOwner(pid int) error {
 			return nil
 		}
 	}
-	return errors.New("Scheduled-job helper no longer owns its shared lifecycle lease")
+	return installdiag.At(errors.New("Scheduled-job helper no longer owns its shared lifecycle lease"), "", "lease_lost")
 }

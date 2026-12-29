@@ -243,7 +243,7 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           draft: true
-          generate_release_notes: true
+          generate_release_notes: ${{ !contains(github.ref_name, '-') }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           # Bridge/baseline promotion follows installed-host acceptance. Keep
           # every newly tagged artifact off latest until that explicit review.
@@ -275,6 +275,8 @@ jobs:
           assert release['draft'] is True, 'Publication requires a draft release'
           assert release['tag_name'] == os.environ['GITHUB_REF_NAME']
           assert release['prerelease'] is ('-' in os.environ['GITHUB_REF_NAME'])
+          if release['prerelease']:
+              assert not (release.get('body') or '').strip(), 'Prereleases must have empty release notes'
           expected = {'fluxo-linux-amd64', 'fluxo-linux-arm64', 'install.sh',
                       'BRIDGE-CONTRACT.json', 'TOOLCHAIN-VERSIONS', 'SHA256SUMS',
                       'fluxo-release-attestation.json', 'LICENSE'}

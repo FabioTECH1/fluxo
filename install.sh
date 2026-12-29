@@ -248,6 +248,13 @@ cleanup_installer() {
        declare -F installer_report_result >/dev/null; then
         installer_report_result "$status" "$report_initial_status" || true
     fi
+    # A successful current-version or recovery check can finish before bash
+    # reads the whole piped script. Let curl finish writing without running
+    # any remaining commands. Never wait for terminal input or delay failures.
+    if [ "$status" = 0 ] && [ "$report_normal_completion" = true ] &&
+       [[ $- == *s* && -p /dev/stdin ]]; then
+        /usr/bin/timeout 5 /usr/bin/cat >/dev/null 2>&1 || true
+    fi
     exit "$status"
 }
 trap cleanup_installer EXIT
@@ -256,7 +263,15 @@ trap cleanup_installer EXIT
 # Reporting only. Never wrap shell functions: putting a function in an `if`
 # disables errexit inside it. Use installer_report_run only at external command
 # boundaries; its status belongs to that invocation, not tools nested within it.
+INSTALLER_REPORT_DIR=""
+INSTALLER_REPORT_ENV=()
 installer_report_open() {
+    # sudo closes inherited FDs. Official root runs can also receive a
+    # one-line classification from a Fluxo helper, separate from its output.
+    if [ "$EUID" = 0 ] && [ "${INSTALLER_REPORT_ACTIVE:-false}" = true ] &&
+       INSTALLER_REPORT_DIR="$(umask 077; mktemp -d /run/fluxo-diag.XXXXXXXXXX)"; then
+        INSTALLER_REPORT_ENV=("FLUXO_INSTALL_DIAG=$INSTALLER_REPORT_DIR")
+    fi
     local temporary
     # An unlinked, private file shares only fixed context with subshells. No
     # terminal output or command arguments are written here. Failure is optional.
@@ -316,14 +331,44 @@ installer_report_curl_failure() {
     esac
 }
 
+installer_report_helper_failure() {
+    local status="${1:-}" fallback="$2" step cause http
+    if [ -n "${INSTALLER_REPORT_DIR:-}" ] && [ -f "$INSTALLER_REPORT_DIR/result" ] &&
+       [ ! -L "$INSTALLER_REPORT_DIR/result" ] &&
+       IFS='|' read -r -n 128 step cause http < "$INSTALLER_REPORT_DIR/result"; then
+        rm -f -- "$INSTALLER_REPORT_DIR/result" || true
+        INSTALLER_REPORT_STEP="${step:-$INSTALLER_REPORT_STEP}"
+        installer_report_failure "$cause" "$status" "$http"
+    else
+        installer_report_failure "$fallback" "$status"
+    fi
+    return 0
+} 2>/dev/null
+
 installer_report_run() {
-    local status
+    local status reason=command_failed helper=false
+    if [ "${1:-}" = sudo ] && [ "${2:-}" = env ] &&
+       [ -n "${INSTALLER_REPORT_DIR:-}" ] && [ "${3:-}" = "FLUXO_INSTALL_DIAG=$INSTALLER_REPORT_DIR" ]; then
+        helper=true
+        rm -f -- "$INSTALLER_REPORT_DIR/result" 2>/dev/null || true
+    fi
     if "$@"; then
         installer_report_failure unknown
         return 0
     else
         status=$?
-        installer_report_failure command_failed "$status"
+        case "${INSTALLER_REPORT_STEP:-}" in
+            apt_indexes) reason=apt_indexes_failed ;;
+            service_start) reason=service_start_failed ;;
+            service_configuration|fail2ban_setup) reason=service_config_failed ;;
+            firewall_setup) reason=firewall_rule_failed ;;
+            wp_cli_install) if [ "$1" = gpg ] && [ "${3:-}" = --verify ]; then reason=signature_failed; fi ;;
+        esac
+        if [ "$helper" = true ]; then
+            installer_report_helper_failure "$status" "$reason"
+        else
+            installer_report_failure "$reason" "$status"
+        fi
         return "$status"
     fi
 }
@@ -338,6 +383,12 @@ installer_report_freeze() {
             < "/proc/self/fd/$INSTALLER_REPORT_FD" 2>/dev/null || true
         exec {INSTALLER_REPORT_FD}>&- || true
         INSTALLER_REPORT_FD=""
+    fi
+    if [[ "${INSTALLER_REPORT_DIR:-}" =~ ^/run/fluxo-diag\.[a-zA-Z0-9]{10}$ ]]; then
+        rm -f -- "$INSTALLER_REPORT_DIR/result" 2>/dev/null || true
+        rmdir -- "$INSTALLER_REPORT_DIR" 2>/dev/null || true
+        INSTALLER_REPORT_DIR=""
+        INSTALLER_REPORT_ENV=()
     fi
     INSTALLER_REPORT_FROZEN=true
     return 0
@@ -355,11 +406,11 @@ installer_report_sanitize() {
     esac
     # No unvalidated context may appear in Python/sudo process arguments.
     case "$INSTALLER_REPORT_STEP" in
-        unknown|package_guard|firewall_setup|database_install|redis_install|host_configuration|upgrade_snapshot|managed_daemons|installation_state|finalize|release_download|release_checksum|release_provenance|compatibility|host_preflight|php_repository|apt_indexes|package_install|composer_install|wp_cli_install|node_admission|node_snapshot|node_toolchain|python_admission|python_toolchain|binary_install|service_configuration|service_start|service_health|panel_health|scheduler_setup|cleanup) ;;
+        apt_indexes|binary_install|bun|cleanup|compatibility|composer_install|corepack|database_install|fail2ban_setup|finalize|firewall_setup|go_toolchain|host_configuration|host_preflight|installation_state|managed_daemons|mariadb_install|node_admission|node_prerequisites|node_runtime|node_snapshot|node_toolchain|node_verify|package_guard|package_install|panel_health|php_cli|php_repository|pnpm|postgres_install|python_admission|python_prerequisites|python_toolchain|python_uv|python_venv|redis_install|release_checksum|release_download|release_provenance|rust_toolchain|scheduler_complete|scheduler_lease|scheduler_setup|scheduler_verify|service_configuration|service_health|service_start|ssh_setup|unknown|upgrade_snapshot|wp_cli_install|yarn) ;;
         *) INSTALLER_REPORT_STEP=unknown ;;
     esac
     case "$INSTALLER_REPORT_CAUSE" in
-        account_conflict|both_ports_busy|checksum_mismatch|cleanup_failed|command_failed|compatibility_required|connection_failed|dashboard_port_busy|diagnostic_port_busy|dns_failed|download_failed|firewall_check_failed|firewall_conflict|firewall_inconsistent|http_error|invalid_management_cidr|missing_command|os_unreadable|port_check_failed|preferences_failed|provenance_failed|repository_setup_failed|service_unhealthy|ssh_config_failed|ssh_key_required|ssh_port_unknown|ssh_runtime_failed|ssh_server_missing|sudo_failed|systemd_unavailable|terminal_required|timeout|tls_failed|unknown|unsupported_arch|unsupported_os) ;;
+        access_denied|account_conflict|apt_download_failed|apt_indexes_failed|apt_install_failed|both_ports_busy|checksum_mismatch|cleanup_failed|command_failed|compatibility_required|connection_failed|dashboard_port_busy|diagnostic_port_busy|dns_failed|download_failed|execution_check|external_conflict|extract_failed|firewall_check_failed|firewall_conflict|firewall_inconsistent|firewall_rule_failed|health_connect|health_http|health_response|health_timeout|health_tls|http_error|integrity_failed|invalid_management_cidr|lease_lost|lock_failed|maintenance_active|maintenance_check|maintenance_wait|missing_command|offer_failed|operation_timeout|os_unreadable|ownership_failed|panel_unhealthy|port_check_failed|preferences_failed|prerequisites_failed|provenance_failed|read_only|recovery_failed|registry_failed|repository_setup_failed|runtime_setup|runtime_verify|scheduler_ack|scheduler_admission|scheduler_ambiguous|scheduler_backend|scheduler_history|scheduler_inactive|scheduler_journal|scheduler_library|scheduler_missing|scheduler_registration|scheduler_verify_failed|scheduler_wait|service_config_failed|service_inactive|service_start_failed|service_unhealthy|signature_failed|snapshot_failed|ssh_config_failed|ssh_key_required|ssh_port_unknown|ssh_runtime_failed|ssh_server_missing|state_failed|storage_full|sudo_failed|systemd_unavailable|terminal_required|timeout|tls_failed|ubuntu_evidence|unknown|unsupported_arch|unsupported_os|version_check) ;;
         *) INSTALLER_REPORT_CAUSE=unknown ;;
     esac
     case "$INSTALLER_REPORT_TOOL_EXIT" in [1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;; *) INSTALLER_REPORT_TOOL_EXIT="" ;; esac
@@ -463,7 +514,15 @@ STAGES = frozenset(('preflight', 'release', 'compatibility', 'repositories',
     'packages', 'security', 'binary', 'runtime', 'service', 'execution',
     'finalize', 'complete', 'cleanup'))
 ERRORS = frozenset(('installer_failed', 'preparation_required', 'interrupted', 'cleanup_failed'))
-DIAGNOSTIC_STEPS = frozenset(('unknown', 'release_download', 'release_checksum',
+DIAGNOSTIC_STEPS = frozenset((
+    'node_runtime', 'node_prerequisites', 'node_verify',
+    'corepack', 'pnpm', 'yarn',
+    'bun', 'python_prerequisites', 'python_venv',
+    'python_uv', 'go_toolchain', 'rust_toolchain',
+    'scheduler_lease', 'scheduler_verify', 'scheduler_complete',
+    'mariadb_install', 'postgres_install', 'php_cli',
+    'fail2ban_setup', 'ssh_setup',
+    'unknown', 'release_download', 'release_checksum',
     'release_provenance', 'compatibility', 'host_preflight', 'php_repository',
     'apt_indexes', 'package_install', 'composer_install', 'wp_cli_install',
     'node_admission', 'node_snapshot', 'node_toolchain', 'python_admission',
@@ -472,7 +531,23 @@ DIAGNOSTIC_STEPS = frozenset(('unknown', 'release_download', 'release_checksum',
     'package_guard', 'firewall_setup', 'database_install', 'redis_install',
     'host_configuration', 'upgrade_snapshot', 'managed_daemons',
     'installation_state', 'finalize'))
-DIAGNOSTIC_CAUSES = frozenset(('unknown', 'download_failed', 'dns_failed',
+DIAGNOSTIC_CAUSES = frozenset((
+    'health_connect', 'health_timeout', 'health_tls', 'health_http', 'health_response', 'service_inactive',
+    'scheduler_journal', 'scheduler_library', 'scheduler_inactive', 'scheduler_missing', 'scheduler_ambiguous',
+    'storage_full', 'access_denied', 'read_only',
+    'operation_timeout', 'maintenance_wait', 'maintenance_active',
+    'maintenance_check', 'lock_failed', 'lease_lost',
+    'scheduler_wait', 'scheduler_ack', 'scheduler_backend',
+    'scheduler_history', 'scheduler_admission', 'scheduler_verify_failed',
+    'scheduler_registration', 'ubuntu_evidence', 'execution_check',
+    'apt_indexes_failed', 'apt_download_failed', 'apt_install_failed',
+    'prerequisites_failed', 'registry_failed', 'external_conflict',
+    'runtime_setup', 'runtime_verify', 'ownership_failed',
+    'extract_failed', 'integrity_failed', 'state_failed',
+    'snapshot_failed', 'recovery_failed', 'offer_failed',
+    'version_check', 'service_start_failed', 'service_config_failed',
+    'panel_unhealthy', 'firewall_rule_failed', 'signature_failed',
+    'unknown', 'download_failed', 'dns_failed',
     'connection_failed', 'timeout', 'tls_failed', 'http_error', 'checksum_mismatch',
     'provenance_failed', 'compatibility_required', 'repository_setup_failed',
     'service_unhealthy', 'cleanup_failed', 'command_failed',
@@ -616,6 +691,57 @@ def report(args, identity):
     return result
 
 
+def capacity(value, thresholds, labels):
+    return labels[sum(value >= limit for limit in thresholds)]
+
+
+def failure_context(channel):
+    # Only fixed labels leave this function. Never source or execute os-release.
+    result = dict(channel=channel, os='unknown', arch='unknown',
+                  memory='unknown', disk='unknown')
+    try:
+        with open('/etc/os-release', encoding='ascii', errors='replace') as f:
+            release = dict(line.split('=', 1) for line in f.read(8192).splitlines() if '=' in line)
+        if release.get('ID', '').strip('"\'') == 'ubuntu':
+            result['os'] = {'22.04': 'ubuntu_22', '24.04': 'ubuntu_24',
+                            '26.04': 'ubuntu_26'}.get(release.get('VERSION_ID', '').strip('"\''), 'other')
+        elif release.get('ID'):
+            result['os'] = 'other'
+    except OSError:
+        pass
+    try:
+        result['arch'] = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(os.uname().machine, 'other')
+    except OSError:
+        pass
+    try:
+        with open('/proc/meminfo', encoding='ascii') as f:
+            match = re.search(r'^MemAvailable:\s+([0-9]+) kB$', f.read(8192), re.M)
+        if match:
+            result['memory'] = capacity(int(match[1]), (1<<20, 2<<20, 4<<20),
+                                        ('lt1', '1_2', '2_4', 'ge4'))
+    except (OSError, ValueError):
+        pass
+    try:
+        fs = os.statvfs('/')
+        result['disk'] = capacity(fs.f_bavail * fs.f_frsize, (1<<30, 5<<30, 10<<30, 20<<30),
+                                  ('lt1', '1_5', '5_10', '10_20', 'ge20'))
+    except OSError:
+        pass
+    return result
+
+
+def delivery(value, channel):
+    if value['outcome'] != 'failed' or not value.get('diagnostic'):
+        return value
+    if channel not in ('installer', 'dashboard'):
+        raise ValueError('invalid reporting channel')
+    try:
+        context = failure_context(channel)
+    except Exception:
+        return value  # Optional observation must never suppress a usable report.
+    return dict(value, schema=3, diagnostic=dict(value['diagnostic'], context=context))
+
+
 def send(value):
     # Imported after environment/FD cleanup. No environment proxy or credentials.
     import ssl
@@ -663,7 +789,7 @@ def detach(args, work=None):
         if work is not None:
             work(args)  # Test-only callable, unreachable through installer argv/env.
         else:
-            send(report(args, installation_id()))
+            send(delivery(report(args, installation_id()), 'installer'))
     except BaseException:
         pass
     finally:
@@ -690,11 +816,11 @@ if __name__ == '__main__':
                 # The worker bounds this process and has already released its locks.
                 args, detail = json.load(sys.stdin)
                 os.environ.clear()
-                send(panel_result(args, detail, installation_id()))
+                send(delivery(panel_result(args, detail, installation_id()), 'dashboard'))
             elif sys.argv[1:2] == ['--wait']:
                 # Older dashboard workers cannot accept a diagnostic handoff.
                 os.environ.clear()
-                send(report(sys.argv[2:], installation_id()))
+                send(delivery(report(sys.argv[2:], installation_id()), 'dashboard'))
             else:
                 detach(sys.argv[1:])
     except BaseException:
@@ -1323,7 +1449,9 @@ ensure_dashboard_ports_free() {
 
 wait_for_fluxo_dashboard() {
     local expected_version="$1" timeout_seconds="${2:-60}"
-    local deadline health_response version_response
+    local deadline health_response version_response health_rc version_rc validation_rc
+    DASHBOARD_HEALTH_CAUSE=service_unhealthy
+    DASHBOARD_HEALTH_EXIT=""
     local -a tls_args=()
     if [ "$DASHBOARD_SCHEME" = "https" ]; then
         # Loopback verification accepts Fluxo's generated self-signed certificate.
@@ -1331,18 +1459,57 @@ wait_for_fluxo_dashboard() {
     fi
     deadline=$((SECONDS + timeout_seconds))
     while [ "$SECONDS" -lt "$deadline" ]; do
-        health_response="$(curl --fail --silent --show-error "${tls_args[@]}" --connect-timeout 1 --max-time 2 "${DASHBOARD_SCHEME}://127.0.0.1:${DASHBOARD_PORT}/api/v1/health" 2>/dev/null || true)"
-        version_response="$(curl --fail --silent --show-error "${tls_args[@]}" --connect-timeout 1 --max-time 2 "${DASHBOARD_SCHEME}://127.0.0.1:${DASHBOARD_PORT}/api/v1/version" 2>/dev/null || true)"
-        if python3 -c 'import json, sys
-health = json.loads(sys.argv[1])
-version = json.loads(sys.argv[2])
-raise SystemExit(0 if health == {"status": "ok"} and version == {"version": sys.argv[3]} else 1)' \
+        # These requests must reach this host even when the installer uses a
+        # proxy for downloads. Ignore curlrc redirects and proxy settings.
+        health_rc=0 version_rc=0
+        health_response="$(curl -q --noproxy '*' --fail --silent "${tls_args[@]}" --connect-timeout 1 --max-time 2 "${DASHBOARD_SCHEME}://127.0.0.1:${DASHBOARD_PORT}/api/v1/health" 2>/dev/null)" || health_rc=$?
+        version_response="$(curl -q --noproxy '*' --fail --silent "${tls_args[@]}" --connect-timeout 1 --max-time 2 "${DASHBOARD_SCHEME}://127.0.0.1:${DASHBOARD_PORT}/api/v1/version" 2>/dev/null)" || version_rc=$?
+        DASHBOARD_HEALTH_EXIT=""
+        if [ "$health_rc" -ne 0 ]; then
+            DASHBOARD_HEALTH_EXIT="$health_rc"
+            case "$health_rc" in
+                7) DASHBOARD_HEALTH_CAUSE=health_connect ;;
+                28) DASHBOARD_HEALTH_CAUSE=health_timeout ;;
+                35|51|58|60|77|83|90|91) DASHBOARD_HEALTH_CAUSE=health_tls ;;
+                22) DASHBOARD_HEALTH_CAUSE=health_http ;;
+                *) DASHBOARD_HEALTH_CAUSE=service_unhealthy ;;
+            esac
+        elif [ "$version_rc" -ne 0 ]; then
+            DASHBOARD_HEALTH_EXIT="$version_rc"
+            DASHBOARD_HEALTH_CAUSE=version_check
+        elif python3 -c 'import json, sys
+for index, expected in [(1, {"status":"ok"}), (2, {"version":sys.argv[3]})]:
+    try:
+        if json.loads(sys.argv[index]) != expected:
+            sys.exit(10 + index)
+    except ValueError:
+        sys.exit(10 + index)' \
             "$health_response" "$version_response" "$expected_version" 2>/dev/null; then
+            DASHBOARD_HEALTH_CAUSE=""
             return 0
+        else
+            validation_rc=$?
+            case "$validation_rc" in
+                11) DASHBOARD_HEALTH_CAUSE=health_response ;;
+                12) DASHBOARD_HEALTH_CAUSE=version_check ;;
+                *) DASHBOARD_HEALTH_CAUSE=service_unhealthy ;;
+            esac
         fi
         sleep 1
     done
     return 1
+}
+
+dashboard_health_detail() {
+    # Use only the final check. Never echo a server response or curl error.
+    case "${DASHBOARD_HEALTH_CAUSE:-}" in
+        health_connect)  echo "The installer couldn't connect to the local dashboard on port $DASHBOARD_PORT." ;;
+        health_timeout)  echo "The local dashboard took too long to respond." ;;
+        health_tls)      echo "The installer couldn't establish a secure connection to the local dashboard." ;;
+        health_http)     echo "The local dashboard returned an HTTP error during the health check." ;;
+        health_response) echo "The local dashboard returned an unexpected health response." ;;
+        version_check)   echo "The dashboard responded, but the installer couldn't verify the running Fluxo version." ;;
+    esac
 }
 
 read_active_panel_domain() {
@@ -1382,10 +1549,10 @@ wait_for_fluxo_panel_domain() {
     local deadline health_response version_response
     deadline=$((SECONDS + timeout_seconds))
     while [ "$SECONDS" -lt "$deadline" ]; do
-        health_response="$(curl --fail --silent --show-error --insecure \
+        health_response="$(curl -q --noproxy '*' --fail --silent --show-error --insecure \
             --resolve "${domain}:443:127.0.0.1" --connect-timeout 1 --max-time 3 \
             "https://${domain}/api/v1/health" 2>/dev/null || true)"
-        version_response="$(curl --fail --silent --show-error --insecure \
+        version_response="$(curl -q --noproxy '*' --fail --silent --show-error --insecure \
             --resolve "${domain}:443:127.0.0.1" --connect-timeout 1 --max-time 3 \
             "https://${domain}/api/v1/version" 2>/dev/null || true)"
         if python3 -c 'import json, sys
@@ -2241,7 +2408,7 @@ PY
         return
     fi
     if ! sudo systemctl is-active --quiet fluxo; then
-        installer_report_failure service_unhealthy
+        installer_report_failure service_inactive
         fluxo_message error "ERROR: Fluxo $installed_version is installed, but its service is not running."
         echo "Inspect fluxo.service, or repair a chosen release with an explicit FLUXO_VERSION and --reinstall."
         exit 1
@@ -2275,19 +2442,21 @@ PY_STAGED_PANEL
             INSTALLER_REPORT_OPERATION=upgrade
             return
         fi
-        installer_report_failure service_unhealthy
+        installer_report_failure "${DASHBOARD_HEALTH_CAUSE:-service_unhealthy}" "${DASHBOARD_HEALTH_EXIT:-}"
         fluxo_message error "ERROR: Fluxo $installed_version is installed, but dashboard health/version checks failed."
+        dashboard_health_detail
         echo "Inspect fluxo.service, or repair a chosen release with an explicit FLUXO_VERSION and --reinstall."
         exit 1
     fi
     installer_report_context service panel_health
     panel_domain="$(read_active_panel_domain)" || {
+        installer_report_failure state_failed
         fluxo_message error "ERROR: Could not read the installed panel-domain configuration."
         echo "For repair, select an explicit FLUXO_VERSION and use --reinstall."
         exit 1
     }
     if [ -n "$panel_domain" ] && ! wait_for_fluxo_panel_domain "$panel_domain" "$installed_version" 5; then
-        installer_report_failure service_unhealthy
+        installer_report_failure panel_unhealthy
         fluxo_message error "ERROR: Fluxo $installed_version is installed, but its panel domain is unhealthy."
         echo "Inspect the proxy configuration, or repair a chosen release with an explicit FLUXO_VERSION and --reinstall."
         exit 1
@@ -3486,7 +3655,7 @@ finish_installer_execution_setup() {
     for execution_pass in 1 2 3; do
         installer_report_context execution scheduler_setup
         before_floor="$(read_installer_execution_floor_id)" || return 1
-        if installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo FLUXO_USE_HTTP="$use_http" \
+        if installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo FLUXO_USE_HTTP="$use_http" \
             /usr/local/bin/fluxo execution-compatibility install >/dev/null; then
             :
         else
@@ -3495,25 +3664,25 @@ finish_installer_execution_setup() {
         fi
         installer_report_context service service_health
         if ! wait_for_fluxo_dashboard "$INSTALLED_FLUXO_VERSION" 60; then
-            installer_report_failure service_unhealthy
+            installer_report_failure "${DASHBOARD_HEALTH_CAUSE:-service_unhealthy}" "${DASHBOARD_HEALTH_EXIT:-}"
             fluxo_message error "ERROR: The compatible panel did not become healthy after reader setup; rerun this release's installer."
             return 1
         fi
         installer_report_context service panel_health
         panel_domain="$(read_active_panel_domain)" || return 1
         if [ "$panel_domain" != "$PANEL_DOMAIN_EXPECTED" ]; then
-            installer_report_failure service_unhealthy
+            installer_report_failure state_failed
             fluxo_message error "ERROR: The panel-domain setting changed during reader setup."
             return 1
         fi
         if [ "$PANEL_DOMAIN_HEALTH_REQUIRED" = true ] &&
            ! wait_for_fluxo_panel_domain "$panel_domain" "$INSTALLED_FLUXO_VERSION" 30; then
-            installer_report_failure service_unhealthy
+            installer_report_failure panel_unhealthy
             fluxo_message error "ERROR: The preserved panel domain did not become healthy after reader setup."
             return 1
         fi
-        installer_report_context execution scheduler_setup
-        installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo FLUXO_USE_HTTP="$use_http" \
+        installer_report_context execution scheduler_complete
+        installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo FLUXO_USE_HTTP="$use_http" \
             /usr/local/bin/fluxo execution-compatibility install-complete >/dev/null || {
                 report_incomplete_scheduler_setup
                 return 1
@@ -3530,7 +3699,7 @@ finish_installer_execution_setup() {
 # configuration, services or database initialization. Only authenticated candidate
 # staging and read-only inspection happen here.
 base_install_command() {
-    installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo FLUXO_BASE_INSTALLER_LEASE_ID="$SCHEDULER_LEASE_ID" "$PREPARED_BINARY" base-install "$1"
+    installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo FLUXO_BASE_INSTALLER_LEASE_ID="$SCHEDULER_LEASE_ID" "$PREPARED_BINARY" base-install "$1"
 }
 
 preflight_base_installation() {
@@ -3643,7 +3812,7 @@ if [ "$BASE_INSTALL_MODE" = base ] || [ "$BASE_INSTALL_MODE" = base-recovery ]; 
 fi
 if [ "$BASE_INSTALL_MODE" = fresh-pending ] && [ "$BASE_RECOVER_FRESH" = true ]; then
     installer_report_context compatibility installation_state
-    installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo /usr/local/bin/fluxo \
+    installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo /usr/local/bin/fluxo \
         base-install recover-fresh "$PREPARED_BINARY" >/dev/null
 fi
 preflight_execution_reader_formats
@@ -3749,7 +3918,7 @@ installer_apt() (
 
     # Retry downloads, never a package installation which may have started dpkg.
     # Keep the same process-local PHP/Scheduler guard on every APT command.
-    local download_log attempt status
+    local download_log attempt status download_http
     local -a pipeline_status
     download_log="$(mktemp)" || exit "$?"
     trap 'rm -f -- "$download_log"' EXIT
@@ -3766,6 +3935,7 @@ installer_apt() (
                 exit 0
             else
                 status=$?
+                installer_report_failure apt_install_failed "$status"
                 fluxo_message error "ERROR: Package installation failed. It was not retried automatically."
                 echo "Review the APT/dpkg error above before rerunning the Fluxo installer."
                 exit "$status"
@@ -3773,8 +3943,12 @@ installer_apt() (
         else
             pipeline_status=("${PIPESTATUS[@]}")
             status="${pipeline_status[0]}"
+            download_http=""
+            if grep -Eq '^E: Failed to fetch https?://[^[:space:]]+[[:space:]]+404[[:space:]]+Not Found([[:space:]]|$)' "$download_log"; then
+                download_http=404
+            fi
             if [ "$status" -ne 0 ]; then
-                installer_report_failure command_failed "$status"
+                installer_report_failure apt_download_failed "$status" "$download_http"
             else
                 # The pipeline failed in tee, not in the APT invocation.
                 installer_report_failure unknown
@@ -3782,8 +3956,7 @@ installer_apt() (
             fi
         fi
 
-        if [ "$attempt" -eq 1 ] && [ "${pipeline_status[1]}" -eq 0 ] &&
-            grep -Eq '^E: Failed to fetch https?://[^[:space:]]+[[:space:]]+404[[:space:]]+Not Found([[:space:]]|$)' "$download_log"; then
+        if [ "$attempt" -eq 1 ] && [ "${pipeline_status[1]}" -eq 0 ] && [ "$download_http" = 404 ]; then
             echo "A package repository returned HTTP 404. Refreshing package indexes and retrying downloads once..."
             installer_report_context "$report_apt_stage" apt_indexes
             if installer_report_run sudo env "${INSTALLER_APT_ENV[@]}" DEBIAN_FRONTEND=noninteractive \
@@ -4022,6 +4195,7 @@ else
     echo "Installing Nginx, PHP 8.4 FPM, Certbot, UFW, and Fail2Ban..."
     installer_apt install -y nginx php8.4-fpm php8.4-cli php8.4-mysql php8.4-pgsql php8.4-sqlite3 php8.4-curl php8.4-mbstring php8.4-xml php8.4-gd php8.4-zip php8.4-bcmath php8.4-intl php8.4-redis certbot ufw fail2ban git curl gnupg ca-certificates util-linux
     echo "Setting PHP 8.4 as the default CLI version..."
+    installer_report_context packages php_cli
     installer_report_run sudo update-alternatives --set php /usr/bin/php8.4
 fi
 
@@ -4189,6 +4363,7 @@ write_installer_firewall_manifest
 installer_report_context packages database_install
 # Optional component choices were collected before the host was modified.
 if [ "$INSTALL_MYSQL" = true ]; then
+    installer_report_context packages mariadb_install
     echo "Installing MariaDB (MySQL)..."
     installer_apt install -y mariadb-server
     echo "MariaDB installed. Fluxo will create and securely store its administrator credentials on first start."
@@ -4196,6 +4371,7 @@ if [ "$INSTALL_MYSQL" = true ]; then
 fi
 
 if [ "$INSTALL_POSTGRES" = true ]; then
+    installer_report_context packages postgres_install
     echo "Installing PostgreSQL..."
     installer_apt install -y postgresql
     echo "PostgreSQL installed. Fluxo will create and securely store its administrator credentials on first start."
@@ -4353,7 +4529,7 @@ EOF
     echo "SSH password authentication disabled after staged validation."
 }
 
-installer_report_context security host_configuration
+installer_report_context security ssh_setup
 configure_ssh_hardening
 
 # 1. Install Binary
@@ -4522,7 +4698,7 @@ PY_SCHEDULER_COMPAT
 }
 
 begin_scheduler_installer_lease() {
-    installer_report_context execution scheduler_setup
+    installer_report_context execution scheduler_lease
     local output deadline support announce_at announced=false
     support="$(sudo "$CANDIDATE_BINARY" --scheduler-support 2>/dev/null || true)"
     check_scheduler_candidate_compatibility "$support" || return 1
@@ -4543,7 +4719,7 @@ begin_scheduler_installer_lease() {
         : >"$SCHEDULER_LEASE_DIR/output"
         : >"$SCHEDULER_LEASE_DIR/error"
     )
-    sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$SCHEDULER_LEASE_BINARY" scheduler-installer-lease "$$" >"$SCHEDULER_LEASE_DIR/output" 2>"$SCHEDULER_LEASE_DIR/error" &
+    sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$SCHEDULER_LEASE_BINARY" scheduler-installer-lease "$$" >"$SCHEDULER_LEASE_DIR/output" 2>"$SCHEDULER_LEASE_DIR/error" &
     SCHEDULER_LEASE_PID=$!
     # Ownership and launch retries share 90s. Base drainage uses the remaining
     # admission budget, with a fresh 10s minimum, within 100s readiness.
@@ -4564,6 +4740,7 @@ begin_scheduler_installer_lease() {
         fi
         if ! kill -0 "$SCHEDULER_LEASE_PID" 2>/dev/null; then
             cat "$SCHEDULER_LEASE_DIR/error" >&2
+            installer_report_helper_failure "" scheduler_admission
             fluxo_message error "ERROR: Could not prepare scheduled jobs for the upgrade. Your installed Fluxo version is still in place."
             return 1
         fi
@@ -4574,6 +4751,7 @@ begin_scheduler_installer_lease() {
         sleep 0.1
     done
     INSTALLER_RETRY_ADVICE=true
+    installer_report_failure scheduler_wait
     fluxo_message error "ERROR: Timed out preparing scheduled jobs for the upgrade. Your installed Fluxo version is still in place."
     return 1
 }
@@ -4619,9 +4797,9 @@ end_scheduler_installer_lease() {
 verify_scheduler_installer_admission() {
     if [ -n "$SCHEDULER_LEASE_ID" ]; then
         if [ "$(sudo "$SCHEDULER_LEASE_BINARY" --installer-scheduler-support 2>/dev/null || true)" = 1 ]; then
-            installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$SCHEDULER_LEASE_BINARY" scheduler-installer-verify-upgrade "$SCHEDULER_LEASE_ID"
+            installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$SCHEDULER_LEASE_BINARY" scheduler-installer-verify-upgrade "$SCHEDULER_LEASE_ID"
         else
-            installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$SCHEDULER_LEASE_BINARY" scheduler-installer-verify
+            installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$SCHEDULER_LEASE_BINARY" scheduler-installer-verify
         fi
     fi
 }
@@ -5392,7 +5570,7 @@ install_fluxo_binary() {
             node_args+=(--installer-lease "$SCHEDULER_LEASE_ID")
         fi
         installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" node_toolchain
-        installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "${INSTALLER_APT_ENV[@]}" "$CANDIDATE_BINARY" "${node_args[@]}"
+        installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "${INSTALLER_APT_ENV[@]}" "$CANDIDATE_BINARY" "${node_args[@]}"
         fluxo_message success "Node.js toolchain ready."
         echo ""
     fi
@@ -5405,22 +5583,24 @@ install_fluxo_binary() {
         if [ -n "$SCHEDULER_LEASE_ID" ]; then
             python_env+=(FLUXO_PYTHON_INSTALLER_LEASE_ID="$SCHEDULER_LEASE_ID")
         fi
-        installer_report_run sudo env "${python_env[@]}" "$CANDIDATE_BINARY" python-toolchain install
+        installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" "${python_env[@]}" "$CANDIDATE_BINARY" python-toolchain install
         fluxo_message success "Python application support installed successfully."
         echo ""
     fi
 
     if [ "$INSTALL_GO" = true ]; then
+        installer_report_context runtime go_toolchain
         verify_scheduler_installer_admission
         echo "Installing the pinned compiler for Laravel Go..."
         local go_args=(go-toolchain install)
         if [ -n "$SCHEDULER_LEASE_ID" ]; then
             go_args+=(--installer-lease "$SCHEDULER_LEASE_ID")
         fi
-        installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$CANDIDATE_BINARY" "${go_args[@]}"
+        installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$CANDIDATE_BINARY" "${go_args[@]}"
     fi
 
     if [ "${INSTALL_RUST:-false}" = true ]; then
+        installer_report_context runtime rust_toolchain
         verify_scheduler_installer_admission
         local rust_phase
         rust_phase="$(sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$CANDIDATE_BINARY" rust-toolchain phase)" || return
@@ -5433,19 +5613,19 @@ install_fluxo_binary() {
             verify) ;;
             *) echo "Could not establish the fresh Rust installer phase." >&2; return 1 ;;
         esac
-        installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" binary_install
+        installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" rust_toolchain
         local rust_args=(rust-toolchain install)
         if [ -n "$SCHEDULER_LEASE_ID" ]; then
             rust_args+=(--installer-lease "$SCHEDULER_LEASE_ID")
         fi
-        installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$CANDIDATE_BINARY" "${rust_args[@]}"
+        installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$CANDIDATE_BINARY" "${rust_args[@]}"
     fi
 
     INSTALLER_REPORT_STAGE=binary
     installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" binary_install
     case "${BASE_INSTALL_MODE:-}" in
         fresh|fresh-pending)
-            installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$CANDIDATE_BINARY" base-install publish-fresh || return
+            installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo "$CANDIDATE_BINARY" base-install publish-fresh || return
             ;;
         *) installer_report_run sudo mv -f "$CANDIDATE_BINARY" /usr/local/bin/fluxo || return ;;
     esac
@@ -5552,6 +5732,7 @@ EOF
         exit 1
     fi
     if ! sudo fail2ban-client -t; then
+        installer_report_failure service_config_failed
         fluxo_message error "ERROR: Fail2Ban rejected the Fluxo jail; restoring its previous configuration."
         if [ "$filter_existed" = true ]; then
             atomic_install_root "$filter_backup" /etc/fail2ban/filter.d/fluxo-auth.conf 0644
@@ -5571,17 +5752,18 @@ EOF
     installer_report_run sudo systemctl restart fail2ban
 }
 
-installer_report_context security host_configuration
+installer_report_context security fail2ban_setup
 configure_fluxo_fail2ban
 
+installer_report_context service service_configuration
 installer_report_run sudo systemctl daemon-reload
 
 installer_report_context compatibility installation_state
 # Create current empty execution cores before the first base daemon start.
 # Exact interrupted fresh setup reuses its original archived operation.
 if [ "$BASE_INSTALL_MODE" = fresh ] || [ "$BASE_INSTALL_MODE" = fresh-pending ]; then
-    installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo /usr/local/bin/fluxo base-install initialize-fresh >/dev/null
-    installer_report_run sudo env FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo /usr/local/bin/fluxo base-install accept >/dev/null
+    installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo /usr/local/bin/fluxo base-install initialize-fresh >/dev/null
+    installer_report_run sudo env "${INSTALLER_REPORT_ENV[@]}" FLUXO_ENV=prod FLUXO_DATA_DIR=/var/lib/fluxo /usr/local/bin/fluxo base-install accept >/dev/null
 fi
 
 # 5. Enable and Start
@@ -5596,8 +5778,9 @@ echo ""
 echo "Waiting for Fluxo daemon to become ready..."
 installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" service_health
 if ! wait_for_fluxo_dashboard "$INSTALLED_FLUXO_VERSION" 60; then
-    installer_report_failure service_unhealthy
+    installer_report_failure "${DASHBOARD_HEALTH_CAUSE:-service_unhealthy}" "${DASHBOARD_HEALTH_EXIT:-}"
     fluxo_message error "ERROR: Daemon did not become ready within the 60-second health-check window."
+    dashboard_health_detail
     echo "Check status with: sudo systemctl status fluxo"
     echo "Check logs with: sudo journalctl -u fluxo -n 50"
     exit 1
@@ -5622,7 +5805,7 @@ if [ "$PANEL_DOMAIN_HEALTH_REQUIRED" = true ]; then
     echo "Verifying panel domain https://${panel_domain} through Nginx..."
     installer_report_context "${INSTALLER_REPORT_STAGE:-preflight}" panel_health
     if [ -z "$panel_domain" ] || ! wait_for_fluxo_panel_domain "$panel_domain" "$INSTALLED_FLUXO_VERSION" 30; then
-        installer_report_failure service_unhealthy
+        installer_report_failure panel_unhealthy
         fluxo_message error "ERROR: The panel domain did not become healthy within 30 seconds."
         echo "The previous Fluxo release will be restored automatically."
         echo "Check Nginx with: sudo nginx -t"

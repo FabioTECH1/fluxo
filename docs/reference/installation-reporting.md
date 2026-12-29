@@ -12,7 +12,7 @@ that confirm Fluxo is already current. There are no periodic check-ins.
 A dashboard update uses the same report as an SSH upgrade. Checking for
 updates, reviewing a release, or refreshing the progress screen sends no
 installation report. A request that Fluxo rejects before the update worker
-starts also sends none. Reports don’t say which interface you used.
+starts also sends none.
 
 ## What is sent
 
@@ -20,26 +20,40 @@ starts also sends none. Reports don’t say which interface you used.
 - Whether the installation is new or existing, and the attempted operation.
 - Previous, requested and successfully installed versions, when known.
 - Outcome, fixed stage/error code and installer exit code.
-- A fixed failure substep and cause category, when known, plus directly observed
-  command exit/HTTP status numbers. Unknown causes stay unknown.
 
-The receiver records when each report arrives. Diagnostics use predefined
-categories across release checks, compatibility checks, packages, security,
-runtimes, services, scheduled jobs and final cleanup. Temporary reporting state
-contains only these categories and numbers and is discarded before sending.
+## What a failed attempt adds
 
-For example, a blocked installation can report that the dashboard port is in
-use, Ubuntu is unsupported, or the SSH server configuration check failed.
-The terminal shows which port or process needs attention. The report contains
-only the category for that check. It excludes listener names, custom port
-numbers, operating system versions, SSH settings, and firewall rules.
+A failed report can identify the step that stopped, a predefined reason and
+a directly observed command exit code or HTTP status. For example, Fluxo can
+distinguish a failed APT index refresh during Node.js setup from a checksum
+mismatch while downloading Node.js. For scheduled jobs, it can distinguish
+an inactive service from a wait for earlier jobs to finish. Dashboard checks
+can distinguish connection, timeout, TLS, HTTP, unexpected health response
+and version errors. Response bodies stay on the server.
 
-The installer does not scrape or upload command output. `command_failed` means
-an installer-launched command failed; it does not identify the cause inside that
-command. For example, an APT exit code does not prove a repository, network or
-package problem. Health-check failures do not supply a nested command's exit
-code. Older reports may contain only a broad stage and exit code; some nested
-failures still have an unknown cause.
+The reporter also records a few broad categories to help reproduce failures.
+
+| Field | Possible values |
+| --- | --- |
+| Update or installation method | Standalone installer or dashboard |
+| Operating system | Ubuntu 22.04, 24.04, 26.04, other or unknown |
+| CPU architecture | AMD64, ARM64, other or unknown |
+| Available memory | Under 1, 1 to under 2, 2 to under 4, or at least 4 GiB |
+| Free space on the root file system | Under 1, 1 to under 5, 5 to under 10, 10 to under 20, or at least 20 GiB |
+
+Memory and disk space are estimates at reporting time. An unavailable reading
+is marked unknown. Exact values, OS patch versions, custom port numbers,
+process names, SSH settings and firewall rules stay on the server.
+
+Older installers and dashboard workers can provide less detail. If a tool
+only returns a failure status, Fluxo records the failed step when possible.
+For example, a failed APT command alone cannot identify a faulty repository.
+
+## Privacy
+
+The receiver records when each report arrives. The installer passes only
+predefined categories and status numbers between helpers. It discards temporary
+reporting files before sending the result.
 
 Reports exclude raw logs, commands,
 application data, domains, hostnames, credentials, machine IDs and IP address

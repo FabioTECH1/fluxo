@@ -15,6 +15,7 @@ import (
 	"time"
 
 	installer "fluxo"
+	"fluxo/internal/installdiag"
 	"fluxo/internal/services/maintenancetask"
 	"fluxo/internal/services/packages"
 	"fluxo/internal/services/scheduler"
@@ -121,6 +122,7 @@ func verifyPublishedInstaller(ctx context.Context, target string, script []byte,
 	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
+		_, r.cause, _ = installdiag.Classify(err, "", "download_failed")
 		return err
 	}
 	defer res.Body.Close()
@@ -417,6 +419,7 @@ func (h *Host) runPanel(p PanelUpdate, r *panelReport) (err error) {
 	if err != nil {
 		return err
 	}
+	r.cause = "provenance_failed"
 	if err = verifyPublishedInstaller(ctx, p.Target, data, r); err != nil {
 		return err
 	}
@@ -433,11 +436,13 @@ func (h *Host) runPanel(p PanelUpdate, r *panelReport) (err error) {
 	defer stop()
 	releaseWork, err := packages.PanelWork(workCtx, false)
 	if err != nil {
+		_, r.cause, _ = installdiag.Classify(err, "", "lock_failed")
 		return err
 	}
 	defer releaseWork()
 	*r = panelStep("release", "release_download")
 	if err = checkOffer(ctx, p.From, p.Target); err != nil {
+		_, r.cause, _ = installdiag.Classify(err, "", "offer_failed")
 		return err
 	}
 	*r = panelStep("preflight", "host_preflight")
@@ -451,7 +456,12 @@ func (h *Host) runPanel(p PanelUpdate, r *panelReport) (err error) {
 		p.SchedulerWait = err == errScheduledJobsBusy
 		if p.SchedulerWait {
 			*r = panelStep("execution", "scheduler_setup")
-			r.cause = "timeout"
+			r.cause = "scheduler_wait"
+		} else if c := scheduler.InstallerFailureCause(err); c != "" {
+			*r = panelStep("execution", "scheduler_verify")
+			r.cause = c
+		} else {
+			_, r.cause, _ = installdiag.Classify(err, "", "maintenance_check")
 		}
 		return err
 	}
@@ -459,6 +469,7 @@ func (h *Host) runPanel(p PanelUpdate, r *panelReport) (err error) {
 	// Package verification can take time even when cron was already idle.
 	*r = panelStep("release", "release_download")
 	if err = checkOffer(ctx, p.From, p.Target); err != nil {
+		_, r.cause, _ = installdiag.Classify(err, "", "offer_failed")
 		return err
 	}
 	*r = panelStep("preflight", "host_preflight")
@@ -488,6 +499,7 @@ func (h *Host) runPanel(p PanelUpdate, r *panelReport) (err error) {
 	}
 	got, err := h.Run(context.Background(), "/usr/local/bin/fluxo", "--version")
 	if err != nil || strings.TrimSpace(got) != "fluxo version "+p.Target {
+		r.cause = "version_check"
 		return errors.New("Installed version differs from the reviewed release")
 	}
 	*r = panelStep("service", "panel_health")

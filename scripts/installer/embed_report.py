@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 import re
-from install_report import DIAGNOSTIC_CAUSES
+from install_report import DIAGNOSTIC_CAUSES, DIAGNOSTIC_STEPS
 root=Path(__file__).resolve().parents[2]
 source=(root/'scripts/installer/install_report.py').read_text()
 start='# BEGIN INSTALLER RESULT REPORTING\n'
@@ -20,7 +20,7 @@ wrapper='''installer_report_sanitize() {
     esac
     # No unvalidated context may appear in Python/sudo process arguments.
     case "$INSTALLER_REPORT_STEP" in
-        unknown|package_guard|firewall_setup|database_install|redis_install|host_configuration|upgrade_snapshot|managed_daemons|installation_state|finalize|release_download|release_checksum|release_provenance|compatibility|host_preflight|php_repository|apt_indexes|package_install|composer_install|wp_cli_install|node_admission|node_snapshot|node_toolchain|python_admission|python_toolchain|binary_install|service_configuration|service_start|service_health|panel_health|scheduler_setup|cleanup) ;;
+        @STEPS@) ;;
         *) INSTALLER_REPORT_STEP=unknown ;;
     esac
     case "$INSTALLER_REPORT_CAUSE" in
@@ -106,7 +106,8 @@ installer_report_result() {
         "$previous" "$target" "$installed" \\
         "$stage" "$error" "$status" "$step" "$cause" "$tool_exit" "$http_status" <<'PY_INSTALLER_REPORT' >/dev/null 2>&1 || true
 '''
-assert all(re.fullmatch(r'[a-z_]+', cause) for cause in DIAGNOSTIC_CAUSES)
+assert all(re.fullmatch(r'[a-z0-9_]+', cause) for cause in DIAGNOSTIC_CAUSES | DIAGNOSTIC_STEPS)
+wrapper=wrapper.replace('@STEPS@','|'.join(sorted(DIAGNOSTIC_STEPS)))
 wrapper=wrapper.replace('@CAUSES@','|'.join(sorted(DIAGNOSTIC_CAUSES)))
 context=(root/'scripts/installer/report_context.sh').read_text()
 block=start+context+'\n'+wrapper+source+"PY_INSTALLER_REPORT\n}\n"+end

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fluxo/internal/installdiag"
 	"fmt"
 	"io"
 	"os"
@@ -313,25 +314,25 @@ func PreserveWithProgress(ctx context.Context, progress ProgressFunc) (Status, e
 	defer installMu.Unlock()
 	release, err := acquireToolchainLock(ctx)
 	if err != nil {
-		return Status{}, err
+		return Status{}, installdiag.At(err, "node_verify", "lock_failed")
 	}
 	defer release()
 	fail := func(err error) (Status, error) {
 		return Status{}, fmt.Errorf("Node.js toolchain preserved: %w. Resolve runtime recovery first if reported; for explicitly chosen toolchain repair run sudo /usr/local/bin/fluxo node-toolchain install, then rerun the Fluxo installer", err)
 	}
 	if err := pendingNodeInstall(filepath.Join(filepath.Dir(managedStatePath), "node-transactions")); err != nil {
-		return fail(err)
+		return fail(installdiag.At(err, "node_snapshot", "recovery_failed"))
 	}
 	state, err := readProtectedManagedState(managedStatePath)
 	if err != nil {
-		return fail(err)
+		return fail(installdiag.At(err, "node_verify", "state_failed"))
 	}
 	profile, err := integrityProfile()
 	if err != nil {
 		return fail(err)
 	}
 	if err := validateManagedOwnership(state); err != nil {
-		return fail(err)
+		return fail(installdiag.At(err, "node_verify", "ownership_failed"))
 	}
 	cache, cleanup, err := verificationCache(ctx, managedCorepackHome)
 	if err != nil {
@@ -355,12 +356,12 @@ func PreserveWithProgress(ctx context.Context, progress ProgressFunc) (Status, e
 		},
 		authenticate: func() error {
 			if err := authenticateSelectedNode(ctx, state, progress); err != nil {
-				return err
+				return installdiag.At(err, "node_runtime", "runtime_verify")
 			}
 			if err := authenticateManagerPayloadsAt(ctx, progress, managedRoot, cache); err != nil {
-				return err
+				return installdiag.At(err, "corepack", "runtime_verify")
 			}
-			return authenticateBunPayload(ctx, progress)
+			return installdiag.At(authenticateBunPayload(ctx, progress), "bun", "runtime_verify")
 		},
 		executables: func() (Status, error) {
 			// Only expose authenticated, immutable manager files to the fluxo probe.
@@ -397,7 +398,7 @@ func PreserveWithProgress(ctx context.Context, progress ProgressFunc) (Status, e
 		},
 	})
 	if err != nil {
-		return fail(err)
+		return fail(installdiag.At(err, "node_verify", "runtime_verify"))
 	}
 	reportProgress(progress, "Node.js toolchain already verified; no changes needed.")
 	return status, nil

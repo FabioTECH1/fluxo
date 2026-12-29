@@ -13,8 +13,10 @@ import (
 
 type staleCronDaemonMapping struct {
 	unit, path string
-	reviewed   bool
-	host       legacyHost
+	// Comparable across the second qualification under native package locks.
+	pcre, libc, loader string
+	reviewed           bool
+	host               legacyHost
 }
 
 func (e *staleCronDaemonMapping) Error() string {
@@ -83,13 +85,13 @@ func (p *pamCandidateInspection) verifyDaemonExecutableMappings(maps []byte, can
 			if candidateID == cronieLoaderPAMProfileID {
 				unit = cronieAdapter.unit
 			}
-			mapping := &staleCronDaemonMapping{unit: unit, path: v[5]}
-			mapping.reviewed = stale == nil && (candidateID == cronieLoaderPAMProfileID ||
-				candidateID == nobleLoaderPAMProfileID || newDistributionBackend(candidateID)) && p.reviewedReplacedPCRE2(v[5])
-			if !mapping.reviewed {
-				return mapping
+			if stale == nil {
+				stale = &staleCronDaemonMapping{unit: unit, path: v[5]}
 			}
-			stale = mapping
+			if !(candidateID == cronieLoaderPAMProfileID || candidateID == nobleLoaderPAMProfileID || newDistributionBackend(candidateID)) ||
+				!p.recordReplacedMapping(stale, v[5], v[3], v[4]) {
+				return &staleCronDaemonMapping{unit: unit, path: v[5]}
+			}
 			continue
 		}
 		if len(v) != 6 {
@@ -109,9 +111,54 @@ func (p *pamCandidateInspection) verifyDaemonExecutableMappings(maps []byte, can
 		}
 	}
 	if stale != nil {
+		// A libc6 upgrade replaces both images. Never authorize a refresh
+		// for only one of the pair. Even a reviewed mapping is a refusal.
+		stale.reviewed = (stale.libc == "") == (stale.loader == "")
 		return stale
 	}
 	return nil
+}
+
+// Only exact native paths already authenticated in this ELF closure can
+// qualify. Keep the old mapping identity for the locked recheck. The new
+// daemon must still pass the full qualification without any deleted images.
+func (p *pamCandidateInspection) recordReplacedMapping(stale *staleCronDaemonMapping, path, dev, ino string) bool {
+	identity := path + ":" + dev + ":" + ino
+	if p.reviewedReplacedPCRE2(path) {
+		if stale.pcre != "" {
+			return false
+		}
+		stale.pcre = identity
+		return true
+	}
+	a, err := nativePAMArchitecture()
+	if err != nil || p.payload[path].Package != "libc6" {
+		return false
+	}
+	if _, authenticated := p.report.Dependencies[path]; !authenticated {
+		return false
+	}
+	current, ok := p.observed[path]
+	old, err := strconv.ParseUint(ino, 10, 64)
+	if !ok || current.Ino == 0 || err != nil || old == 0 || old == current.Ino {
+		return false
+	}
+	dir := "/usr/lib/" + a.triplet + "/"
+	switch path {
+	case dir + "libc.so.6":
+		if stale.libc != "" || p.resolutions["libc.so.6"] != path {
+			return false
+		}
+		stale.libc = identity
+	case dir + filepath.Base(a.interpreter):
+		if stale.loader != "" || p.resolutions[filepath.Base(a.interpreter)] != path {
+			return false
+		}
+		stale.loader = identity
+	default:
+		return false
+	}
+	return true
 }
 
 func (p *pamCandidateInspection) reviewedReplacedPCRE2(path string) bool {

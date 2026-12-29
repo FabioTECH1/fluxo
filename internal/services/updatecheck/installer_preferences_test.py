@@ -3,6 +3,7 @@
 Host fixtures substitute only the private path/expected owner; no sudo, packages,
 services or production preference file is used.
 """
+import itertools
 import json
 import os
 from pathlib import Path
@@ -107,6 +108,47 @@ installer_preferences() {
         result = subprocess.run(['bash', '-c', shell + FUNCTIONS + '\n' + explicit + '\nload_installer_preferences\nselect_optional_components'], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
+
+    def test_fresh_component_matrix(self):
+        # Exercise the real parser and selection code. Only replace host probes,
+        # persistence and the controlling terminal to keep this unprivileged.
+        init = SOURCE[SOURCE.index('INSTALL_NODE=""'):SOURCE.index('SSH_PORTS=""')]
+        parser = SOURCE[SOURCE.index('select_optional_components() {'):SOURCE.index('# BEGIN INSTALLER VERSION SUMMARY')]
+        shell = 'set -eu\n' + init + parser.replace('/dev/tty', '/dev/stdin') + r"""
+command() { if [ "$*" = '-v node' ]; then return 1; fi; builtin command "$@"; }
+sudo() { return 1; }
+installer_preferences() { echo "SAVED $*"; }
+installer_input_stopped() { exit 19; }
+select_optional_components
+echo "SELECTED $INSTALL_NODE $INSTALL_PYTHON $INSTALL_MYSQL $INSTALL_POSTGRES $INSTALL_REDIS $INSTALL_GO $INSTALL_RUST"
+"""
+
+        def check(flags, answers, expected):
+            result = subprocess.run(['bash', '-c', shell, 'installer', *flags],
+                                    input=''.join(x + '\n' for x in answers),
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, (flags, answers, result.stderr))
+            values = [str(value).lower() for value in expected]
+            self.assertIn('SELECTED ' + ' '.join(values), result.stdout)
+            self.assertIn('SAVED write ' + ' '.join(values[:5]), result.stdout)
+
+        for index, db in enumerate(('mysql', 'postgres', 'both', 'none'), 1):
+            for node, redis, python, go, rust in itertools.product((False, True), repeat=5):
+                with self.subTest(db=db, node=node, redis=redis, python=python, go=go, rust=rust):
+                    expected = (node, python, index in (1, 3), index in (2, 3), redis, go, rust)
+                    choices = ['--node' if node else '--no-node', '--db-engine=' + db,
+                               '--redis' if redis else '--no-redis']
+                    flags = choices + ['--python' if python else '--no-python']
+                    if go:
+                        flags.append('--go')
+                    if rust:
+                        flags.append('--rust')
+                    check(flags, [], expected)
+                    if not (python or go or rust):
+                        answers = ['y' if node else 'n', str(index), 'y' if redis else 'n']
+                        check([], answers, expected)
+                        for i, flag in enumerate(choices):
+                            check([flag], answers[:i] + answers[i+1:], expected)
 
     def test_saved_no_reused_and_explicit_overrides(self):
         self.assertIn('write false false false false false', self.selection('false false false false false', True))

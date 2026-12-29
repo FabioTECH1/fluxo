@@ -82,6 +82,7 @@ func baseInstallCommand(args []string) bool {
 		err = errors.New("unknown base installer action")
 	}
 	if err != nil {
+		reportInstallerFailure(err, "", "state_failed")
 		fmt.Fprintln(os.Stderr, err)
 		if args[1] == "inspect-installer" {
 			admission, _ := result.(bridge.BaseAdmission)

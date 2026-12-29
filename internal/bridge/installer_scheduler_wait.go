@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"fluxo/internal/installdiag"
 	"fmt"
 	"log"
 	"time"
@@ -43,21 +44,21 @@ func retryInstallerSchedulerDrain(waitCtx context.Context, attempt func() error,
 	announced := false
 	for {
 		if err := waitCtx.Err(); err != nil {
-			return fmt.Errorf("waiting for cron activity before Scheduler setup: %w", err)
+			return installdiag.At(fmt.Errorf("waiting for cron activity before Scheduler setup: %w", err), "", "scheduler_wait")
 		}
 		err := attempt()
 		if !pending(err) {
 			return err
 		}
 		if err := waitCtx.Err(); err != nil {
-			return fmt.Errorf("waiting for cron activity before Scheduler setup: %w", err)
+			return installdiag.At(fmt.Errorf("waiting for cron activity before Scheduler setup: %w", err), "", "scheduler_wait")
 		}
 		if !announced {
 			log.Print("Waiting for current cron work to finish before Scheduler setup; no jobs will be stopped...")
 			announced = true
 		}
 		if err := pause(waitCtx); err != nil {
-			return fmt.Errorf("waiting for cron activity before Scheduler setup: %w", err)
+			return installdiag.At(fmt.Errorf("waiting for cron activity before Scheduler setup: %w", err), "", "scheduler_wait")
 		}
 	}
 }

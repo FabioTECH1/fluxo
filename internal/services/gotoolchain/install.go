@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fluxo/internal/installdiag"
 	"fmt"
 	"go/version"
 	"io"
@@ -347,7 +348,7 @@ func verifyDownload(out io.Writer, stream io.Reader, release Release) error {
 		return err
 	}
 	if bytes != release.Size || hex.EncodeToString(sum.Sum(nil)) != release.SHA256 {
-		return errors.New("Go archive size or checksum did not match the reviewed release")
+		return installdiag.At(errors.New("Go archive size or checksum did not match the reviewed release"), "", "integrity_failed")
 	}
 	return nil
 }

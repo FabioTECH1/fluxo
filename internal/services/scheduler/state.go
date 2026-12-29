@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fluxo/internal/installdiag"
 	"fluxo/internal/services/executiondomain"
 	"fmt"
 	"io"
@@ -228,7 +229,7 @@ func lock(ctx context.Context) (func(), error) {
 		return nil, errors.New("Scheduler management requires root")
 	}
 	if err := owned(stateDir+".initialized", false); err != nil {
-		return nil, fmt.Errorf("Scheduler journal requires reconciliation: %w", err)
+		return nil, installdiag.At(fmt.Errorf("Scheduler journal requires reconciliation: %w", err), "", "scheduler_journal")
 	}
 	if err := owned(stateDir, true); err != nil {
 		return nil, err
@@ -324,7 +325,7 @@ func readJournal(checkLoader bool) (journal, error) {
 	var j journal
 	p := filepath.Join(stateDir, "state.json")
 	if err := owned(p, false); err != nil {
-		return j, fmt.Errorf("Scheduler journal requires reconciliation: %w", err)
+		return j, installdiag.At(fmt.Errorf("Scheduler journal requires reconciliation: %w", err), "", "scheduler_journal")
 	}
 	raw, err := os.ReadFile(p)
 	if err != nil {
