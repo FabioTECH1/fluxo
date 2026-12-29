@@ -16,6 +16,8 @@ Fluxo is an open-source, self-hosted server control panel for Ubuntu, inspired b
 | [Runtimes](docs/operations/runtimes.md) | Run multiple PHP versions and select Go or Rust compilers per site. Manage the Node.js toolchain and optional Python app tools. |
 | [Server operations](docs/operations/monitoring.md) | Monitor server health and [traffic](docs/operations/traffic-analytics.md), manage firewall rules, and review [Nginx package updates](docs/operations/runtimes.md#nginx) and [Ubuntu system settings](docs/operations/settings.md#system). |
 
+[Compare Fluxo with Laravel Forge, CloudPanel, and Coolify](https://fluxo.fabiotech.dev/compare)
+
 ## Server requirements
 
 Use a fresh VPS or dedicated server with root or sudo access over SSH.
