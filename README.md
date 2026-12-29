@@ -34,7 +34,13 @@ The minimum covers one small, low-traffic site and one local database. On a serv
 
 ## Installation
 
-Connect to the server over SSH and run the installer.
+Connect to your fresh Ubuntu server over SSH and update its packages. Review the proposed changes before confirming.
+
+```bash
+sudo apt update && sudo apt upgrade
+```
+
+If Ubuntu requests a restart, reboot the server and reconnect over SSH. Then run the Fluxo installer.
 
 ```bash
 curl -fsSL https://fluxo.fabiotech.dev/install.sh | sudo bash
