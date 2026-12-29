@@ -1,5 +1,9 @@
 # Release notes
 
+## [v0.4.75](https://github.com/FabioTECH1/fluxo/compare/v0.4.74...v0.4.75) — 2026-12-29
+
+Improved error reporting, dashboard health checks, and scheduler recovery during installations and updates.
+
 ## [v0.4.74](https://github.com/FabioTECH1/fluxo/compare/v0.4.73...v0.4.74) — 2026-12-27
 
 Update fixes and improvements
